@@ -87,6 +87,7 @@ GAME_DEFAULTS = {
     "WingAmplitude": 1.0,
     "LightIntensity": 900,
     "CombatBehavior": "dodge",
+    "IdleStyle": "perch",
     "ShowBubble": True,
     "ShowNameTag": True,
     "BubbleFontSize": 20,

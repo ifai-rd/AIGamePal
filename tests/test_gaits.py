@@ -63,8 +63,9 @@ def main():
     assert abs(fight.scaleMul - 0.75) < 0.02 and abs(calm.scaleMul - 1) < 1e-6
     assert fight.glow < calm.glow * 0.5
     assert fight.target.X > calm.target.X + 40 and fight.target.Z > calm.target.Z + 40
-    # 5) 防遮挡：站着不动绕圈 20 秒，和镜头正前方的夹角始终 ≥ 13°
+    # 5) 防遮挡：站着不动绕圈 20 秒（绕圈模式），和镜头正前方的夹角始终 ≥ 13°
     L.execute('''
+      cfg.IdleStyle = "orbit"
       af = F.new(cfg); minAng = 180
       local p = {X=0,Y=0,Z=0}; local cam = {X=-300,Y=0,Z=60}
       local cy, cpit = 0, math.rad(-10)
@@ -78,7 +79,8 @@ def main():
           local ang = math.deg(math.acos((dx*fx+dy*fy+dz*fz)/d))
           if ang < minAng then minAng = ang end
         end
-      end''')
+      end
+      cfg.IdleStyle = "perch"''')
     assert L.eval('minAng') >= 13, L.eval('minAng')
     # 6) 镜头贴脸时报告太近
     L.execute('''
@@ -87,6 +89,24 @@ def main():
       for i=1,30 do o = cf:step(1/60, {player=p, playerVel={X=0,Y=0,Z=0}, camYaw=0, camPos={X=-10,Y=60,Z=80}, fps=60}) end
       close = o.tooClose''')
     assert L.eval('close') is True
+    # 7) 落肩：往 +Y 走一段后站住，7 秒后落到右肩（按玩家朝向，不按镜头），翅膀收拢；一走就起飞
+    L.execute('''
+      pf = F.new(cfg); local p={X=0,Y=0,Z=0}; local o
+      local function st(v, cy) return {player=p, playerVel={X=0,Y=v,Z=0}, camYaw=cy, camPitch=-10, camPos={X=p.X-300,Y=p.Y,Z=60}, fps=60} end
+      for i=1,60 do p={X=0,Y=p.Y+3,Z=0}; o=pf:step(1/60, st(180, 0)) end
+      for i=1,60*12 do o=pf:step(1/60, st(0, (i/60)*30)) end   -- 站 12 秒，期间镜头一直在转
+      perch = o.perch; wingP = o.wing
+      pdx, pdy, pdz = o.target.X - p.X, o.target.Y - p.Y, o.target.Z - p.Z
+      for i=1,30 do p={X=0,Y=p.Y+3,Z=0}; o=pf:step(1/60, st(180, 0)) end
+      perchAfter = o.perch''')
+    perch, wing_p = L.eval('perch'), L.eval('wingP')
+    pdx, pdy, pdz = L.eval('pdx'), L.eval('pdy'), L.eval('pdz')
+    assert perch > 0.95, perch
+    # 面朝 +Y 时右手边是 -X
+    assert pdx < -15 and abs(pdy) < 10 and 50 < pdz < 75, (pdx, pdy, pdz)
+    assert wing_p < -10, wing_p
+    assert L.eval('perchAfter') < 0.1, L.eval('perchAfter')
+    print(f"落肩：位置偏移 ({pdx:.0f},{pdy:.0f},{pdz:.0f})，翅膀 {wing_p:.0f}°，起步 0.5 秒后落肩度 {L.eval('perchAfter'):.2f}")
     print(f"峰峰值 {swing}；绕圈时离画面中心最小夹角 {L.eval('minAng'):.1f}°")
     print("PASS gaits")
 

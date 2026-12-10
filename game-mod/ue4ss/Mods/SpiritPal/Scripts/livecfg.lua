@@ -9,10 +9,11 @@ local NUM = {
     Scale = { 0.4, 2.5 }, SideOffset = { 20, 200 }, HeightOffset = { 20, 220 }, BackOffset = { -60, 120 },
     LightIntensity = { 0, 5000 }, LightRadius = { 50, 800 }, BubbleFontSize = { 12, 40 },
     WingAmplitude = { 0.3, 1.8 }, IdleOrbitRadius = { 40, 250 },
+    PerchDelay = { 2, 60 }, PerchSide = { 0, 80 }, PerchHeight = { 20, 140 },
 }
 local BOOL = { ShowBubble = true, ShowNameTag = true, HideInCombat = true }
 local COLOR = { BodyColor = "body", WingColor = "wing", AccentColor = "accent", HairColor = "hair" }
-local STR = { Mode = true, NameTag = true, CombatBehavior = true }
+local STR = { Mode = true, NameTag = true, CombatBehavior = true, IdleStyle = true }
 
 local function parseColor(s)
     local r, g, b = (s or ""):match("^%s*([%d%.]+)%s*,%s*([%d%.]+)%s*,%s*([%d%.]+)")
