@@ -10,7 +10,7 @@ function GS.new(cfg, emit)
     return setmetatable({
         cfg = cfg, emit = emit,
         map = nil, hp = nil, hpMax = nil, dead = false, lowWarned = false,
-        lastHitAt = -1e9, combat = false, boss = nil, bossHp = nil, bossHpMax = nil,
+        lastHitAt = -1e9, lastAttackAt = -1e9, combat = false, boss = nil, bossHp = nil, bossHpMax = nil,
         idleSince = os.clock(), idleFired = false, lastPos = nil,
         deaths = 0, bossesSeen = {}, sessionStart = os.time(),
         nextBossScan = 0, lastSnapshot = {},
@@ -143,8 +143,9 @@ function GS:update(ctx)
         if m then self.boss.max = m end
     end
 
-    -- 战斗状态：最近 8 秒挨过打，或者 Boss 血条在显示
-    local combat = (now - self.lastHitAt < 8) or self.boss ~= nil
+    -- 战斗状态：最近 8 秒挨过打、最近几秒按过攻击键，或者 Boss 血条在显示
+    local combat = (now - self.lastHitAt < 8) or (now - self.lastAttackAt < (cfg.CombatAfterAttackSeconds or 6))
+        or self.boss ~= nil
     if combat ~= self.combat then
         self.combat = combat
         self.emit(combat and "combat_start" or "combat_end", { boss = self.boss and self.boss.name or nil })

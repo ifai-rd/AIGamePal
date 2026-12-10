@@ -111,24 +111,11 @@ class WebGuides:
         self.backend = backend or "auto"
         import httpx
 
+        self.down_until = 0.0     # 联网搜索不可用时先别再试，免得每个问题都干等 20 秒
         self.http = httpx.Client(timeout=5, follow_redirects=True,
                                  headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) SpiritPal/1.0"})
 
-    # 搜索失败（国内网络常见：超时或返回无关结果）后，这么多秒内直接跳过，不让玩家干等
-    BACKOFF_SECONDS = 600
-    TIMEOUT_SECONDS = 6
-
     def search(self, query: str) -> list[dict]:
-        import time as _t
-
-        if _t.time() < getattr(self, "_down_until", 0):
-            return []
-        hits = self._search(query)
-        if not hits:
-            self._down_until = _t.time() + self.BACKOFF_SECONDS
-        return hits
-
-    def _search(self, query: str) -> list[dict]:
         try:
             from ddgs import DDGS
         except ImportError:
@@ -137,14 +124,30 @@ class WebGuides:
             except ImportError:
                 log.warning("没装 ddgs，无法联网搜攻略（pip install ddgs）")
                 return []
+        import time
+
+        if time.time() < self.down_until:
+            return []
         q = query if self.prefix in query else f"{self.prefix} {query}"
-        try:
+        import concurrent.futures as cf
+
+        def run():
             try:
-                hits = list(DDGS(timeout=self.TIMEOUT_SECONDS).text(q, region="cn-zh", max_results=self.results, backend=self.backend))
-            except TypeError:  # 旧版没有 timeout/backend 参数
-                hits = list(DDGS().text(q, region="cn-zh", max_results=self.results))
+                return list(DDGS(timeout=5).text(q, region="cn-zh", max_results=self.results, backend=self.backend))
+            except TypeError:  # 旧版没有 backend / timeout 参数
+                return list(DDGS().text(q, region="cn-zh", max_results=self.results))
+
+        pool = cf.ThreadPoolExecutor(max_workers=1)
+        try:
+            hits = pool.submit(run).result(timeout=6)   # 硬上限 6 秒：ddgs 会挨个换后端，一次失败要 20 秒
+            pool.shutdown(wait=False)
+            if not hits:
+                raise RuntimeError("没有搜索结果")
         except Exception as e:
-            log.warning("联网搜索失败：%s", e)
+            pool.shutdown(wait=False)
+            # 实测（2026-12-10，国内家庭宽带）：ddgs 的 yahoo/startpage/brave 后端全部超时，一次要等约 20 秒
+            log.warning("联网搜索失败，10 分钟内不再尝试：%s", e)
+            self.down_until = time.time() + 600
             return []
         out = []
         for h in hits:
@@ -182,37 +185,16 @@ class GuideFinder:
                              cfg.get("search_backend", "bing,auto")) \
             if cfg.get("web_search", True) else None
 
-    # 只算参考：分数太低的段落不给模型看
-    LOCAL_CONFIDENT = 8.0
-    # 问法里的套话，去掉后剩下的才是“问的是什么”
-    GENERIC = re.compile(r"怎么打|怎么过|怎么办|怎么样|怎么|如何|攻略|打法|在哪里|在哪|哪里|有没有|是什么|什么|请问|阿萤|本萤|大侠|一下|呢|吗|啊|呀|吧|的|了|我|你|要|能|会|该|去|打")
-
-    @classmethod
-    def _mentions(cls, query: str, p: "Passage") -> bool:
-        """最相关的那段攻略，是否真的提到了玩家问的东西（不是只撞上了“怎么打”这种套话）。"""
-        core = cls.GENERIC.sub(" ", query.lower())
-        toks = [t for t in tokenize(core) if len(t) >= 2]
-        if not toks:
-            return True
-        hay = (p.title + p.text).lower()
-        return any(t in hay for t in toks)
-
     def lookup(self, query: str) -> str:
         """返回给大模型看的资料文本（可能为空）。"""
-        return self.lookup_scored(query)[0]
-
-    def lookup_scored(self, query: str) -> tuple[str, bool]:
-        """返回 (资料文本, 是否可信)。不可信时调用方应让模型承认没查到，而不是硬答。"""
         parts = []
-        hits = self.local.search(query, k=3)
-        local = [(sc, p) for sc, p in hits if sc >= hits[0][0] * 0.5] if hits else []
+        local = self.local.search(query, k=3)
         for score, p in local:
-            parts.append(f"【本地攻略·{p.title}】\n{p.text[:600]}")
-        confident = bool(local) and self._mentions(query, local[0][1])
-        if self.web and not confident:
+            parts.append(f"【本地攻略·{p.source}·{p.title}】\n{p.text[:600]}")
+        strong_local = bool(local) and local[0][0] > 6
+        if self.web and not strong_local:
             for h in self.web.search(query):
                 body = h["text"] or h["snippet"]
                 if body:
                     parts.append(f"【网页·{h['title']}】\n{body[:1200]}")
-                    confident = True
-        return "\n\n".join(parts)[:5000], confident
+        return "\n\n".join(parts)[:5000]

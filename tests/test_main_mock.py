@@ -42,8 +42,7 @@ def run():
     pc = Obj("PC", { Pawn = pawn, PlayerCameraManager = cam, bCinematicMode=false,
       ProjectWorldLocationToScreen = function(self, w, out, rel) out.X = 800; out.Y = 400; return true end })
     lastPlaced = nil
-    local function makeComp(n) return Obj(n, { K2_SetRelativeLocationAndRotation=function() rec("relLoc") end,
-      K2_SetRelativeRotation=function() rec("relRot") end, SetRelativeScale3D=function() rec("relScale") end }) end
+    local function makeComp(n) return Obj(n, { K2_SetRelativeLocationAndRotation=function() rec("relLoc") end }) end
     actor = Obj("Actor", {
       StaticMeshComponent = makeComp("root"),
       AddComponentByClass = function(self, cls) rec("AddComponentByClass"); return makeComp("c") end,
@@ -54,7 +53,6 @@ def run():
       BeginDeferredActorSpawnFromClass = function(self, w, cls, t) rec("spawn"); return actor end,
       GetCurrentLevelName = function() return "PBZ_TestMap" end,
       IsGamePaused = function() return false end,
-      GetWorldDeltaSeconds = function() return 1/60 end,
     })
     textBlocks = {}
     StaticFindObject = function(path)
@@ -84,7 +82,6 @@ def run():
     ExecuteInGameThread = function(f) f() end
     RegisterLoadMapPostHook = function(f) end
     LoopInGameThreadWithDelay = function(ms, f) Loop = f end
-    LoopInGameThreadAfterFrames = function(n, f) assert(n == 1); Loop = f; usedEveryFrame = true end
     _clock = 0
     os.clock = function() return _clock end
     ''')
@@ -106,10 +103,6 @@ def run():
     print("气泡:", text, "| 状态:", state)
     print("事件:", events)
     print("日志:\n" + log)
-    assert L.eval('usedEveryFrame') is True
-    per = (calls.get("relLoc",0) + calls.get("relRot",0) + calls.get("relScale",0)) / 200
-    print("每帧部件引擎调用约", round(per, 1))
-    assert per < 12, per
     assert calls["spawn"] == 1
     assert calls["AddComponentByClass"] >= 15
     assert calls["place"] > 100

@@ -161,5 +161,17 @@ class GameLink:
         if colors:
             def c(k):
                 v = colors.get(k)
-                return ",".join(f"{x:.3f}" for x in v) if v else ""
-            self.send("colors", c("body"), c("wing"), c("accent"))
+                return ",".join(f"{float(x):.3f}" for x in v[:3]) if isinstance(v, (list, tuple)) and len(v) >= 3 else ""
+            self.send("colors", c("body"), c("wing"), c("accent"), c("hair"), c("light"))
+
+    def apply_pet(self, persona, cfg: dict):
+        """把角色外观 + 跟随设置整套发给游戏（连上游戏时、设置页面改动时都会调用）。"""
+        self.set_persona(persona.name, persona.get("colors", default=None))
+        look = persona.get("look", default={}) or {}
+        self.send("look", f"{float(look.get('scale', 1.0)):.2f}", f"{float(look.get('light', 900)):.0f}",
+                  f"{float(look.get('wings', 1.0)):.2f}")
+        self.send("mesh", str(look.get("mesh", "") or ""), f"{float(look.get('mesh_scale', 1.0)):.2f}")
+        pet = (cfg or {}).get("pet", {}) or {}
+        if pet.get("mode"):
+            self.send("mode", pet["mode"])
+        self.send("bubble", "0" if pet.get("show_bubble") is False else "1", "0" if pet.get("show_name") is False else "1")

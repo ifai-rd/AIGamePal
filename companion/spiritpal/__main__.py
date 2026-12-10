@@ -4,6 +4,7 @@ python -m spiritpal            正常启动（悬浮立绘 + 托盘 + 按键说�
 python -m spiritpal --check    检查环境（Ollama、模型、麦克风、游戏目录）
 python -m spiritpal --voices   试听 Kokoro 中文女声，挑一个喜欢的
 python -m spiritpal --console  不开界面，在命令行里打字聊天（调试用）
+python -m spiritpal --settings 只打开设置页面（陪伴程序开着就直接打开它的设置页）
 """
 from __future__ import annotations
 
@@ -100,6 +101,8 @@ class App:
         self.stt = self.brain = self.speaker = None
         self.ready = False
         self.was_connected = False
+        self.settings = None
+        self.quit_fn = None
 
     def load_models(self):
         """耗时加载放后台线程：Whisper、TTS、大模型预热。"""
@@ -191,12 +194,66 @@ class App:
         conn = self.link.connected()
         if conn and not self.was_connected:
             log.info("已连上游戏！")
-            colors = self.persona.get("colors", default=None)
-            self.link.set_persona(self.persona.name, colors)
+            self.link.apply_pet(self.persona, self.cfg)
         self.was_connected = conn
         for ev in self.link.poll_events():
             log.info("游戏事件：%s", ev)
             self.brain.game_event(ev)
+
+
+    # ------------------------------------------------------------ 设置页面改完：能立刻生效的立刻生效
+    def apply_settings(self, cfg, persona):
+        from .brain import Memory
+        from .tts import KokoroTTS, build_tts
+
+        old_cfg, old_p = self.cfg, self.persona
+        self.cfg, self.persona = cfg, persona
+        self.player.volume = float(cfg["tts"].get("volume", 1.0))
+        if self.brain:
+            b = self.brain
+            b.cfg, b.persona = cfg, persona
+            b.llm.model = cfg["llm"].get("model", b.llm.model)
+            b.llm.temperature = float(cfg["llm"].get("temperature", b.llm.temperature))
+            b.banter_on = bool(cfg["banter"].get("enabled", True))
+            b.chattiness = float(cfg["banter"].get("chattiness", 0.6))
+            b.min_gap = float(cfg["banter"].get("min_gap_seconds", 18))
+            if persona.key != old_p.key:
+                b.memory = Memory(APP_DIR / f"memory_{persona.key}.json")
+                b.history.clear()
+        if self.speaker:
+            v_old, v_new = old_p.get("voice", default={}) or {}, persona.get("voice", default={}) or {}
+            eng_old, eng_new = old_cfg["tts"].get("engine"), cfg["tts"].get("engine")
+            tts = self.speaker.tts
+            if eng_new == eng_old and isinstance(tts, KokoroTTS):
+                with tts.lock:
+                    tts.voice = v_new.get("kokoro_voice", tts.voice)
+                    tts.speed = float(v_new.get("speed", tts.speed))
+            elif eng_new != eng_old or v_old != v_new:
+                def rebuild():
+                    self.speaker.tts = build_tts(cfg["tts"], v_new)
+                threading.Thread(target=rebuild, daemon=True).start()
+        if self.link.ok:
+            self.link.apply_pet(persona, cfg)
+            self.link.emote("happy")
+        if self.bus:
+            self.bus.status("设置已更新")
+        log.info("设置已更新：角色=%s 模型=%s 音色=%s", persona.name, cfg["llm"].get("model"),
+                 (persona.get("voice", default={}) or {}).get("kokoro_voice"))
+
+    def request_restart(self):
+        """设置页面「重启陪伴程序」：起一个新进程，再退出自己。"""
+        import os
+        import subprocess
+
+        flags = 0x00000010 if sys.platform == "win32" else 0   # CREATE_NEW_CONSOLE，日志窗口照旧
+        if self.settings and self.settings.httpd:
+            self.settings.httpd.shutdown()
+            self.settings.httpd.server_close()   # 先让出端口，新进程才能用同一个地址
+        subprocess.Popen([sys.executable, "-m", "spiritpal"], cwd=str(APP_DIR), creationflags=flags)
+        if self.bus:
+            self.bus.call_soon(self.quit_fn or (lambda: None))
+        else:
+            os._exit(0)
 
 
 def run_gui(cfg, persona):
@@ -249,19 +306,16 @@ def run_gui(cfg, persona):
     })
     keys.start()
 
-    def open_settings_window():
-        # 设置页面：外观类改动实时同步到游戏；角色/声音/模型/按键保存后自动重启本程序
-        from .settings_ui import open_settings
+    from .settings import SettingsServer
 
-        def restart():
-            import subprocess
-            subprocess.Popen([sys.executable, "-m", "spiritpal"], cwd=str(APP_DIR))
-            qapp.quit()
-
-        qapp._settings_win = open_settings(on_restart=restart)
-
+    app.settings = SettingsServer(app)
+    try:
+        app.settings.start()
+    except Exception as e:
+        log.warning("设置页面起不来：%s", e)
+    app.quit_fn = qapp.quit
     tray = make_tray(qapp, persona, {
-        "设置…": open_settings_window,
+        "设置…": app.settings.open,
         "打字聊天": chat.popup,
         "显示/隐藏立绘": toggle_overlay,
         "静音/取消静音": toggle_mute,
@@ -302,34 +356,30 @@ def run_console(cfg, persona):
     stop.set()
 
 
-def apply_perf(perf: dict):
-    """让陪伴程序给游戏让路：限制语音模型用的 CPU 线程数，进程优先级调低。
-    必须在加载 PyTorch / 语音模型之前调用（线程数环境变量只在库初始化时读取）。"""
+def apply_perf(cfg):
+    """别跟游戏抢 CPU：限制 PyTorch/ONNX 等推理库的线程数，并把本进程优先级调低。
+    必须在导入 torch 之前调用（语音模型是在后台线程里延迟加载的，所以放在 main 开头即可）。"""
     import os
 
-    threads = int(perf.get("cpu_threads", 4) or 0)
-    if threads > 0:
+    perf = cfg.get("perf", {})
+    n = int(perf.get("cpu_threads", 4) or 0)
+    if n > 0:
         for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
-            os.environ.setdefault(var, str(threads))
+            os.environ[var] = str(n)
+        if "torch" in sys.modules:
+            try:
+                sys.modules["torch"].set_num_threads(n)
+            except Exception:
+                pass
+    if perf.get("low_priority", True) and sys.platform == "win32":
         try:
-            import torch  # noqa: F401  已装才设置；没装就跳过
+            import ctypes
 
-            torch.set_num_threads(threads)
-        except Exception:  # noqa: BLE001
-            pass
-    low = bool(perf.get("low_priority", True))
-    if low:
-        try:
-            if sys.platform == "win32":
-                import ctypes
-
-                BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
-                ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS)
-            else:
-                os.nice(5)
-        except Exception:  # noqa: BLE001
-            low = False
-    logging.getLogger("spiritpal").info("性能：推理线程 %s，低优先级 %s", threads or "不限", low)
+            k32 = ctypes.windll.kernel32
+            k32.SetPriorityClass(k32.GetCurrentProcess(), 0x00004000)  # BELOW_NORMAL_PRIORITY_CLASS
+        except Exception as e:
+            log.warning("调低进程优先级失败：%s", e)
+    log.info("性能：推理线程 %s，低优先级 %s", n or "不限", perf.get("low_priority", True))
 
 
 def main():
@@ -338,12 +388,18 @@ def main():
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--voices", action="store_true")
     ap.add_argument("--console", action="store_true")
+    ap.add_argument("--settings", action="store_true")
     args = ap.parse_args()
+    if args.settings:   # 不碰 spiritpal.log（陪伴程序可能正开着在写）
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", datefmt="%H:%M:%S")
+        apply_perf(load_config(args.config))
+        from .settings import run_standalone
+
+        return run_standalone()
     setup_logging()
     cfg = load_config(args.config)
+    apply_perf(cfg)
     persona = load_persona(cfg["persona"].get("name", "ayin"))
-    if not args.check:
-        apply_perf(cfg.get("perf", {}) or {})
     if args.check:
         cmd_check(cfg, persona)
     elif args.voices:
