@@ -40,6 +40,9 @@ description: 给 AIGamePal（影之刃零 AI 伴侣“阿萤”）换外形：�
 - 可选：混元 3D（Hunyuan3D，开源可本地跑，也有网页版）、Tripo、Meshy 等，导出 `.glb`。
 - 网页服务要注册、有额度，**让玩家自己登录、自己点生成**，你负责拿到 `.glb` 以后的所有步骤。
 - 这类模型通常面数很高、颜色在贴图里：导入会自动简化和取色，细节会糊，属于正常。生成时选“低面数 / stylized / 卡通”风格效果好。
+- **出图建议（告诉玩家）**：一只、全身、正面或 3/4 侧面、背景干净、光线均匀；宠物别蜷成一团。照片太写实时，先用 AI 画图转成“Q 版、圆滚滚、大头、卡通”风格再变 3D，更可爱、面数也少。原图没翅膀没关系，精修时 `--add-wings auto` 会加一对。
+- 版权：自家宠物照片、自己画的图、自己生成的原创图都可以；不要做现有游戏、动漫、影视角色。分享出去时提醒玩家，导入的模型由玩家自己负责。
+- 想先试流程、手上没模型：`blender -b -P tools\make_demo_pet.py -- 团团.glb` 用脚本捏一只原创灯笼猫“团团”，格式和 AI 工具输出的一样（一整块高面数网格 + 一张贴图，还故意带了碎片）。
 
 ## 精修（拿到模型后，导进游戏之前）
 
@@ -66,6 +69,7 @@ blender -b -P tools\blender_refine.py -- 输入.glb - --info --preview check
 | 颜色在贴图里 | `--bake-colors --palette 8`：烘成顶点色并合并成 8 种，检查图就是游戏里大概的样子 |
 | 某块颜色不好看 | `--color Wing_L=0.6,0.9,1 --color Wing_R=0.6,0.9,1`；整体偏色用 `--tint 1,0.95,0.9` |
 | 大小 | `--size 30`（最长边厘米；巴掌大 25~35，大型宠物 50~70） |
+| 根本没有翅膀（猫、狗、自家宠物） | `--add-wings auto`：在背上加一对半透明小翅膀 Wing_L / Wing_R，游戏里会扇；颜色可以写 `--add-wings 1,0.8,0.9`。`--faces` 会自动给翅膀留 720 个三角形 |
 
 ### 第 3 步：出成品
 ```
@@ -120,7 +124,9 @@ settings.txt 在游戏目录 `ue4ss\Mods\SpiritPal\runtime\` 下，一行一个�
 
 运行时导入只有形状和最多 8 种颜色。要贴图、自己的材质、游戏同档次的质感，就把模型打成 pak：
 1. 玩家装 Epic 启动器、登录、装 UE 5.7（只勾 Windows 平台）——这一步只能他自己做。
-2. `blender_refine.py` 出 `.fbx`：`... 成品.fbx --clean --faces 40000 --size 30 --preview check`（不要 `--palette`，保留贴图）。
+2. `blender_refine.py` 出 `.fbx`：`... 成品.fbx --clean --faces 40000 --size 30 --add-wings auto --rig --preview check`（不要 `--palette`，保留贴图）。
+   `--rig` 自动绑骨骼（root / body / head / tail_1 / tail_2 / wing_l / wing_r，自动刷权重），并做三段动作：Idle 悬浮呼吸、Flap 扇翅膀、Happy 开心蹦一下，一起写进 fbx。日志里会列出骨骼名；找不到尾巴就不做尾巴骨。
+   （带骨骼的 fbx 要按骨骼网格体导入 UE，`tools/ue` 的脚本还在实测这一步。）
 3. `powershell -File tools\ue\build_pet_pak.ps1 -UnrealRoot "D:\Epic Games\UE_5.7" -Fbx 成品.fbx -Name Cat`：导入 UE、做材质、烹饪、打成 `~mods` 三件套。详细见 `tools/ue/README.md`。
 4. 三件套复制到 `<游戏>\ProjectPBZ\Content\Paks\~mods\`，`config.lua` 的 `BodyMeshOverride` 填脚本最后打印的路径，大小用 `BodyOverrideScale`（这两项改完要重启游戏）。
 

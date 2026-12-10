@@ -4,6 +4,7 @@
 
 ## 未发布
 - 换模型：设置页“形象 → 换模型”可以导入自己的 .glb / .gltf / .obj（不用 UE 编辑器打包）。陪伴程序把模型转成顶点和颜色，游戏内用引擎自带的 ProceduralMeshComponent 当场拼出来；名字带 wing + L/R 的部件会扇动；太精细的自动简化；导入失败自动用回默认小精灵
+- 模型精修 `tools/blender_refine.py`：体检、摆正、清理碎片、平滑、减面、拆翅膀、烘色、改色、缩放、三视图；没翅膀的宠物 `--add-wings auto` 自动加一对；`--rig` 自动绑骨骼并做悬浮、扇翅、开心三段动作（UE 精致版用）；示例 `tools/make_demo_pet.py` 用脚本捏一只原创灯笼猫“团团”
 - 开发者探测指令 `probe mesh / assets / loaded`：查游戏里能用的引擎能力和现成资源
 
 ## 1.4.0

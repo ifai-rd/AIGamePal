@@ -21,6 +21,10 @@
   --color NAME=R,G,B   把某个部件整体改成一种颜色（0~1 或 0~255）
   --tint R,G,B         全部颜色乘上这个颜色（整体偏暖/偏冷）
   --size CM            最长边缩放到多少厘米（默认 30），并把底部中心放到原点
+  --add-wings auto     模型自己没翅膀时，在背上加一对小翅膀 Wing_L / Wing_R（游戏里会扇）。
+                       也可以写颜色：--add-wings 0.6,0.9,1.0（RGB，0~1 或 0~255）
+  --rig                绑骨骼（root/body/head/尾巴两节/两只翅膀，自动刷权重）并做三段动作：
+                       Idle 悬浮呼吸、Flap 扇翅膀、Happy 开心蹦一下。只对 UE 精致版有用（导出 .fbx / .glb 都带）
   --info               打印部件、面数、尺寸、贴图/颜色情况（JSON，一行，以 INFO 开头）
   --preview PNG        渲染正面、侧面、斜 45° 三张检查图：PNG_front.png / _side.png / _34.png
 
@@ -34,8 +38,8 @@ import math
 import sys
 from pathlib import Path
 
+import bpy  # 先 bpy 再 bmesh（pip 装的 bpy 模块要求这个顺序）
 import bmesh
-import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
@@ -49,7 +53,7 @@ i = 2
 while i < len(argv):
     a = argv[i]
     k = a.lstrip("-").replace("-", "_")
-    if a in ("--clean", "--keep-largest", "--bake-colors", "--info"):
+    if a in ("--clean", "--keep-largest", "--bake-colors", "--info", "--rig"):
         OPT[k] = True
         i += 1
     elif k in ("cut", "rename", "color"):
@@ -211,6 +215,8 @@ if OPT.get("smooth"):
 
 if OPT.get("faces"):
     target = int(OPT["faces"])
+    if OPT.get("add_wings") and not any(is_named_part(o.name) for o in meshes()):
+        target = max(500, target - 720)  # 给后面加的一对翅膀（共 720 个三角形）留出余量
     tri = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in meshes())
     if tri > target:
         for o in meshes():
@@ -437,6 +443,167 @@ for o in meshes():
     o.data.transform(Matrix.Scale(s, 4))
     o.data.update()
 
+# ------------------------------------------------------------------ 加翅膀（模型自己没翅膀时）
+def make_wing(side, rgba, lo, hi):
+    """一片小翅膀：压扁的水滴形，从背上往外、往后斜伸出去。side=-1 是 Wing_L（-X），+1 是 Wing_R（+X）。"""
+    dim = hi - lo
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=20, v_segments=10, radius=1.0)
+    for v in bm.verts:
+        x, y, z = v.co
+        w = 0.55 + 0.45 * (x + 1) / 2  # 靠近身体那头窄
+        v.co = Vector((x * 0.5 + 0.5, y * 0.05, z * 0.32 * w))
+    name = "Wing_L" if side < 0 else "Wing_R"
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(o)
+    L = float(dim[2]) * 0.55
+    m = Matrix.Scale(L, 4)
+    if side < 0:
+        m = Matrix.Scale(-1, 4, Vector((1, 0, 0))) @ m
+    root = Vector((side * float(dim[0]) * 0.12, float(hi[1]) - float(dim[1]) * 0.3, float(lo[2]) + float(dim[2]) * 0.62))
+    rot = Matrix.Rotation(math.radians(28 * side), 4, "Z") @ Matrix.Rotation(math.radians(-25 * side), 4, "Y")
+    o.data.transform(Matrix.Translation(root) @ rot @ m)
+    if side < 0:
+        o.data.flip_normals()
+    for p in o.data.polygons:
+        p.use_smooth = True
+    set_loop_colors(o, np.tile(np.array(rgba[:3], np.float32), (len(o.data.loops), 1)))
+    return o
+
+
+if OPT.get("add_wings"):
+    if any(is_named_part(o.name) for o in meshes()):
+        say("加翅膀：模型已经有翅膀部件，跳过")
+    else:
+        v = OPT["add_wings"]
+        rgba = [0.62, 0.9, 1.0, 0.55] if v in ("auto", "1", "yes") else [float(x) / (255 if float(x) > 1 else 1) for x in v.split(",")]
+        lo, hi = bbox(meshes())
+        make_wing(-1, rgba, lo, hi)
+        make_wing(+1, rgba, lo, hi)
+        say("加翅膀：在背上加了一对 Wing_L / Wing_R（游戏里会扇）")
+
+# ------------------------------------------------------------------ 骨骼和动作（UE 精致版用）
+ARM = None
+if OPT.get("rig"):
+    lo, hi = bbox(meshes())
+    dim = hi - lo
+    H = float(dim[2])
+    body_o = next((o for o in meshes() if o.name.startswith("Body")), meshes()[0])
+    wing_os = [o for o in meshes() if is_named_part(o.name)]
+    vs = [body_o.matrix_world @ v.co for v in body_o.data.vertices]
+    top = [v for v in vs if v.z > lo[2] + H * 0.6]
+    head_c = sum(top, Vector()) / max(1, len(top))
+    neck_z = float(lo[2]) + H * 0.55
+    back_y = float(hi[1]) - float(dim[1]) * 0.3
+    tail_vs = [v for v in vs if v.y > back_y and v.z > lo[2] + H * 0.15]
+    has_tail = len(tail_vs) > len(vs) * 0.02 and dim[1] > dim[0] * 0.9
+    tail_root = Vector((0, float(hi[1]) - float(dim[1]) * 0.32, float(lo[2]) + H * 0.3))
+    tail_tip = max(tail_vs, key=lambda v: (v - tail_root).length) if has_tail else None
+
+    ad = bpy.data.armatures.new("PetRig")
+    ARM = bpy.data.objects.new("PetRig", ad)
+    bpy.context.scene.collection.objects.link(ARM)
+    select([ARM])
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = ad.edit_bones
+
+    def bone(name, head, tail, parent=None):
+        b = eb.new(name)
+        b.head, b.tail = head, tail
+        if parent:
+            b.parent = eb[parent]
+
+    bone("root", Vector((0, 0, lo[2])), Vector((0, 0, lo[2] + H * 0.15)))
+    bone("body", Vector((0, 0, lo[2] + H * 0.2)), Vector((0, 0, neck_z)), "root")
+    bone("head", Vector((0, head_c.y * 0.5, neck_z)), Vector((0, head_c.y, hi[2])), "body")
+    if has_tail:
+        mid = tail_root.lerp(tail_tip, 0.5)
+        bone("tail_1", tail_root, mid, "body")
+        bone("tail_2", mid, tail_tip, "tail_1")
+    for w in wing_os:
+        wv = [w.matrix_world @ v.co for v in w.data.vertices]
+        bone(w.name.lower(), min(wv, key=lambda v: abs(v.x)), max(wv, key=lambda v: abs(v.x)), "body")
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    def smooth(a, b, x):
+        t = max(0.0, min(1.0, (x - a) / (b - a)))
+        return t * t * (3 - 2 * t)
+
+    # 权重：脖子附近按高度平滑过渡；尾巴按离尾根的距离；翅膀整片跟翅膀骨
+    groups = {n: body_o.vertex_groups.new(name=n) for n in ["body", "head"] + (["tail_1", "tail_2"] if has_tail else [])}
+    blend = H * 0.08
+    for v in body_o.data.vertices:
+        c = body_o.matrix_world @ v.co
+        wh = smooth(neck_z - blend, neck_z + blend, c.z) if c.y < back_y else 0.0
+        wt1 = wt2 = 0.0
+        if has_tail:
+            behind = smooth(tail_root.y - dim[1] * 0.05, tail_root.y + dim[1] * 0.05, c.y) * smooth(lo[2] + H * 0.12, lo[2] + H * 0.2, c.z)
+            along = (c - tail_root).dot((tail_tip - tail_root).normalized()) / max(1e-6, (tail_tip - tail_root).length)
+            wt2 = behind * smooth(0.35, 0.65, along)
+            wt1 = behind - wt2
+            wh *= 1 - behind
+        wb = max(0.0, 1 - wh - wt1 - wt2)
+        for name, wv in (("body", wb), ("head", wh), ("tail_1", wt1), ("tail_2", wt2)):
+            if wv > 0.001 and name in groups:
+                groups[name].add([v.index], wv, "REPLACE")
+    for w in wing_os:
+        w.vertex_groups.new(name=w.name.lower()).add([v.index for v in w.data.vertices], 1.0, "REPLACE")
+    for o in [body_o] + wing_os:
+        o.parent = ARM
+        o.modifiers.new("Armature", "ARMATURE").object = ARM
+
+    # 动作：24 帧/秒。Idle 悬浮呼吸、Flap 扇翅膀、Happy 开心蹦一下
+    bpy.context.scene.render.fps = 24
+    ARM.animation_data_create()
+    pb = ARM.pose.bones
+    for b in pb:
+        b.rotation_mode = "XYZ"
+    TAU = 2 * math.pi
+    wing_names = [w.name.lower() for w in wing_os]
+
+    def flap(t, amp, speed=1):
+        for n in wing_names:
+            sgn = -1 if n.endswith("_l") else 1
+            pb[n].rotation_euler = (0, math.radians(amp) * math.sin(TAU * t * speed) * sgn, 0)
+
+    def idle(t):
+        pb["root"].location = (0, 0.06 * H * math.sin(TAU * t), 0)  # 骨骼自己的 Y = 朝上
+        pb["head"].rotation_euler = (0, 0, math.radians(6) * math.sin(TAU * t))
+        if has_tail:
+            pb["tail_1"].rotation_euler = (0, 0, math.radians(12) * math.sin(TAU * t))
+            pb["tail_2"].rotation_euler = (0, 0, math.radians(18) * math.sin(TAU * t - 0.8))
+        flap(t, 18, 2)
+
+    def wingflap(t):
+        flap(t, 45, 1)
+        pb["root"].location = (0, 0.03 * H * math.sin(TAU * t * 2), 0)
+
+    def happy(t):
+        pb["root"].location = (0, 0.25 * H * abs(math.sin(TAU * t * 2)) * (1 - t), 0)
+        pb["head"].rotation_euler = (0, 0, math.radians(14) * math.sin(TAU * t * 3))
+        if has_tail:
+            pb["tail_1"].rotation_euler = (0, 0, math.radians(25) * math.sin(TAU * t * 4))
+        flap(t, 50, 3)
+
+    for act_name, frames, fn in (("Idle", 48, idle), ("Flap", 12, wingflap), ("Happy", 36, happy)):
+        act = bpy.data.actions.new(act_name)
+        act.use_fake_user = True
+        ARM.animation_data.action = act
+        for f in range(frames + 1):
+            for b in pb:
+                b.location = (0, 0, 0)
+                b.rotation_euler = (0, 0, 0)
+            fn(f / frames)
+            for b in pb:
+                b.keyframe_insert("location", frame=f)
+                b.keyframe_insert("rotation_euler", frame=f)
+        ARM.animation_data.nla_tracks.new().strips.new(act_name, 0, act)
+        ARM.animation_data.action = None
+    say(f"骨骼：root/body/head{'/tail_1/tail_2' if has_tail else ''}{''.join('/' + n for n in wing_names)}，动作 Idle、Flap、Happy")
+
 # ------------------------------------------------------------------ 信息
 lo, hi = bbox(meshes())
 info = {
@@ -451,14 +618,24 @@ if OPT.get("info"):
 
 # ------------------------------------------------------------------ 导出
 if DST != "-":
-    select(meshes())
+    select(meshes() + ([ARM] if ARM else []), ARM)
     ext = DST.rsplit(".", 1)[-1].lower()
     if ext in ("glb", "gltf"):
         bpy.ops.export_scene.gltf(filepath=DST, export_format="GLB" if ext == "glb" else "GLTF_SEPARATE",
-                                  use_selection=True, export_apply=True, export_vertex_color="ACTIVE",
-                                  export_all_vertex_colors=False)
+                                  use_selection=True, export_apply=not ARM, export_vertex_color="ACTIVE",
+                                  export_all_vertex_colors=False, export_animations=bool(ARM),
+                                  export_animation_mode="NLA_TRACKS" if ARM else "ACTIONS")
     elif ext == "obj":
         bpy.ops.wm.obj_export(filepath=DST, export_selected_objects=True, export_colors=True, export_materials=True)
+    elif ext == "fbx" and ARM:
+        # 带骨骼：整体转身放在骨架物体上（网格跟着骨架走），动作一起烘进 fbx
+        ARM.rotation_euler = (0, 0, math.radians(90))
+        bpy.ops.export_scene.fbx(filepath=DST, use_selection=True, apply_unit_scale=True,
+                                 apply_scale_options="FBX_SCALE_UNITS", axis_forward="X", axis_up="Z",
+                                 mesh_smooth_type="FACE", add_leaf_bones=False, path_mode="COPY",
+                                 embed_textures=True, colors_type="SRGB", bake_anim=True,
+                                 bake_anim_use_nla_strips=True, bake_anim_use_all_actions=False)
+        ARM.rotation_euler = (0, 0, 0)
     elif ext == "fbx":
         # UE：X 朝前、Z 朝上、厘米
         for o in meshes():
