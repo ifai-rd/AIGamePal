@@ -520,7 +520,7 @@ class CharacterTile(QAbstractButton):
         self.key, self.name, self.sub, self.pix = key, name, sub, pix
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedSize(132, 160)
+        self.setFixedSize(176, 64)   # 一排小头像，把第一屏留给“她长这样”
         self.setToolTip(f"{name}：{sub}")
 
     def paintEvent(self, _):
@@ -532,17 +532,18 @@ class CharacterTile(QAbstractButton):
         p.setBrush(QColor(196, 30, 42, 30) if on else QColor(26, 26, 31))
         p.drawRoundedRect(r, 6, 6)
         if self.pix and not self.pix.isNull():
-            p.drawPixmap(QRectF(16, 8, 100, 100), self.pix, QRectF(self.pix.rect()))
+            p.drawPixmap(QRectF(6, 6, 52, 52), self.pix, QRectF(self.pix.rect()))
         else:
             p.setPen(QColor(DIM))
-            p.setFont(head_font(40))
-            p.drawText(QRectF(16, 8, 100, 100), Qt.AlignCenter, "＋")
+            p.setFont(head_font(24))
+            p.drawText(QRectF(6, 6, 52, 52), Qt.AlignCenter, "＋")
         p.setPen(QColor(GOLD if on else BONE))
         p.setFont(body_font(10, bold=on))
-        p.drawText(QRectF(4, 110, 124, 22), Qt.AlignCenter, self.name)
+        p.drawText(QRectF(64, 8, 108, 24), Qt.AlignLeft | Qt.AlignVCenter, self.name)
         p.setPen(QColor(MUTED))
         p.setFont(body_font(8))
-        p.drawText(QRectF(4, 132, 124, 20), Qt.AlignCenter, self.sub)
+        sub = p.fontMetrics().elidedText(self.sub, Qt.ElideRight, 106)
+        p.drawText(QRectF(64, 32, 108, 22), Qt.AlignLeft | Qt.AlignVCenter, sub)
 
 
 # ================================================================ 布局小工具
@@ -850,7 +851,7 @@ class SettingsWindow(QWidget):
         rw = QWidget()
         rw.setLayout(right)
         outer.addWidget(rw, 1)
-        self._set_status("长相、大小、颜色、战斗行为：拖动后 2 秒内同步到游戏；名字、性格、声音：点“保存”后下一句话就生效")
+        self._set_status("长相、大小拖动后游戏里马上变；其他改完点保存，下一句话就生效")
 
     def _set_status(self, text, warn=False):
         self.status.setText(text)
@@ -862,45 +863,48 @@ class SettingsWindow(QWidget):
 
     # ---------------------------------------------------------- 角色（长相 + 名字 + 开场白 + 性格 + 声音）
     def _page_persona(self):
-        pg = Page("角色", "Character", "一个角色 = 长什么样 + 叫什么 + 什么性格 + 什么声音。点上面的卡片整体切换，游戏里跟着变。")
-        self.first_hint = QLabel("第一次来？先认识一下阿萤，不满意随时改；不想折腾就直接点右下角“保存”。")
-        self.first_hint.setProperty("role", "hint")
-        self.first_hint.setStyleSheet(f"color: {GOLD};")
-        self.first_hint.setVisible(False)
-        pg.add(self.first_hint)
+        pg = Page("角色", "Character", "长相、名字、性格、声音都在这一页；点上面的头像整体换一个角色。")
+        self.first_run = False   # 第一次打开：底栏保存按钮旁提示一句（不占第一屏）
 
-        c = Card("我的角色", "roster")
         self.persona_row = QHBoxLayout()
-        self.persona_row.setSpacing(10)
+        self.persona_row.setSpacing(8)
+        self.persona_row.setContentsMargins(0, 0, 0, 0)
         rw = QWidget()
         rw.setLayout(self.persona_row)
         sa = QScrollArea()
         sa.setWidget(rw)
         sa.setWidgetResizable(True)
-        sa.setFixedHeight(176)
+        sa.setFixedHeight(78)
         sa.setFrameShape(QFrame.NoFrame)
         sa.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        c.lay.addWidget(sa)
-        pg.add(c)
+        pg.add(sa)
 
         # ---- 左：她长这样（固定预览）  右：① 名字与称呼 ② 开场白
         hero = QHBoxLayout()
         hero.setSpacing(18)
         pc = Card("她长这样", "preview")
         pc.setFixedWidth(372)
+        # 名字牌和“听她打招呼”放一行；预览定高。默认窗口大小下，形象、气泡、按钮都在第一屏（PC 实机截图反馈）
+        th = QHBoxLayout()
         self.tag_lbl = QLabel("阿萤")
-        self.tag_lbl.setAlignment(Qt.AlignCenter)
         self.tag_lbl.setStyleSheet(f"color: {GOLD}; font-size: 13pt; letter-spacing: 3px;")
-        pc.lay.addWidget(self.tag_lbl)
+        th.addWidget(self.tag_lbl)
+        th.addStretch(1)
+        self.btn_hello = QPushButton("▶ 听她打招呼")
+        self.btn_hello.setCursor(Qt.PointingHandCursor)
+        self.btn_hello.clicked.connect(lambda: self._try_voice(self.bubble_lbl.text()))
+        th.addWidget(self.btn_hello)
+        pc.lay.addLayout(th)
         self.preview = FairyPreview()
-        self.preview.setMinimumSize(300, 300)
+        self.preview.setMinimumSize(200, 200)
         self.skin_preview = QLabel()
         self.skin_preview.setAlignment(Qt.AlignCenter)
-        self.skin_preview.setMinimumSize(300, 300)
+        self.skin_preview.setMinimumSize(200, 200)
         self.preview_stack = QStackedWidget()
         self.preview_stack.addWidget(self.preview)
         self.preview_stack.addWidget(self.skin_preview)
-        pc.lay.addWidget(self.preview_stack, 1)
+        self.preview_stack.setFixedHeight(218)
+        pc.lay.addWidget(self.preview_stack)
         self.bubble_lbl = QLabel("")
         self.bubble_lbl.setWordWrap(True)
         self.bubble_lbl.setAlignment(Qt.AlignCenter)
@@ -908,13 +912,7 @@ class SettingsWindow(QWidget):
         self.bubble_lbl.setStyleSheet(f"background: rgba(235,228,210,0.08); border: 1px solid {LINE}; border-radius: 12px;"
                                       f" padding: 10px 14px; color: {BONE}; font-size: 11pt;")
         pc.lay.addWidget(self.bubble_lbl)
-        hb = QHBoxLayout()
-        self.btn_hello = QPushButton("▶ 听她打招呼")
-        self.btn_hello.setCursor(Qt.PointingHandCursor)
-        self.btn_hello.clicked.connect(lambda: self._try_voice(self.bubble_lbl.text()))
-        hb.addWidget(self.btn_hello)
-        hb.addStretch(1)
-        pc.lay.addLayout(hb)
+        pc.lay.addStretch(1)
         hero.addWidget(pc, 0)
 
         right = QVBoxLayout()
@@ -1287,7 +1285,7 @@ class SettingsWindow(QWidget):
         if not sk:
             self.preview_stack.setCurrentIndex(0)
             return
-        self.skin_preview.setPixmap(np_pixmap(skinlib.render(sk, 340, 30, bg=(18 / 255, 18 / 255, 21 / 255))))
+        self.skin_preview.setPixmap(np_pixmap(skinlib.render(sk, 216, 30, bg=(18 / 255, 18 / 255, 21 / 255))))
         self.preview_stack.setCurrentIndex(1)
 
     def _choose_skin(self, sid):
@@ -1689,7 +1687,10 @@ class SettingsWindow(QWidget):
         self.seg_combat.set_value(g["CombatBehavior"])
         self.seg_idle.set_value(g.get("IdleStyle", "perch"))
         self._reload_skins()
-        self.first_hint.setVisible(not (self.store.app_dir / "config.local.toml").exists())
+        self.first_run = not (self.store.app_dir / "config.local.toml").exists()
+        if self.first_run:
+            self.status.setText("第一次来？先看看阿萤，不满意随时改；不想折腾直接点“保存”")
+            self.status.setStyleSheet(f"color: {GOLD};")
         self.t_bubble.setChecked(bool(g["ShowBubble"]))
         self.t_tag.setChecked(bool(g["ShowNameTag"]))
         self.s_font.set_value(g["BubbleFontSize"])
