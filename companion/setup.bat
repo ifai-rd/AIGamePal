@@ -4,13 +4,27 @@ cd /d "%~dp0"
 echo ==== 灵伴 SpiritPal 陪伴程序：安装依赖 ====
 where py >nul 2>nul
 if errorlevel 1 (
-  echo 没找到 Python。请先安装 Python 3.12（https://www.python.org/downloads/ ，安装时勾选 Add to PATH）。
-  pause & exit /b 1
+  echo 没找到 Python 3.12。
+  where winget >nul 2>nul
+  if errorlevel 1 goto :nopython
+  choice /c YN /m "要我用 Windows 自带的 winget 自动安装 Python 3.12 吗（约 30MB）"
+  if errorlevel 2 goto :nopython
+  winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+  if errorlevel 1 goto :nopython
+  echo.
+  echo Python 装好了。请关掉这个窗口，再双击一次 setup.bat 继续。
+  pause & exit /b 0
 )
 if not exist .venv (
   py -3.12 -m venv .venv 2>nul || py -3.11 -m venv .venv 2>nul || py -3 -m venv .venv
 )
 call .venv\Scripts\activate.bat
+
+rem 挑下载快的源：国内网络 PyPI 官方经常超时，腾讯云镜像快很多。玩家自己设了 PIP_INDEX_URL 就用他的。
+if not defined PIP_INDEX_URL (
+  for /f %%i in ('powershell -NoProfile -NonInteractive -InputFormat None -Command "$u=@('https://pypi.org/simple/','https://mirrors.cloud.tencent.com/pypi/simple/'); $best=$u[0]; $t=99; foreach($x in $u){ $s=[Diagnostics.Stopwatch]::StartNew(); try { Invoke-WebRequest ($x+'pip/') -UseBasicParsing -TimeoutSec 6 | Out-Null; if($s.Elapsed.TotalSeconds -lt $t){$t=$s.Elapsed.TotalSeconds; $best=$x} } catch {} }; $best"') do set "PIP_INDEX_URL=%%i"
+)
+echo 下载源：%PIP_INDEX_URL%
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 if errorlevel 1 (
@@ -24,3 +38,10 @@ python -m spiritpal --check
 echo.
 echo 装好了！双击 start.bat 启动。
 pause
+exit /b 0
+
+:nopython
+echo 请先手动安装 Python 3.12：https://www.python.org/downloads/
+echo 国内打不开就用镜像：https://registry.npmmirror.com/binary.html?path=python/3.12.10/ 下载 python-3.12.10-amd64.exe
+echo 安装时一定要勾选 Add python.exe to PATH，装完再双击 setup.bat。
+pause & exit /b 1

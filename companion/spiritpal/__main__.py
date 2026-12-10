@@ -71,10 +71,12 @@ def cmd_voices(cfg, persona):
 
     player = Player(cfg["tts"].get("output_device", ""))
     base = dict(persona.get("voice", default={}) or {})
-    for i in range(1, 100):
-        v = f"zf_{i:03d}"
+    from .tts import kokoro_voices
+
+    t = None
+    for v in kokoro_voices():  # 只列真实存在的女声（编号不连续）
         try:
-            t = KokoroTTS(cfg["tts"].get("kokoro", {}), {**base, "kokoro_voice": v}) if i == 1 else t
+            t = t or KokoroTTS(cfg["tts"].get("kokoro", {}), {**base, "kokoro_voice": v})
             t.voice = v
             audio, rate = t.synth(f"大侠，我是{v[-3:]}号，今天也要努力别死哦！")
         except Exception as e:
@@ -365,6 +367,12 @@ def main():
     setup_logging()
     cfg = load_config(args.config)
     persona = load_persona(cfg["persona"].get("name", "ayin"))
+    if (cfg.get("tts", {}) or {}).get("engine", "kokoro") == "kokoro" or (cfg.get("stt", {}) or {}).get("engine") == "whisper":
+        from .config import ensure_hf_mirror
+        from .tts import kokoro_local_dir
+
+        if not kokoro_local_dir():  # 已经下载过就不用测网络
+            ensure_hf_mirror()
     if not args.check:
         apply_perf(cfg.get("perf", {}) or {})
     if args.check:
