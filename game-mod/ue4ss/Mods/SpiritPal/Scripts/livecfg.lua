@@ -13,7 +13,7 @@ local NUM = {
 }
 local BOOL = { ShowBubble = true, ShowNameTag = true, HideInCombat = true }
 local COLOR = { BodyColor = "body", WingColor = "wing", AccentColor = "accent", HairColor = "hair" }
-local STR = { Mode = true, NameTag = true, CombatBehavior = true, IdleStyle = true }
+local STR = { Mode = true, NameTag = true, CombatBehavior = true, IdleStyle = true, Skin = true }
 
 local function parseColor(s)
     local r, g, b = (s or ""):match("^%s*([%d%.]+)%s*,%s*([%d%.]+)%s*,%s*([%d%.]+)")
@@ -66,17 +66,19 @@ function M.apply(text, cfg, S)
                 cfg[k] = v
                 if k == "Mode" and S.follow then S.follow:setMode(v) end
                 if k == "CombatBehavior" then cfg.HideInCombat = (v == "hide") end
+                if k == "Skin" and S.skinId ~= v then S.pendingSkin = v end
                 n = n + 1
             end
         end
     end
-    if next(colors) and S.body and S.body.setColors and S.body:alive() then
-        S.body:setColors(colors)
-    end
-    -- 颜色要在精灵重新生成时也用上
-    if next(colors) and S.body then
-        S.body.colors = S.body.colors or {}
-        for key, c in pairs(colors) do S.body.colors[key] = c end
+    -- 记下玩家配色（精灵重新生成时也用上）；没生成时只记不画
+    if next(colors) and S.body and S.body.setColors then
+        if S.body:alive() then
+            S.body:setColors(colors)
+        else
+            for key, c in pairs(colors) do S.body.userColors[key] = c end
+            if not S.body.skin then for key, c in pairs(colors) do S.body.colors[key] = c end end
+        end
     end
     return n
 end

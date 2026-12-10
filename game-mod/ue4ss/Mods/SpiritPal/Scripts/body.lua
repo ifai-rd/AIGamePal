@@ -10,6 +10,7 @@ local MESH = {
     sphere = { "/Engine/BasicShapes/Sphere.Sphere", "/Engine/EngineMeshes/Sphere.Sphere" },
     cone = { "/Engine/BasicShapes/Cone.Cone" },
     cylinder = { "/Engine/BasicShapes/Cylinder.Cylinder" },
+    cube = { "/Engine/BasicShapes/Cube.Cube" },
 }
 local MATERIALS = {
     "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial",
@@ -62,14 +63,41 @@ local PARTS = {
 }
 Body.PARTS = PARTS
 
-function Body.new(cfg)
-    local self = setmetatable({ cfg = cfg, actor = nil, parts = {}, light = nil, trail = nil, hidden = false,
+function Body.new(cfg, skin)
+    local self = setmetatable({ cfg = cfg, actor = nil, parts = {}, light = nil, trail = nil, hidden = false, skin = skin,
         colors = {
             body = cfg.BodyColor, wing = cfg.WingColor, accent = cfg.AccentColor,
             dark = { R = 0.03, G = 0.03, B = 0.05 }, white = { R = 1, G = 0.97, B = 0.8 },
             hair = cfg.HairColor or { R = 0.10, G = 0.16, B = 0.26 },
-        }, report = {} }, Body)
+        }, report = {}, userColors = {} }, Body)
+    self.baseColors = {}
+    for k, c in pairs(self.colors) do self.baseColors[k] = c end
+    self:_skinColors()
     return self
+end
+
+-- 阿萤用玩家的配色；其它形象用形象文件自带的颜色（配色只对阿萤生效，免得把纸鹤染成肉色）
+function Body:_skinColors()
+    local cols = {}
+    for k, c in pairs(self.baseColors) do cols[k] = c end
+    if self.skin and self.skin.colors then
+        for k, c in pairs(self.skin.colors) do cols[k] = c end
+    else
+        for k, c in pairs(self.userColors) do cols[k] = c end
+    end
+    self.colors = cols
+end
+
+-- 换形象：销毁当前身体，下一帧按新形象重新生成
+function Body:setSkin(skin)
+    self:destroy()
+    self.skin = skin
+    self.report = {}
+    self:_skinColors()
+end
+
+function Body:partDefs()
+    return (self.skin and self.skin.parts) or PARTS
 end
 
 function Body:alive()
@@ -151,7 +179,8 @@ function Body:_build()
     end
     if not self.report.override or self.report.override ~= "ok" then
         local okParts, failed = 0, {}
-        for _, def in ipairs(PARTS) do
+        local defs = self:partDefs()
+        for _, def in ipairs(defs) do
             local mesh = firstMesh(def.mesh)
             local comp = mesh and self:_addComponent("/Script/Engine.StaticMeshComponent")
             if comp then
@@ -167,8 +196,10 @@ function Body:_build()
                 failed[#failed + 1] = def.name
             end
         end
-        self.report.parts = okParts .. "/" .. #PARTS
+        self.report.parts = okParts .. "/" .. #defs
         if #failed > 0 then U.log("部分部件生成失败: " .. table.concat(failed, ",")) end
+        if self.skin and self.skin.voxel then self:_buildVoxels(material) end
+        self.report.skin = self.skin and self.skin.id or "ayin"
     end
 
     if (self.cfg.LightIntensity or 0) > 0 then
@@ -203,8 +234,64 @@ function Body:_build()
     self:applyTransforms(0, { X = 1, Y = 1, Z = 1 })
 end
 
+-- 体素模型：每种颜色一个“实例化网格”组件，几百个小方块也只占几个组件，每帧不增加任何调用
+function Body:_buildVoxels(material)
+    local vx = self.skin.voxel
+    local cube = firstMesh("cube")
+    if not cube then self.report.voxels = "cube missing"; return end
+    local size = vx.size or 2.5
+    local k = size / 100
+    local total, mode = 0, "ism"
+    for key, cells in pairs(vx.groups) do
+        local ism = self:_addComponent("/Script/Engine.InstancedStaticMeshComponent")
+        local okIsm = ism and U.call(ism, "SetStaticMesh", cube) ~= false
+        if okIsm then
+            U.ok(ism, "SetCollisionEnabled", 0)
+            U.ok(ism, "SetCastShadow", false)
+            self:_paint(ism, self.colors[key], material)
+            local added = 0
+            for i = 1, #cells - 2, 3 do
+                local t = { Translation = { X = cells[i] * size, Y = cells[i + 1] * size, Z = cells[i + 2] * size },
+                    Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Scale3D = { X = k, Y = k, Z = k } }
+                local r = U.call(ism, "AddInstance", t, false)
+                if r == nil and added == 0 then break end
+                added = added + 1
+            end
+            if added > 0 then
+                total = total + added
+                self.parts[#self.parts + 1] = { def = { name = "voxel_" .. key, color = key, loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { 1, 1, 1 } }, comp = ism, voxel = true }
+            else
+                okIsm = false
+                U.ok(ism, "K2_DestroyComponent", ism)
+            end
+        end
+        if not okIsm then
+            -- 实例化组件不可用：退回成一个方块一个组件（最多 300 个，太多会影响性能）
+            mode = "single"
+            for i = 1, #cells - 2, 3 do
+                if total >= 300 then break end
+                local comp = self:_addComponent("/Script/Engine.StaticMeshComponent")
+                if not comp then break end
+                U.ok(comp, "SetMobility", 2)
+                U.call(comp, "SetStaticMesh", cube)
+                U.ok(comp, "SetCollisionEnabled", 0)
+                U.ok(comp, "SetCastShadow", false)
+                self:_paint(comp, self.colors[key], material)
+                U.ok(comp, "K2_SetRelativeLocationAndRotation", { X = cells[i] * size, Y = cells[i + 1] * size, Z = cells[i + 2] * size },
+                    { Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true)
+                U.ok(comp, "SetRelativeScale3D", { X = k, Y = k, Z = k })
+                self.parts[#self.parts + 1] = { def = { name = "voxel", color = key, loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { k, k, k } }, comp = comp, voxel = true }
+                total = total + 1
+            end
+        end
+    end
+    self.report.voxels = total .. "（" .. mode .. "）"
+end
+
 -- 换颜色（陪伴程序切换角色时会发来）
 function Body:setColors(colors)
+    for k, v in pairs(colors) do self.userColors[k] = v end
+    if self.skin then return end
     for k, v in pairs(colors) do self.colors[k] = v end
     local material = firstMaterial()
     for _, p in ipairs(self.parts) do
@@ -212,12 +299,31 @@ function Body:setColors(colors)
     end
 end
 
+-- 旋转后部件本地 +Z 轴在父空间里的方向（虚幻 FRotationMatrix 的 Z 轴）
+local function zAxis(pitch, yaw, roll)
+    local sp, cp = math.sin(math.rad(pitch)), math.cos(math.rad(pitch))
+    local sy, cy = math.sin(math.rad(yaw)), math.cos(math.rad(yaw))
+    local sr, cr = math.sin(math.rad(roll)), math.cos(math.rad(roll))
+    return -(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp
+end
+Body.zAxis = zAxis
+
+-- 带 hinge 标记的部件：loc 是“根部”（本地 -Z 端），绕根部转动；返回部件中心位置
+local function hingeCenter(d, pitch, yaw, roll)
+    local half = d.scale[3] * 50
+    local zx, zy, zz = zAxis(pitch, yaw, roll)
+    return { X = d.loc[1] + zx * half, Y = d.loc[2] + zy * half, Z = d.loc[3] + zz * half }
+end
+Body.hingeCenter = hingeCenter
+
 -- 每帧调用：翅膀角度、头部挤压
 function Body:applyTransforms(wing, headScale, glow)
     for _, p in ipairs(self.parts) do
         local d = p.def
+        if p.voxel then goto continue end
         -- 静态部件（眼睛、触角等）只摆一次，省掉每帧的引擎调用
-        local animated = d.wing or d.lamp or d.name == "head" or d.name == "dress" or d.name == "hair"
+        local squash = d.squash or d.name == "head" or d.name == "dress" or d.name == "hair"
+        local animated = d.wing or d.lamp or squash
         if U.valid(p.comp) and (animated or not p.placed) then
             p.placed = true
             local roll = d.rot[3]
@@ -225,7 +331,12 @@ function Body:applyTransforms(wing, headScale, glow)
                 local amp = d.upper and 1 or 0.75
                 roll = roll + d.wing * wing * amp
             end
-            if not p.locSet then
+            if d.hinge then
+                -- 绕根部扇动：位置和角度一次设好，和普通翅膀一样每帧一次调用
+                p.locSet = true
+                U.ok(p.comp, "K2_SetRelativeLocationAndRotation", hingeCenter(d, d.rot[1], d.rot[2], roll),
+                    { Pitch = d.rot[1], Yaw = d.rot[2], Roll = roll }, false, {}, true)
+            elseif not p.locSet then
                 p.locSet = true
                 U.ok(p.comp, "K2_SetRelativeLocationAndRotation",
                     { X = d.loc[1], Y = d.loc[2], Z = d.loc[3] },
@@ -237,7 +348,7 @@ function Body:applyTransforms(wing, headScale, glow)
             if d.wing and p.scaleSet then goto continue end
             p.scaleSet = true
             local sx, sy, sz = d.scale[1], d.scale[2], d.scale[3]
-            if d.name == "head" or d.name == "dress" or d.name == "hair" then
+            if squash then
                 sx, sy, sz = sx * headScale.X, sy * headScale.Y, sz * headScale.Z
             elseif d.lamp and glow then
                 local k = 0.85 + glow * 0.3

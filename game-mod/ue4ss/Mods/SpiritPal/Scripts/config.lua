@@ -62,6 +62,9 @@ return {
     -- 想换成游戏里现成的模型（或你自己打包的模型），把 BodyMeshOverride 填成 StaticMesh 路径，
     -- 例如 "/Game/xxx/SM_Something.SM_Something"；留空使用默认拼装外观。
     BodyMeshOverride = "",
+    -- 形象：ayin（阿萤，默认）/ crane（纸鹤）/ lantern（灯笼妖）/ sword（小剑灵）/ sparrow（团雀）
+    -- 或者设置页“形象 → 导入 3D 模型”生成的名字。形象文件在 Scripts/skins 和 runtime/skins 里
+    Skin = "ayin",
     BodyOverrideScale = 1.0,
     -- 颜色（0~1）。陪伴程序换角色时会通过指令覆盖。
     BodyColor = { R = 1.00, G = 0.86, B = 0.55 },

@@ -71,8 +71,9 @@ def cmd_voices(cfg, persona):
 
     player = Player(cfg["tts"].get("output_device", ""))
     base = dict(persona.get("voice", default={}) or {})
-    for i in range(1, 100):
-        v = f"zf_{i:03d}"
+    from .tts import kokoro_voices
+
+    for i, v in enumerate(kokoro_voices(), 1):   # 只试真实存在的音色（编号不连续，填不存在的会卡住）
         try:
             t = KokoroTTS(cfg["tts"].get("kokoro", {}), {**base, "kokoro_voice": v}) if i == 1 else t
             t.voice = v
@@ -237,6 +238,15 @@ def run_gui(cfg, persona):
         if app.brain:
             app.brain.interrupt()
 
+    def look_now():
+        if app.ready:
+            app.brain.interrupt()
+            app.brain.look()
+
+    def battle_report():
+        if app.ready:
+            app.brain.user_said("给我来个今日战报：这次玩了多久、死了几次、打过谁，再毒舌点评一句。")
+
     # pynput 回调在别的线程，切回界面线程
     def on_ui(fn):
         return lambda: bus.call_soon(fn)
@@ -246,6 +256,7 @@ def run_gui(cfg, persona):
         hk.get("type_chat", ""): on_ui(chat.popup),
         hk.get("stop_talking", ""): stop_talking,
         hk.get("toggle_banter", ""): on_ui(toggle_banter),
+        hk.get("look", ""): look_now,
     })
     keys.start()
 
@@ -263,6 +274,8 @@ def run_gui(cfg, persona):
     tray = make_tray(qapp, persona, {
         "设置…": open_settings_window,
         "打字聊天": chat.popup,
+        "看一眼屏幕": look_now,
+        "今日战报": battle_report,
         "显示/隐藏立绘": toggle_overlay,
         "静音/取消静音": toggle_mute,
         "主动吐槽 开/关": toggle_banter,

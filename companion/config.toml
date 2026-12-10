@@ -22,6 +22,8 @@ type_chat = "ctrl+alt+t"
 stop_talking = "ctrl+alt+s"
 # 主动吐槽开关
 toggle_banter = "ctrl+alt+b"
+# 看一眼：截一张屏幕给她看（需要能看图的模型，qwen3.5 系列可以）
+look = "ctrl+alt+v"
 
 [stt]
 # 本地语音识别引擎：
@@ -117,3 +119,10 @@ opacity = 0.96
 cpu_threads = 4
 # 程序以“低于正常”优先级运行，CPU 紧张时游戏优先
 low_priority = true
+
+[vision]
+# “看一眼”：按 look 键，或者你说“你看/这是什么/屏幕上…”时，截一张图交给本地大模型看。图片不出你的电脑。
+enabled = true
+auto_on_words = true
+# 截图缩小到最长边多少像素再给模型（越小越快、越省显存）
+max_side = 1024

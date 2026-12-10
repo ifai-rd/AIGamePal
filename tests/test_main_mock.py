@@ -43,7 +43,8 @@ def run():
       ProjectWorldLocationToScreen = function(self, w, out, rel) out.X = 800; out.Y = 400; return true end })
     lastPlaced = nil
     local function makeComp(n) return Obj(n, { K2_SetRelativeLocationAndRotation=function() rec("relLoc") end,
-      K2_SetRelativeRotation=function() rec("relRot") end, SetRelativeScale3D=function() rec("relScale") end }) end
+      K2_SetRelativeRotation=function() rec("relRot") end, SetRelativeScale3D=function() rec("relScale") end,
+      AddInstance=function() rec("AddInstance"); return 0 end }) end
     actor = Obj("Actor", {
       StaticMeshComponent = makeComp("root"),
       AddComponentByClass = function(self, cls) rec("AddComponentByClass"); return makeComp("c") end,
@@ -122,6 +123,44 @@ def run():
     # 快捷键能跑
     for f in L.eval('keybinds').values():
         f()
+    # 换形象：设置页写 Skin → 销毁重建，换成团雀；每帧调用仍然很少
+    import time
+    (tmp / "runtime/settings.txt").write_text("Skin\tsparrow\n", encoding="utf-8")
+    L.execute('PawnHealth.CurrentValue = 1000; keybinds[1]()')  # 上面按过一次 F10（隐藏），再按一次显示
+    for i in range(240, 300):
+        L.execute(f'_clock = {i/60}; PlayerPos.X = PlayerPos.X + 5; Loop()')
+    L.execute('calls = {}')
+    for i in range(300, 600):
+        L.execute(f'_clock = {i/60}; PlayerPos.X = PlayerPos.X + 5; Loop()')
+    calls = dict(L.eval('calls').items())
+    log = (tmp / "runtime/spiritpal.log").read_text(encoding="utf-8")
+    assert "换形象：sparrow" in log, log[-500:]
+    assert '"skin":"sparrow"' in log
+    assert '"skin":"sparrow"' in log or "sparrow" in log
+    per = (calls.get("relLoc",0) + calls.get("relRot",0) + calls.get("relScale",0)) / 300
+    print("团雀每帧部件引擎调用约", round(per, 1))
+    assert 2 < per < 12, per
+    # 导入的体素形象（放在 runtime/skins）：用实例化组件，每帧不增加调用
+    (tmp / "runtime/skins").mkdir(exist_ok=True)
+    vox = "name 方块\ncolor c1 1 0 0\nvoxel 2\nv c1 " + " ".join(f"{x} 0 {z}" for x in range(-5, 5) for z in range(-8, 8)) + "\n"
+    (tmp / "runtime/skins/blocky.skin").write_text(vox, encoding="utf-8")
+    (tmp / "runtime/settings.txt").write_text("Skin\tblocky\n", encoding="utf-8")
+    L.execute('calls = {}')
+    for i in range(600, 900):
+        L.execute(f'_clock = {i/60}; PlayerPos.X = PlayerPos.X + 5; Loop()')
+    calls = dict(L.eval('calls').items())
+    log = (tmp / "runtime/spiritpal.log").read_text(encoding="utf-8")
+    assert "换形象：blocky" in log
+    assert calls.get("AddInstance") == 160, calls.get("AddInstance")
+    per = (calls.get("relLoc",0) + calls.get("relRot",0) + calls.get("relScale",0)) / 300
+    print("体素形象每帧部件引擎调用约", round(per, 1))
+    assert per < 2, per
+    # 不存在的形象：退回阿萤，不报错
+    (tmp / "runtime/settings.txt").write_text("Skin\tnope\n", encoding="utf-8")
+    for i in range(900, 1100):
+        L.execute(f'_clock = {i/60}; Loop()')
+    log = (tmp / "runtime/spiritpal.log").read_text(encoding="utf-8")
+    assert "换形象：ayin" in log and "WARN" not in log, log[-800:]
     print("PASS main mock")
 
 if __name__ == "__main__":

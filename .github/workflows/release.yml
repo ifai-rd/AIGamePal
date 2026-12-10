@@ -30,13 +30,15 @@ jobs:
           grep -q "^## $V" CHANGELOG.md || { echo "::error::CHANGELOG.md 里没有 ## $V 这一节"; exit 1; }
       - name: 测试
         run: |
-          pip install lupa numpy httpx
+          pip install lupa numpy httpx trimesh scipy pillow
           python tests/test_lua.py
           python tests/test_main_mock.py
           python tests/test_livecfg.py
           (cd tests && python test_gaits.py)
           python tests/test_cross.py
           python tests/test_companion.py
+          python tests/test_tts_local.py
+          python tests/test_skins.py
       - name: 打包
         run: |
           V=${{ steps.v.outputs.version }}

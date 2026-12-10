@@ -29,6 +29,7 @@ class LLM:
         self.num_ctx = int(cfg.get("num_ctx", 8192))
         self.client = httpx.Client(timeout=httpx.Timeout(120, connect=5))
         self.tools_supported = True
+        self._vision: bool | None = None
 
     def check(self) -> str | None:
         """返回 None 表示正常，否则返回给人看的错误说明。"""
@@ -44,6 +45,36 @@ class LLM:
         except httpx.HTTPError as e:
             return f"连不上本地大模型服务 {self.base}（{e.__class__.__name__}）。请先启动 Ollama。"
         return None
+
+    def can_see(self) -> bool:
+        """模型能不能看图。Ollama 查 /api/show 的 capabilities；OpenAI 兼容接口默认当作能看（看不了会报错）。"""
+        if self._vision is not None:
+            return self._vision
+        if self.provider != "ollama":
+            self._vision = True
+            return True
+        try:
+            r = self.client.post(f"{self.base}/api/show", json={"model": self.model}, timeout=5)
+            r.raise_for_status()
+            caps = r.json().get("capabilities") or []
+            self._vision = "vision" in caps
+        except (httpx.HTTPError, ValueError):
+            return False   # 这次查不到，下次再查
+        return self._vision
+
+    @staticmethod
+    def with_image(messages: list[dict], image_b64: str, provider: str = "ollama") -> list[dict]:
+        """把截图挂到最后一条用户消息上。"""
+        msgs = [dict(m) for m in messages]
+        for m in reversed(msgs):
+            if m.get("role") == "user":
+                if provider == "ollama":
+                    m["images"] = [image_b64]
+                else:
+                    m["content"] = [{"type": "text", "text": m.get("content", "")},
+                                    {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + image_b64}}]
+                break
+        return msgs
 
     def _headers(self):
         return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
