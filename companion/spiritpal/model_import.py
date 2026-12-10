@@ -375,8 +375,12 @@ def palette(groups: dict[str, Group], k: int = 8, iters: int = 12):
     if len(uniq) <= k:
         centers = uniq
     else:
-        rng = np.random.default_rng(0)
-        centers = uniq[rng.choice(len(uniq), k, replace=False)]
+        # 最远点初始化：眼睛、腮红这种面积小但显眼的颜色不会被大面积颜色吞掉
+        centers = [uniq[np.argmax(np.bincount(np.unique(np.round(tc, 2), axis=0, return_inverse=True)[1].ravel()))]]
+        for _ in range(k - 1):
+            d = np.min(((uniq[:, None, :] - np.array(centers)[None]) ** 2).sum(-1), 1)
+            centers.append(uniq[int(np.argmax(d))])
+        centers = np.array(centers, dtype=np.float64)
         for _ in range(iters):
             lab = np.argmin(((tc[:, None, :] - centers[None]) ** 2).sum(-1), 1)
             for i in range(len(centers)):

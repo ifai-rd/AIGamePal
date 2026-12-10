@@ -87,6 +87,10 @@ def select(objs, active=None):
     bpy.context.view_layer.objects.active = active or (objs[0] if objs else None)
 
 
+# 导入器给骨骼显示用的隐藏小球之类，不是模型本身
+for o in list(bpy.context.scene.objects):
+    if o.type == "MESH" and (o.hide_get() or o.hide_viewport or o.hide_render or not o.visible_get()):
+        bpy.data.objects.remove(o, do_unlink=True)
 if not meshes():
     sys.exit("模型里没有网格")
 
@@ -176,7 +180,15 @@ if OPT.get("clean") or OPT.get("keep_largest"):
                 parts.append(comp)
             parts.sort(key=len, reverse=True)
             if parts:
-                drop = parts[1:] if OPT.get("keep_largest") else [p for p in parts if len(p) < 0.01 * len(bm.faces)]
+                def diag(p):
+                    vs = np.array([v.co[:] for f in p for v in f.verts])
+                    return float(np.linalg.norm(vs.max(0) - vs.min(0)))
+                whole = diag([f for p in parts for f in p])
+                if OPT.get("keep_largest"):
+                    drop = parts[1:]
+                else:
+                    # 碎块 = 又小（不到整体 4%）又少面的块；翅膀、耳朵这种面少但大的块保留
+                    drop = [p for p in parts[1:] if diag(p) < 0.04 * whole]
                 dead = [f for p in drop for f in p]
                 if dead:
                     bmesh.ops.delete(bm, geom=dead, context="FACES")
@@ -211,7 +223,15 @@ if OPT.get("faces"):
 
 # ------------------------------------------------------------------ 拆部件
 def bbox(objs):
-    pts = np.array([o.matrix_world @ Vector(c) for o in objs for c in o.bound_box])
+    # 用顶点算（bound_box 在改完网格后不会马上更新）
+    pts = []
+    for o in objs:
+        co = np.zeros(len(o.data.vertices) * 3, dtype=np.float64)
+        o.data.vertices.foreach_get("co", co)
+        co = co.reshape(-1, 3)
+        mw = np.array(o.matrix_world)
+        pts.append(co @ mw[:3, :3].T + mw[:3, 3])
+    pts = np.concatenate(pts) if pts else np.zeros((1, 3))
     return pts.min(0), pts.max(0)
 
 
@@ -265,17 +285,27 @@ for spec in OPT["rename"]:
 def base_image(o):
     for slot in o.material_slots:
         m = slot.material
-        if m and m.use_nodes:
+        if m and m.node_tree:
             for n in m.node_tree.nodes:
                 if n.type == "TEX_IMAGE" and n.image and n.image.size[0] > 0:
                     return n.image
     return None
 
 
+def base_color_of(m):
+    if m and m.node_tree:
+        for n in m.node_tree.nodes:
+            if n.type == "BSDF_PRINCIPLED":
+                return list(n.inputs["Base Color"].default_value)[:3]
+    if m:
+        return list(m.diffuse_color)[:3]
+    return [0.8, 0.8, 0.8]
+
+
 def base_color(o):
     for slot in o.material_slots:
         m = slot.material
-        if m and m.use_nodes:
+        if m and m.node_tree:
             for n in m.node_tree.nodes:
                 if n.type == "BSDF_PRINCIPLED":
                     return list(n.inputs["Base Color"].default_value)[:3]
@@ -311,7 +341,8 @@ def set_loop_colors(o, rgb):
     a.data.foreach_set("color", arr.ravel())
     # 材质改成直接显示顶点色，导出 glb 时颜色写进 COLOR_0
     mat = bpy.data.materials.get("VertexColor") or bpy.data.materials.new("VertexColor")
-    mat.use_nodes = True
+    if not mat.node_tree:
+        mat.use_nodes = True
     nt = mat.node_tree
     bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
     vc = next((n for n in nt.nodes if n.type == "VERTEX_COLOR"), None) or nt.nodes.new("ShaderNodeVertexColor")
@@ -342,7 +373,13 @@ def bake(o):
     existing = get_loop_colors(o)
     if existing is not None:
         return existing
-    return np.tile(np.array(base_color(o), np.float32), (n, 1))
+    # 每个面按它自己的材质底色（.obj/.mtl 常见：一个部件多种颜色）
+    mats = [base_color_of(slot.material) for slot in o.material_slots] or [base_color(o)]
+    mi = np.zeros(len(me.polygons), dtype=np.int64)
+    me.polygons.foreach_get("material_index", mi)
+    loop_poly = np.repeat(np.arange(len(me.polygons)), [len(p.loop_indices) for p in me.polygons])
+    pal = np.array(mats, np.float32)
+    return pal[np.clip(mi[loop_poly], 0, len(pal) - 1)]
 
 
 if OPT.get("bake_colors") or OPT.get("palette") or OPT["color"] or OPT.get("tint"):
@@ -363,13 +400,23 @@ if OPT.get("bake_colors") or OPT.get("palette") or OPT["color"] or OPT.get("tint
     if OPT.get("palette"):
         k = int(OPT["palette"])
         allc = np.concatenate(list(cols.values()))
-        rng = np.random.default_rng(0)
-        cent = allc[rng.choice(len(allc), min(k, len(allc)), replace=False)]
-        for _ in range(20):
-            lab = np.argmin(((allc[:, None, :] - cent[None]) ** 2).sum(-1), 1)
-            for j in range(len(cent)):
-                if (lab == j).any():
-                    cent[j] = allc[lab == j].mean(0)
+        q = np.round(allc * 255).astype(np.int32)
+        uniq = np.unique(q, axis=0)
+        if len(uniq) <= k:
+            cent = uniq.astype(np.float32) / 255
+        else:
+            # 最远点初始化：小块但显眼的颜色（眼睛、裙子）不会被大面积颜色吞掉
+            cent = [allc[0]]
+            for _ in range(k - 1):
+                d = np.min(((allc[:, None, :] - np.array(cent)[None]) ** 2).sum(-1), 1)
+                cent.append(allc[int(np.argmax(d))])
+            cent = np.array(cent, np.float32)
+            for _ in range(20):
+                lab = np.argmin(((allc[:, None, :] - cent[None]) ** 2).sum(-1), 1)
+                for j in range(len(cent)):
+                    if (lab == j).any():
+                        cent[j] = allc[lab == j].mean(0)
+        lab = np.argmin(((allc[:, None, :] - cent[None]) ** 2).sum(-1), 1)
         start = 0
         for name in cols:
             n = len(cols[name])
@@ -445,10 +492,13 @@ if OPT.get("preview"):
     lo, hi = bbox(meshes())
     mid = Vector(((lo + hi) / 2).tolist())
     cam.data.ortho_scale = float(max(hi - lo)) * 1.35
-    base = str(Path(OPT["preview"]).with_suffix(""))
+    base = str(Path(OPT["preview"]).resolve().with_suffix(""))
     # 模型正面是 -Y（glTF 的 +Z）
     for tag, az in (("front", 0), ("side", 90), ("34", 35)):
         d = Vector((math.sin(math.radians(az)), -math.cos(math.radians(az)), 0.25)).normalized()
+        ext = hi - lo
+        horiz = abs(math.cos(math.radians(az))) * ext[0] + abs(math.sin(math.radians(az))) * ext[1]
+        cam.data.ortho_scale = float(max(horiz, ext[2])) * 1.2
         cam.location = mid + d * 10
         cam.rotation_euler = (mid - cam.location).to_track_quat("-Z", "Y").to_euler()
         scene.render.filepath = f"{base}_{tag}.png"
