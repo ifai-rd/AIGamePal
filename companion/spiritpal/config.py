@@ -122,7 +122,8 @@ class Persona:
 
     @property
     def system_prompt(self) -> str:
-        return self.data.get("system_prompt", "")
+        p = self.data.get("system_prompt", "")
+        return p.replace("{name}", self.name).replace("{call}", str(self.data.get("player_call", "大侠")))
 
     def get(self, *keys, default=None):
         d = self.data
@@ -134,18 +135,57 @@ class Persona:
 
 
 def load_persona(key: str) -> Persona:
+    """persona.toml 是角色原版；设置页面改过的内容存在同目录 persona.local.toml，叠加在上面（删掉它 = 恢复原版）。"""
     pdir = APP_DIR / "personas" / key
     if not (pdir / "persona.toml").exists():
         raise FileNotFoundError(f"找不到角色配置 {pdir / 'persona.toml'}")
     data = load_toml(pdir / "persona.toml")
-    # 设置页面改过的内容存在 persona.local.toml，覆盖在原文件之上（删掉它 = 恢复默认）
     local = pdir / "persona.local.toml"
     if local.exists():
         try:
             data = _deep_merge(data, load_toml(local))
-        except Exception as e:  # noqa: BLE001
-            log.warning("persona.local.toml 读取失败，已忽略：%s", e)
+        except Exception as e:
+            log.warning("角色自定义文件读不了，先用原版：%s（%s）", local, e)
     return Persona(key=key, dir=pdir, name=data.get("name", key), data=data)
+
+
+def list_personas() -> list[dict]:
+    out = []
+    for p in sorted((APP_DIR / "personas").glob("*/persona.toml")):
+        try:
+            d = load_persona(p.parent.name)
+            out.append({"key": d.key, "name": d.name, "custom": (p.parent / "persona.local.toml").exists()})
+        except Exception:
+            continue
+    return out
+
+
+def _tk_merge(table, updates: dict):
+    import tomlkit
+
+    for k, v in updates.items():
+        if isinstance(v, dict):
+            if k not in table or not isinstance(table[k], dict):
+                table[k] = tomlkit.table()
+            _tk_merge(table[k], v)
+        else:
+            table[k] = v
+
+
+def write_toml(path: Path, updates: dict, header: str = "", replace: bool = False):
+    """把 updates 合并进 TOML 文件（保留文件里原有的注释）；先写临时文件再替换，写到一半断电也不会把配置弄坏。"""
+    import tomlkit
+
+    if path.exists() and not replace:
+        doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+    else:
+        doc = tomlkit.document()
+        for line in header.strip().splitlines():
+            doc.add(tomlkit.comment(line.lstrip("# ")))
+    _tk_merge(doc, updates)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(tomlkit.dumps(doc), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def load_config(path: Path | None = None) -> dict:
@@ -153,5 +193,15 @@ def load_config(path: Path | None = None) -> dict:
     cfg = load_toml(path)
     local = path.with_name("config.local.toml")
     if local.exists():
-        cfg = _deep_merge(cfg, load_toml(local))
+        try:
+            cfg = _deep_merge(cfg, load_toml(local))
+        except Exception as e:
+            log.warning("config.local.toml 读不了，先用默认配置：%s", e)
     return cfg
+
+
+def save_local_config(updates: dict, path: Path | None = None):
+    """把设置页面改的项合并进 config.local.toml（config.toml 保持原样，方便以后升级覆盖）。"""
+    path = path or (APP_DIR / "config.local.toml")
+    write_toml(path, updates,
+               "本机自定义设置（设置页面自动写入，会覆盖 config.toml 里的同名项）。删掉这个文件 = 全部恢复默认。")

@@ -8,6 +8,12 @@ game_dir = ""
 # runtime_dir = "D:/SteamLibrary/steamapps/common/PBZ/platform/steam/ue4ss/Mods/SpiritPal/runtime"
 runtime_dir = ""
 
+[perf]
+# 别跟游戏抢 CPU：语音识别/合成最多用几个 CPU 线程（0 = 不限，会占满所有核心，游戏可能顿一下）
+cpu_threads = 4
+# 把陪伴程序的优先级调低，游戏优先
+low_priority = true
+
 [persona]
 # 角色文件夹名（personas/ 下）。想换角色就复制一份 personas/ayin 改改，再把这里换成新文件夹名。
 name = "ayin"
@@ -41,8 +47,8 @@ input_device = ""
 # ollama（默认）或 openai（兼容 OpenAI 接口的本地服务：LM Studio、llama.cpp server、vLLM 等）
 provider = "ollama"
 base_url = "http://127.0.0.1:11434"
-# 默认 qwen3.5:4b：和游戏（4K 下约占 5.7GB 显存）一起跑最稳。显存 16GB 以上或开了 DLSS 可换 qwen3.5:9b（人设效果更好）
-model = "qwen3.5:4b"
+# 默认 qwen3.5:9b（约 6.6GB 显存）；和游戏一起跑卡顿就换 qwen3.5:4b（约 3.3GB）
+model = "qwen3.5:9b"
 # 上下文长度，越大越占显存。陪聊 8192 足够
 num_ctx = 8192
 temperature = 0.85
@@ -51,6 +57,8 @@ think = false
 # openai 兼容服务需要的话填
 api_key = ""
 max_history_turns = 12
+# 闲聊最多说几句就停（实测模型常常一口气说一百多字，念十几秒）
+max_sentences = 2
 
 [tts]
 # kokoro（默认，CPU 跑，不抢显卡）/ qwen3tts（音质更好，用显卡）/ piper / sapi（Windows 自带）/ gptsovits / none
@@ -91,6 +99,11 @@ web_search = true
 web_results = 4
 # 搜索引擎（国内网络建议 bing；可写多个用逗号分隔，auto = 自动挑）
 search_backend = "bing,auto"
+# 怎么判断要查攻略：keyword = 听到“怎么打/在哪/攻略/加点/推荐…”就先查再答（推荐，实测模型都不会主动查）；
+# tool = 交给模型自己决定要不要调用 search_guide
+trigger = "keyword"
+# 讲攻略最多说几句
+max_sentences = 4
 # 搜索时自动加的前缀
 query_prefix = "影之刃零"
 
@@ -111,9 +124,3 @@ size = 220
 margin_x = 40
 margin_y = 120
 opacity = 0.96
-
-[perf]
-# 语音识别/合成最多用几个 CPU 线程（0 = 不限）。限住它们，玩游戏时她说话不会让游戏顿一下
-cpu_threads = 4
-# 程序以“低于正常”优先级运行，CPU 紧张时游戏优先
-low_priority = true

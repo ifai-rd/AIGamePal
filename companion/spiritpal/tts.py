@@ -49,6 +49,19 @@ class NoTTS(TTS):
         return np.zeros(0, dtype=np.float32), 24000
 
 
+def kokoro_local_dir(repo: str):
+    """本机 HuggingFace 缓存里的 Kokoro 快照目录（有 config.json 和 .pth 才算）。"""
+    import os
+
+    roots = [Path(os.environ["HF_HOME"]) / "hub"] if os.environ.get("HF_HOME") else []
+    roots.append(Path.home() / ".cache" / "huggingface" / "hub")
+    for r in roots:
+        for snap in sorted((r / f"models--{repo.replace('/', '--')}" / "snapshots").glob("*")):
+            if (snap / "config.json").exists() and list(snap.glob("*.pth")):
+                return snap
+    return None
+
+
 class KokoroTTS(TTS):
     def __init__(self, cfg: dict, voice: dict):
         from kokoro import KModel, KPipeline
@@ -63,7 +76,14 @@ class KokoroTTS(TTS):
             except Exception:
                 device = "cpu"
         log.info("加载 Kokoro 语音模型 %s（%s）…首次会自动下载", repo, device)
-        self.model = KModel(repo_id=repo).to(device).eval()
+        # 实测（2026-12-10，国内网络）：传 repo_id 时，加载模型和每个音色第一次用都会先联网查更新，
+        # 连不上要干等约 10 秒。本机缓存里有就直接用本地文件。
+        self.local = kokoro_local_dir(repo)
+        if self.local:
+            pth = sorted(self.local.glob("*.pth"))[0]
+            self.model = KModel(repo_id=repo, config=str(self.local / "config.json"), model=str(pth)).to(device).eval()
+        else:
+            self.model = KModel(repo_id=repo).to(device).eval()
         en = KPipeline(lang_code="a", repo_id=repo, model=False)
 
         def en_callable(t):
@@ -75,15 +95,25 @@ class KokoroTTS(TTS):
         self.pipe = KPipeline(lang_code="z", repo_id=repo, model=self.model, en_callable=en_callable)
         self.voice = voice.get("kokoro_voice", "zf_001")
         self.speed = float(voice.get("speed", 1.1))
+        import threading
+
+        self.lock = threading.RLock()   # 设置页面试听时会临时换音色，和正常说话错开
 
     def synth(self, text):
+        with self.lock:
+            return self._synth(text)
+
+    def _synth(self, text):
         base = self.speed
 
         def speed(len_ps):  # 长句放慢一点，防止赶
             s = 1.0 if len_ps <= 83 else (1 - (len_ps - 83) / 500 if len_ps < 183 else 0.8)
             return s * base
 
-        parts = [r.audio for r in self.pipe(text, voice=self.voice, speed=speed)]
+        voice = self.voice
+        if self.local and (self.local / "voices" / f"{voice}.pt").exists():
+            voice = str(self.local / "voices" / f"{voice}.pt")
+        parts = [r.audio for r in self.pipe(text, voice=voice, speed=speed)]
         if not parts:
             return np.zeros(0, dtype=np.float32), 24000
         audio = np.concatenate([p.cpu().numpy() if hasattr(p, "cpu") else np.asarray(p) for p in parts])

@@ -68,7 +68,7 @@ function Body.new(cfg)
             body = cfg.BodyColor, wing = cfg.WingColor, accent = cfg.AccentColor,
             dark = { R = 0.03, G = 0.03, B = 0.05 }, white = { R = 1, G = 0.97, B = 0.8 },
             hair = cfg.HairColor or { R = 0.10, G = 0.16, B = 0.26 },
-        }, report = {} }, Body)
+        }, report = {}, wingScale = 1 }, Body)
     return self
 end
 
@@ -212,6 +212,13 @@ function Body:setColors(colors)
     end
 end
 
+function Body:setLightColor(c)
+    self.cfg.LightColor = { R = c.R * 255, G = c.G * 255, B = c.B * 255 }
+    if U.valid(self.light) then
+        U.ok(self.light, "SetLightColor", { R = c.R, G = c.G, B = c.B, A = 1 }, true)
+    end
+end
+
 -- 每帧调用：翅膀角度、头部挤压
 function Body:applyTransforms(wing, headScale, glow)
     for _, p in ipairs(self.parts) do
@@ -225,27 +232,21 @@ function Body:applyTransforms(wing, headScale, glow)
                 local amp = d.upper and 1 or 0.75
                 roll = roll + d.wing * wing * amp
             end
-            if not p.locSet then
-                p.locSet = true
-                U.ok(p.comp, "K2_SetRelativeLocationAndRotation",
-                    { X = d.loc[1], Y = d.loc[2], Z = d.loc[3] },
-                    { Pitch = d.rot[1], Yaw = d.rot[2], Roll = roll }, false, {}, true)
-            elseif d.wing then
-                -- 翅膀每帧只改角度（位置、大小不变），少调用引擎
-                U.ok(p.comp, "K2_SetRelativeRotation", { Pitch = d.rot[1], Yaw = d.rot[2], Roll = roll }, false, {}, true)
-            end
-            if d.wing and p.scaleSet then goto continue end
-            p.scaleSet = true
+            U.ok(p.comp, "K2_SetRelativeLocationAndRotation",
+                { X = d.loc[1], Y = d.loc[2], Z = d.loc[3] },
+                { Pitch = d.rot[1], Yaw = d.rot[2], Roll = roll }, false, {}, true)
             local sx, sy, sz = d.scale[1], d.scale[2], d.scale[3]
             if d.name == "head" or d.name == "dress" or d.name == "hair" then
                 sx, sy, sz = sx * headScale.X, sy * headScale.Y, sz * headScale.Z
+            elseif d.wing then
+                local w = self.wingScale or 1
+                sy, sz = sy * w, sz * w
             elseif d.lamp and glow then
                 local k = 0.85 + glow * 0.3
                 sx, sy, sz = sx * k, sy * k, sz * k
             end
             U.ok(p.comp, "SetRelativeScale3D", { X = sx, Y = sy, Z = sz })
         end
-        ::continue::
     end
     if glow and U.valid(self.light) then
         U.ok(self.light, "SetIntensity", (self.cfg.LightIntensity or 0) * (0.55 + glow * 0.6))

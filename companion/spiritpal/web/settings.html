@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>灵伴 · 设置</title>
+<style>
+:root {
+  --ink-0: #09080a;
+  --ink-1: #110f10;
+  --ink-2: #171415;
+  --ink-3: #201b1c;
+  --ink-4: #2b2425;
+  --line: #3b302d;
+  --line-2: #574640;
+  --gold: #c9a66b;
+  --gold-2: #ead2a0;
+  --red: #c41f2e;
+  --red-2: #e3394a;
+  --red-deep: #6e0f17;
+  --paper: #f0e7d7;
+  --paper-2: #cfc4b2;
+  --muted: #988c7c;
+  --ok: #7fc69a;
+  --warn: #e7b45a;
+  --serif: "STKaiti", "KaiTi", "楷体", "Kaiti SC", "Noto Serif SC", serif;
+  --sans: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --num: "Bahnschrift", "DIN Alternate", "Segoe UI", sans-serif;
+  --cut: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+  --cut-s: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
+  accent-color: var(--red);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  font: 14px/1.6 var(--sans);
+  color: var(--paper);
+  background:
+    radial-gradient(1200px 600px at 88% -10%, rgba(196, 31, 46, .20), transparent 60%),
+    radial-gradient(900px 700px at -10% 110%, rgba(201, 166, 107, .08), transparent 60%),
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 .95  0 0 0 0 .88  0 0 0 .05 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+    var(--ink-0);
+  overflow: hidden;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+::selection { background: var(--red); color: #fff; }
+:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 3px; }
+
+.app { display: grid; grid-template-columns: 228px minmax(0, 1fr) 340px; height: 100vh; }
+
+/* ---------------------------------------------------- 左侧导航 */
+.side {
+  border-right: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(23, 20, 21, .92), rgba(10, 9, 10, .96));
+  display: flex; flex-direction: column; padding: 26px 0 18px;
+}
+.brand { display: flex; align-items: center; gap: 14px; padding: 0 22px 26px; }
+.seal {
+  inline-size: 46px; block-size: 46px; flex: none;
+  display: grid; place-items: center;
+  background: var(--red); color: #fff3e6;
+  font: 700 17px/1.05 var(--serif); writing-mode: vertical-rl; letter-spacing: 2px;
+  box-shadow: inset 0 0 0 2px rgba(255, 240, 220, .55), inset 0 0 0 4px var(--red), 0 6px 18px rgba(196, 31, 46, .35);
+  border-radius: 3px; transform: rotate(-4deg);
+}
+.brand h1 { margin: 0; font: 26px/1.1 var(--serif); letter-spacing: 4px; }
+.brand small { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; letter-spacing: .5px; white-space: nowrap; }
+nav { display: flex; flex-direction: column; gap: 2px; padding: 0 12px; }
+nav button {
+  all: unset; cursor: pointer; position: relative;
+  display: grid; grid-template-columns: 40px 1fr; align-items: center; gap: 10px;
+  padding: 11px 12px; border-radius: 4px; color: var(--paper-2);
+  transition: background .2s, color .2s;
+}
+nav button .g { font: 26px/1 var(--serif); color: var(--muted); text-align: center; transition: color .2s, transform .25s; }
+nav button .t { font-size: 14px; }
+nav button .t small { display: block; color: var(--muted); font-size: 11px; }
+nav button:hover { background: rgba(255, 255, 255, .03); color: var(--paper); }
+nav button:focus-visible { outline: 2px solid var(--gold-2); outline-offset: -2px; }
+nav button[aria-current="page"] { background: linear-gradient(90deg, rgba(196, 31, 46, .22), rgba(196, 31, 46, 0)); color: var(--paper); }
+nav button[aria-current="page"]::before {
+  content: ""; position: absolute; inset-block: 9px; inset-inline-start: -12px; inline-size: 3px;
+  background: var(--red-2); box-shadow: 0 0 12px var(--red);
+}
+nav button[aria-current="page"] .g { color: var(--gold-2); transform: scale(1.08); }
+.side .grow { flex: 1; }
+.status { margin: 0 18px; padding: 12px 14px; border: 1px solid var(--line); background: rgba(0, 0, 0, .25); clip-path: var(--cut-s); font-size: 12px; color: var(--paper-2); }
+.status div { display: flex; align-items: center; gap: 8px; }
+.status div + div { margin-top: 6px; }
+.dot { inline-size: 8px; block-size: 8px; border-radius: 50%; background: #5a504a; flex: none; }
+.dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.dot.warn { background: var(--warn); }
+
+/* ---------------------------------------------------- 主区 */
+main { position: relative; overflow: auto; padding: 34px 44px 120px; scroll-behavior: smooth; }
+main::-webkit-scrollbar { inline-size: 10px; }
+main::-webkit-scrollbar-thumb { background: var(--ink-4); border: 3px solid var(--ink-0); border-radius: 10px; }
+.panel { display: none; position: relative; max-inline-size: 860px; animation: rise .35s ease both; }
+.panel.on { display: block; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+.panel > .wm {
+  position: absolute; inset-block-start: -30px; inset-inline-end: -20px; pointer-events: none; user-select: none;
+  font: 300px/1 var(--serif); color: rgba(196, 31, 46, .055);
+}
+.head { position: relative; margin-bottom: 22px; }
+.head h2 { margin: 0; font: 34px/1.2 var(--serif); letter-spacing: 6px; display: flex; align-items: center; gap: 14px; }
+.head h2::after { content: ""; flex: 1; block-size: 1px; background: linear-gradient(90deg, var(--gold), transparent); opacity: .5; }
+.head p { margin: 6px 0 0; color: var(--muted); }
+
+.card {
+  position: relative; margin-block: 0 16px; padding: 20px 22px;
+  background: linear-gradient(180deg, rgba(28, 23, 24, .88), rgba(17, 15, 16, .9));
+  border: 1px solid var(--line); clip-path: var(--cut);
+}
+.card::before { content: ""; position: absolute; inset: 0 auto auto 0; inline-size: 48px; block-size: 2px; background: var(--red); }
+.card h3 { margin: 0 0 4px; font: 19px/1.3 var(--serif); letter-spacing: 2px; color: var(--gold-2); display: flex; align-items: center; gap: 10px; }
+.card h3 .tag { font: 11px/1 var(--sans); letter-spacing: 0; color: var(--muted); border: 1px solid var(--line-2); padding: 3px 6px; border-radius: 2px; }
+.card .sub { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+.row { display: grid; grid-template-columns: 132px minmax(0, 1fr) auto; align-items: center; gap: 16px; padding-block: 10px; }
+.row + .row { border-top: 1px dashed rgba(87, 70, 64, .5); }
+.row > label, .row > .lbl { color: var(--paper-2); }
+.row .val { font: 14px var(--num); color: var(--gold-2); min-inline-size: 64px; text-align: end; font-variant-numeric: tabular-nums; }
+.hint { color: var(--muted); font-size: 12px; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+
+/* 输入框 */
+input[type="text"], select, textarea {
+  inline-size: 100%; padding: 9px 12px; background: var(--ink-1); border: 1px solid var(--line-2); border-radius: 3px;
+  transition: border-color .2s, box-shadow .2s;
+}
+input[type="text"]:hover, select:hover, textarea:hover { border-color: #6e5a52; }
+input[type="text"]:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; border-color: var(--gold); box-shadow: 0 0 0 3px rgba(201, 166, 107, .18); }
+textarea { min-block-size: 260px; resize: vertical; line-height: 1.75; font-size: 13.5px; }
+select option { background: var(--ink-2); }
+
+/* 滑条（原生 range + 自绘轨道） */
+input[type="range"] {
+  --track: 4px; --thumb: 18px; --p: 50%;
+  appearance: none; inline-size: 100%; block-size: 28px; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  block-size: var(--track); border-radius: 0;
+  background: linear-gradient(to right, var(--red-2) var(--p), #4a3d38 var(--p));
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; inline-size: var(--thumb); block-size: var(--thumb);
+  margin-block-start: calc((var(--track) - var(--thumb)) / 2);
+  background: var(--paper); border: 3px solid var(--red); transform: rotate(45deg); border-radius: 2px;
+  box-shadow: 0 0 0 4px rgba(196, 31, 46, .15);
+  transition: box-shadow .2s;
+}
+input[type="range"]:hover::-webkit-slider-thumb { box-shadow: 0 0 0 6px rgba(196, 31, 46, .25); }
+input[type="range"]::-moz-range-track { block-size: var(--track); background: #4a3d38; }
+input[type="range"]::-moz-range-progress { block-size: var(--track); background: var(--red-2); }
+input[type="range"]::-moz-range-thumb { inline-size: 14px; block-size: 14px; background: var(--paper); border: 3px solid var(--red); border-radius: 2px; transform: rotate(45deg); }
+input[type="range"]:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 4px; }
+
+/* 开关 */
+.switch { appearance: none; position: relative; inline-size: 44px; block-size: 24px; margin: 0; border-radius: 24px; background: #3a302d; border: 1px solid var(--line-2); cursor: pointer; transition: background .2s; }
+.switch::after { content: ""; position: absolute; inset-block-start: 3px; inset-inline-start: 3px; inline-size: 16px; block-size: 16px; border-radius: 50%; background: var(--paper-2); transition: transform .2s, background .2s; }
+.switch:checked { background: var(--red); border-color: var(--red-2); }
+.switch:checked::after { transform: translateX(20px); background: #fff; }
+
+/* 分段选择 */
+.seg { justify-self: start; display: inline-flex; border: 1px solid var(--line-2); border-radius: 3px; overflow: hidden; }
+.seg label { position: relative; cursor: pointer; }
+.seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.seg span { display: block; white-space: nowrap; padding: 7px 16px; color: var(--paper-2); transition: background .2s, color .2s; }
+.seg label + label span { border-inline-start: 1px solid var(--line-2); }
+.seg input:checked + span { background: var(--red); color: #fff; }
+.seg input:focus-visible + span { outline: 2px solid var(--gold-2); outline-offset: -3px; }
+
+/* 按钮 */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;
+  padding: 9px 18px; border: 1px solid var(--line-2); background: var(--ink-3); color: var(--paper);
+  clip-path: var(--cut-s); transition: background .2s, border-color .2s, transform .1s;
+}
+.btn:hover { background: var(--ink-4); border-color: #7a6359; }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn.red { background: linear-gradient(180deg, var(--red-2), var(--red)); border-color: #f0606c; color: #fff; font-weight: 600; letter-spacing: 2px; }
+.btn.red:hover { background: linear-gradient(180deg, #ef4757, #d02535); }
+.btn.ghost { background: transparent; }
+.btn.sm { padding: 6px 12px; font-size: 13px; }
+
+/* 预设卡 */
+.choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.choice { position: relative; cursor: pointer; }
+.choice input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.choice .box {
+  block-size: 100%; padding: 12px 14px; border: 1px solid var(--line); background: rgba(0, 0, 0, .22);
+  clip-path: var(--cut-s); transition: border-color .2s, background .2s, transform .2s;
+}
+.choice:hover .box { border-color: var(--line-2); background: rgba(255, 255, 255, .025); transform: translateY(-1px); }
+.choice input:checked + .box { border-color: var(--gold); background: linear-gradient(180deg, rgba(201, 166, 107, .12), rgba(201, 166, 107, .02)); }
+.choice input:focus-visible + .box { outline: 2px solid var(--gold-2); outline-offset: -2px; }
+.choice .nm { font: 17px/1.3 var(--serif); letter-spacing: 2px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.choice .ds { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.sw { display: flex; gap: 4px; margin-top: 10px; }
+.sw i { flex: 1; block-size: 10px; border-radius: 1px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); }
+.badge { font: 600 11px/1 var(--sans); letter-spacing: 1px; padding: 4px 7px; border-radius: 2px; background: var(--red); color: #fff; }
+.badge.gold { background: transparent; border: 1px solid var(--gold); color: var(--gold-2); }
+
+/* 颜色 */
+.colors { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.color { display: grid; gap: 6px; justify-items: center; padding: 12px 6px; border: 1px solid var(--line); background: rgba(0, 0, 0, .22); clip-path: var(--cut-s); }
+.color input { appearance: none; inline-size: 54px; block-size: 54px; padding: 0; border: 2px solid rgba(255, 255, 255, .16); border-radius: 50%; cursor: pointer; background: none; transition: transform .2s, border-color .2s; }
+.color input:hover { transform: scale(1.06); border-color: var(--gold); }
+.color input::-webkit-color-swatch-wrapper { padding: 0; }
+.color input::-webkit-color-swatch { border: none; border-radius: 50%; }
+.color span { font-size: 13px; }
+.color code { font: 11px var(--num); color: var(--muted); text-transform: uppercase; }
+
+/* 音色 */
+.voices { display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 6px; max-block-size: 236px; overflow: auto; padding-right: 4px; }
+.voices::-webkit-scrollbar { inline-size: 8px; }
+.voices::-webkit-scrollbar-thumb { background: var(--ink-4); border-radius: 8px; }
+.vc { all: unset; cursor: pointer; text-align: center; padding: 8px 0; border: 1px solid var(--line); background: rgba(0, 0, 0, .25); font: 13px var(--num); color: var(--paper-2); border-radius: 2px; transition: all .15s; }
+.vc:hover { border-color: var(--line-2); color: var(--paper); }
+.vc:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 1px; }
+.vc[aria-pressed="true"] { border-color: var(--red-2); background: rgba(196, 31, 46, .22); color: #fff; }
+.vc.playing { animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 3px rgba(227, 57, 74, .35); } }
+
+/* 模型 */
+.model { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; }
+.model .meta { display: flex; gap: 14px; color: var(--paper-2); font: 12px var(--num); margin-top: 8px; }
+.model .meta b { color: var(--gold-2); font-weight: 500; }
+.models { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* 按键 */
+.keycap {
+  all: unset; cursor: pointer; min-inline-size: 150px; text-align: center; padding: 8px 14px;
+  font: 600 13px var(--num); letter-spacing: 1px; color: var(--gold-2);
+  border: 1px solid var(--line-2); border-block-end-width: 3px; background: var(--ink-1); border-radius: 4px;
+}
+.keycap:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 2px; }
+.keycap.wait { color: #fff; border-color: var(--red-2); animation: pulse 1s infinite; }
+.chip { font-size: 11px; color: var(--warn); border: 1px solid rgba(231, 180, 90, .4); padding: 2px 6px; border-radius: 2px; white-space: nowrap; }
+
+/* 试聊 */
+.chat { display: flex; gap: 8px; }
+.chat input { flex: 1; }
+.log { margin-top: 12px; display: grid; gap: 8px; max-block-size: 240px; overflow: auto; }
+.log p { margin: 0; padding: 8px 12px; border-inline-start: 2px solid var(--line-2); background: rgba(0, 0, 0, .2); font-size: 13px; }
+.log p.me { color: var(--muted); }
+.log p.her { border-color: var(--red-2); }
+.log p small { display: block; color: var(--muted); font: 11px var(--num); margin-top: 2px; }
+
+details { margin-top: 6px; }
+details summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
+details summary:hover { color: var(--paper-2); }
+
+/* ---------------------------------------------------- 右侧舞台 */
+.stage {
+  position: relative; border-left: 1px solid var(--line); overflow: hidden;
+  background:
+    radial-gradient(260px 260px at 50% 40%, color-mix(in srgb, var(--glow, #ffd68c) calc(var(--gi, .5) * 38%), transparent), transparent 70%),
+    linear-gradient(180deg, #0d0b0c, #151112 60%, #0b0a0b);
+  display: flex; flex-direction: column;
+}
+.stage::before { /* 远山水墨 */
+  content: ""; position: absolute; inset: auto 0 0 0; block-size: 46%; pointer-events: none; opacity: .7;
+  background:
+    radial-gradient(120% 90% at 20% 100%, #1c1718 40%, transparent 41%),
+    radial-gradient(90% 80% at 85% 100%, #171314 45%, transparent 46%),
+    radial-gradient(140% 70% at 50% 100%, #0f0d0e 50%, transparent 51%);
+}
+.stage-h { position: relative; padding: 26px 26px 0; display: flex; align-items: baseline; justify-content: space-between; }
+.stage-h span { font: 13px var(--serif); letter-spacing: 4px; color: var(--muted); }
+.stage-h b { font: 12px var(--num); color: var(--muted); font-weight: 400; }
+.pet-wrap { position: relative; flex: 1; display: grid; place-items: center; }
+#pet { inline-size: 250px; block-size: 300px; overflow: visible; filter: drop-shadow(0 18px 30px rgba(0, 0, 0, .6)); }
+#pet .bob { animation: bob 3.2s ease-in-out infinite; transform-box: view-box; transform-origin: 50% 50%; }
+@keyframes bob { 50% { transform: translateY(-9px); } }
+#pet .wing { transform-box: fill-box; animation: flapL .18s ease-in-out infinite alternate; }
+#pet .wing.l { transform-origin: 100% 60%; }
+#pet .wing.r { transform-origin: 0% 60%; animation-name: flapR; }
+#pet .wing.lo { animation-delay: -.05s; }
+@keyframes flapL { from { transform: rotate(14deg) scaleX(.82); } to { transform: rotate(-18deg) scaleX(1); } }
+@keyframes flapR { from { transform: rotate(-14deg) scaleX(.82); } to { transform: rotate(18deg) scaleX(1); } }
+#pet .lamp-g { animation: lamp 2s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
+@keyframes lamp { 50% { opacity: .65; transform: scale(1.15); } }
+.nametag { font: 17px var(--serif); letter-spacing: 4px; fill: var(--paper); paint-order: stroke; stroke: rgba(0, 0, 0, .75); stroke-width: 3px; }
+.bubble {
+  position: relative; margin: 0 24px 22px; padding: 14px 16px; min-block-size: 64px;
+  background: rgba(14, 12, 13, .88); border: 1px solid var(--line-2); clip-path: var(--cut-s);
+  font: 15px/1.7 var(--sans); color: var(--paper);
+}
+.bubble::before { content: attr(data-who); position: absolute; inset-block-start: -1px; inset-inline-start: 14px; font: 12px var(--serif); letter-spacing: 3px; color: var(--gold-2); background: var(--red-deep); padding: 1px 8px; transform: translateY(-1px); }
+.bubble p { margin: 8px 0 0; }
+.bubble .meta { display: block; color: var(--muted); font: 11px var(--num); margin-top: 6px; }
+
+/* ---------------------------------------------------- 底栏 */
+.bar {
+  position: fixed; inset-block-end: 0; inset-inline: 228px 340px; z-index: 5;
+  display: flex; align-items: center; gap: 12px; padding: 14px 44px;
+  background: linear-gradient(180deg, rgba(9, 8, 10, 0), rgba(9, 8, 10, .92) 35%);
+}
+.bar .msg { flex: 1; color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 10px; min-inline-size: 0; }
+.bar .msg.dirty { color: var(--warn); }
+.bar .msg.ok { color: var(--ok); }
+.bar .msg.err { color: var(--red-2); }
+.restart { display: none; align-items: center; gap: 10px; }
+.restart.on { display: flex; }
+
+.sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.loading { display: grid; place-items: center; position: fixed; inset: 0; background: var(--ink-0); z-index: 9; font: 22px var(--serif); letter-spacing: 6px; color: var(--muted); transition: opacity .4s; }
+.loading.gone { opacity: 0; pointer-events: none; }
+
+@media (max-width: 1180px) {
+  .app { grid-template-columns: 200px minmax(0, 1fr) 280px; }
+  .bar { inset-inline: 200px 280px; }
+  main { padding-inline: 28px; }
+  .choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .colors { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001s !important; animation-iteration-count: 1 !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="loading" id="loading">灵 伴 · 醒 来 中</div>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><div class="seal" aria-hidden="true">灵伴</div><div><h1>灵伴</h1><small>SPIRITPAL · 影之刃零</small></div></div>
+    <nav aria-label="设置分类">
+      <button data-p="look" aria-current="page"><span class="g">形</span><span class="t">外观<small>颜色 · 大小 · 位置</small></span></button>
+      <button data-p="voice"><span class="g">声</span><span class="t">声音<small>音色 · 语速 · 音量</small></span></button>
+      <button data-p="soul"><span class="g">性</span><span class="t">性格<small>名字 · 脾气 · 话量</small></span></button>
+      <button data-p="brain"><span class="g">智</span><span class="t">大脑<small>本地 AI 模型</small></span></button>
+      <button data-p="keys"><span class="g">键</span><span class="t">按键与设备<small>快捷键 · 麦克风</small></span></button>
+    </nav>
+    <div class="grow"></div>
+    <div class="status" aria-live="polite">
+      <div><i class="dot" id="dApp"></i><span id="sApp">陪伴程序</span></div>
+      <div><i class="dot" id="dGame"></i><span id="sGame">游戏</span></div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <!-- ======================= 外观 ======================= -->
+    <section class="panel on" id="p-look" aria-labelledby="h-look">
+      <div class="wm" aria-hidden="true">形</div>
+      <div class="head"><h2 id="h-look">外观</h2><p>改动会实时出现在右边预览；游戏开着时，游戏里的精灵也会跟着变。</p></div>
+
+      <div class="card">
+        <h3>配色方案</h3>
+        <p class="sub">一键换一套颜色，下面还能逐个细调。</p>
+        <div class="choices" id="palettes" role="radiogroup" aria-label="配色方案"></div>
+      </div>
+
+      <div class="card">
+        <h3>细调颜色</h3>
+        <p class="sub">点圆圈选颜色。</p>
+        <div class="colors">
+          <label class="color"><input type="color" data-k="persona.colors.body"><span>身体</span><code></code></label>
+          <label class="color"><input type="color" data-k="persona.colors.wing"><span>翅膀</span><code></code></label>
+          <label class="color"><input type="color" data-k="persona.colors.accent"><span>衣裳 · 点缀</span><code></code></label>
+          <label class="color"><input type="color" data-k="persona.colors.hair"><span>头发</span><code></code></label>
+          <label class="color"><input type="color" data-k="persona.colors.light"><span>灯光</span><code></code></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>身形</h3>
+        <div class="row"><label for="r-scale">大小</label><input type="range" id="r-scale" min="0.6" max="1.6" step="0.05" data-k="persona.look.scale" data-f="x"><span class="val"></span></div>
+        <div class="row"><label for="r-wings">翅膀大小</label><input type="range" id="r-wings" min="0.6" max="1.8" step="0.05" data-k="persona.look.wings" data-f="x"><span class="val"></span></div>
+        <div class="row"><label for="r-light">灯光亮度</label><input type="range" id="r-light" min="0" max="2000" step="50" data-k="persona.look.light" data-f="light"><span class="val"></span></div>
+        <div class="row"><span class="lbl" id="l-mode">跟在哪儿</span>
+          <div class="seg" role="radiogroup" aria-labelledby="l-mode">
+            <label><input type="radio" name="mode" value="shoulder_right" data-k="config.pet.mode"><span>右肩</span></label>
+            <label><input type="radio" name="mode" value="shoulder_left" data-k="config.pet.mode"><span>左肩</span></label>
+            <label><input type="radio" name="mode" value="above" data-k="config.pet.mode"><span>头顶</span></label>
+          </div><span></span></div>
+        <div class="row"><label for="c-name">头顶名字</label><span class="hint">在精灵头上显示名字</span><input type="checkbox" class="switch" id="c-name" data-k="config.pet.show_name"></div>
+        <div class="row"><label for="c-bubble">字幕气泡</label><span class="hint">说话时在精灵旁边显示字幕</span><input type="checkbox" class="switch" id="c-bubble" data-k="config.pet.show_bubble"></div>
+        <details>
+          <summary>进阶：换成游戏里现成的模型</summary>
+          <div class="row"><label for="t-mesh">模型路径</label><input type="text" id="t-mesh" data-k="persona.look.mesh" placeholder="/Game/xxx/SM_Something.SM_Something（留空 = 默认小精灵）"><span></span></div>
+          <div class="row"><label for="r-mscale">模型缩放</label><input type="range" id="r-mscale" min="0.1" max="3" step="0.05" data-k="persona.look.mesh_scale" data-f="x"><span class="val"></span></div>
+          <p class="hint">填游戏里的 StaticMesh 路径（可用 UE4SS 的 Live View 查）。填错了不会崩，只会退回默认外形；颜色设置对换上的模型无效。</p>
+        </details>
+      </div>
+    </section>
+
+    <!-- ======================= 声音 ======================= -->
+    <section class="panel" id="p-voice" aria-labelledby="h-voice">
+      <div class="wm" aria-hidden="true">声</div>
+      <div class="head"><h2 id="h-voice">声音</h2><p>点一个音色就能听；全部在本机合成，不联网。</p></div>
+      <div class="card">
+        <h3>语音引擎</h3>
+        <div class="row"><span class="lbl" id="l-eng">引擎</span>
+          <div class="seg" role="radiogroup" aria-labelledby="l-eng">
+            <label><input type="radio" name="eng" value="kokoro" data-k="config.tts.engine"><span>Kokoro 神经语音 · 推荐</span></label>
+            <label><input type="radio" name="eng" value="sapi" data-k="config.tts.engine"><span>Windows 语音</span></label>
+            <label><input type="radio" name="eng" value="none" data-k="config.tts.engine"><span>不出声</span></label>
+          </div><span></span></div>
+        <p class="hint" id="engHint">Kokoro 用 CPU 合成，不占显卡；一句话约 0.1~0.8 秒。</p>
+      </div>
+      <div class="card" id="kokoroCard">
+        <h3>音色 <span class="tag" id="vcCount"></span></h3>
+        <p class="sub">编号只是名字，没有好坏之分——多点几个，挑最像你心里那只精灵的。</p>
+        <div class="row" style="padding-top:0"><span class="lbl" id="l-vg">分类</span>
+          <div class="seg" role="radiogroup" aria-labelledby="l-vg">
+            <label><input type="radio" name="vg" value="female" checked><span>女声</span></label>
+            <label><input type="radio" name="vg" value="male"><span>男声</span></label>
+          </div>
+          <button class="btn sm ghost" id="vRandom" type="button">随机来一个</button></div>
+        <div class="voices" id="voices" role="group" aria-label="音色列表"></div>
+      </div>
+      <div class="card">
+        <h3>语速与音量</h3>
+        <div class="row"><label for="r-speed">语速</label><input type="range" id="r-speed" min="0.8" max="1.4" step="0.02" data-k="persona.voice.speed" data-f="x"><span class="val"></span></div>
+        <div class="row"><label for="r-vol">音量</label><input type="range" id="r-vol" min="0" max="1.5" step="0.05" data-k="config.tts.volume" data-f="pct"><span class="val"></span></div>
+        <div class="row"><label for="t-say">试听句子</label><input type="text" id="t-say" value="哎哟喂，大侠又倒下了？本萤掐指一算，下一把肯定能过！"><button class="btn sm" id="vPlay" type="button">▶ 试听</button></div>
+        <p class="hint" id="vHint"></p>
+      </div>
+    </section>
+
+    <!-- ======================= 性格 ======================= -->
+    <section class="panel" id="p-soul" aria-labelledby="h-soul">
+      <div class="wm" aria-hidden="true">性</div>
+      <div class="head"><h2 id="h-soul">性格</h2><p>挑一个模板再改几句，右边可以直接试聊，看看她会怎么说话。</p></div>
+      <div class="card">
+        <h3>角色</h3>
+        <div class="row"><label for="s-persona">当前角色</label><select id="s-persona"></select>
+          <span style="display:flex;gap:8px"><button class="btn sm" id="pNew" type="button">另存为新角色</button><button class="btn sm ghost" id="pReset" type="button">恢复原版</button></span></div>
+        <div class="row"><label for="t-name">名字</label><input type="text" id="t-name" maxlength="12" data-k="persona.name"><span class="hint">游戏里头顶显示</span></div>
+        <div class="row"><label for="t-call">怎么称呼你</label><input type="text" id="t-call" maxlength="8" data-k="persona.player_call"><span class="hint">比如 大侠、少侠、主人</span></div>
+      </div>
+      <div class="card">
+        <h3>性格模板</h3>
+        <p class="sub">选了会替换下面的性格描述（没保存前都能撤销）。</p>
+        <div class="choices" id="personalities" role="radiogroup" aria-label="性格模板"></div>
+      </div>
+      <div class="card">
+        <h3>性格描述 <span class="tag" id="promptLen"></span></h3>
+        <p class="sub">用大白话写她是谁、什么脾气、怎么说话。<code>{name}</code> 会换成她的名字，<code>{call}</code> 换成对你的称呼。</p>
+        <textarea id="t-prompt" data-k="persona.system_prompt" spellcheck="false" aria-label="性格描述"></textarea>
+      </div>
+      <div class="card">
+        <h3>话量</h3>
+        <div class="row"><label for="c-banter">主动吐槽</label><span class="hint">死了、打 Boss、发呆太久时主动开口</span><input type="checkbox" class="switch" id="c-banter" data-k="config.banter.enabled"></div>
+        <div class="row"><label for="r-chat">话痨程度</label><input type="range" id="r-chat" min="0" max="1" step="0.05" data-k="config.banter.chattiness" data-f="chatty"><span class="val"></span></div>
+        <div class="row"><label for="r-gap">最少间隔</label><input type="range" id="r-gap" min="6" max="90" step="1" data-k="config.banter.min_gap_seconds" data-f="sec"><span class="val"></span></div>
+        <div class="row"><label for="r-sent">每次最多说</label><input type="range" id="r-sent" min="1" max="4" step="1" data-k="config.llm.max_sentences" data-f="sent"><span class="val"></span></div>
+      </div>
+      <div class="card">
+        <h3>试聊</h3>
+        <p class="sub">用还没保存的性格直接问一句，回答显示在右边（要等本地模型想一两秒）。</p>
+        <form class="chat" id="chatForm">
+          <input type="text" id="chatIn" value="阿萤你说我是不是手残" aria-label="试聊内容">
+          <button class="btn red sm" type="submit" id="chatBtn">问她</button>
+        </form>
+        <label class="hint" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="chatSpeak" checked> 用当前音色念出来</label>
+        <div class="log" id="chatLog" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- ======================= 大脑 ======================= -->
+    <section class="panel" id="p-brain" aria-labelledby="h-brain">
+      <div class="wm" aria-hidden="true">智</div>
+      <div class="head"><h2 id="h-brain">大脑</h2><p>她用哪个本地 AI 模型思考。下面是在这台电脑上实测的：速度是关掉游戏时测的，显存是和 4K 游戏同时跑时多占的（2026-12-10）。</p></div>
+      <div class="card">
+        <h3>模型</h3>
+        <p class="sub">模型越大越聪明、越会演，但吃显存；显存不够游戏会卡。</p>
+        <div class="choices models" id="models" role="radiogroup" aria-label="AI 模型"></div>
+        <p class="hint" id="modelsHint"></p>
+      </div>
+      <div class="card">
+        <h3>说话风格</h3>
+        <div class="row"><label for="r-temp">放飞程度</label><input type="range" id="r-temp" min="0.3" max="1.2" step="0.05" data-k="config.llm.temperature" data-f="temp"><span class="val"></span></div>
+        <p class="hint">低 = 稳重、每次差不多；高 = 更有梗，也更容易胡说。</p>
+      </div>
+      <div class="card">
+        <h3>攻略</h3>
+        <div class="row"><label for="c-web">联网搜攻略</label><span class="hint">只把搜索词发出去，AI 仍在本机。国内网络下目前大多搜不到。</span><input type="checkbox" class="switch" id="c-web" data-k="config.guides.web_search"></div>
+        <div class="row"><label for="r-gsent">讲攻略最多</label><input type="range" id="r-gsent" min="2" max="8" step="1" data-k="config.guides.max_sentences" data-f="sent"><span class="val"></span></div>
+        <p class="hint">查不到资料时，她会老实说没查到，不会编。</p>
+      </div>
+    </section>
+
+    <!-- ======================= 按键与设备 ======================= -->
+    <section class="panel" id="p-keys" aria-labelledby="h-keys">
+      <div class="wm" aria-hidden="true">键</div>
+      <div class="head"><h2 id="h-keys">按键与设备</h2><p>点按键框，再按下想用的键（鼠标侧键也行）。这一页的改动要重启陪伴程序才生效。</p></div>
+      <div class="card">
+        <h3>快捷键</h3>
+        <div class="row"><span class="lbl">按住说话</span><button class="keycap" type="button" data-k="config.hotkeys.push_to_talk" data-single="1"></button><span class="chip">需重启</span></div>
+        <div class="row"><span class="lbl">打字聊天</span><button class="keycap" type="button" data-k="config.hotkeys.type_chat"></button><span class="chip">需重启</span></div>
+        <div class="row"><span class="lbl">让她闭嘴</span><button class="keycap" type="button" data-k="config.hotkeys.stop_talking"></button><span class="chip">需重启</span></div>
+        <div class="row"><span class="lbl">吐槽开关</span><button class="keycap" type="button" data-k="config.hotkeys.toggle_banter"></button><span class="chip">需重启</span></div>
+        <p class="hint">按住说话建议用一个打游戏用不到的键，比如 ` 或鼠标侧键；组合键至少带 Ctrl / Alt / Shift 之一。</p>
+      </div>
+      <div class="card">
+        <h3>声音设备</h3>
+        <div class="row"><label for="s-mic">麦克风</label><select id="s-mic" data-k="config.stt.input_device"></select><span class="chip">需重启</span></div>
+        <div class="row"><label for="s-spk">扬声器</label><select id="s-spk" data-k="config.tts.output_device"></select><span class="chip">需重启</span></div>
+      </div>
+      <div class="card">
+        <h3>桌面立绘</h3>
+        <div class="row"><label for="c-ov">显示立绘</label><span class="hint">游戏用“无边框窗口”时会悬浮在画面角落</span><input type="checkbox" class="switch" id="c-ov" data-k="config.overlay.enabled"></div>
+        <div class="row"><label for="s-anchor">位置</label><select id="s-anchor" data-k="config.overlay.anchor">
+          <option value="right_bottom">右下角</option><option value="left_bottom">左下角</option><option value="right_top">右上角</option><option value="left_top">左上角</option></select><span class="chip">需重启</span></div>
+        <div class="row"><label for="r-ovs">大小</label><input type="range" id="r-ovs" min="120" max="360" step="10" data-k="config.overlay.size" data-f="px"><span class="val"></span></div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="stage" id="stage" aria-label="预览">
+    <div class="stage-h"><span>预 览</span><b id="stageMode"></b></div>
+    <div class="pet-wrap">
+      <svg id="pet" viewBox="0 0 200 240" role="img" aria-label="精灵预览">
+        <defs>
+          <radialGradient id="gGlow"><stop offset="0" stop-color="var(--c-light)" stop-opacity=".9"/><stop offset="1" stop-color="var(--c-light)" stop-opacity="0"/></radialGradient>
+          <radialGradient id="gHead" cx=".38" cy=".32" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".35" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".18"/></radialGradient>
+          <linearGradient id="gWing" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+        </defs>
+        <g class="bob">
+          <text id="tag" x="100" y="2" text-anchor="middle" class="nametag"></text>
+          <circle class="lamp-g" id="glow" cx="100" cy="190" r="70" fill="url(#gGlow)"/>
+          <g id="wings">
+            <g class="wing l"><ellipse cx="52" cy="96" rx="44" ry="26" transform="rotate(-24 52 96)" fill="var(--c-wing)" fill-opacity=".55" stroke="var(--c-wing)" stroke-width="1.5"/><ellipse cx="52" cy="96" rx="44" ry="26" transform="rotate(-24 52 96)" fill="url(#gWing)"/></g>
+            <g class="wing r"><ellipse cx="148" cy="96" rx="44" ry="26" transform="rotate(24 148 96)" fill="var(--c-wing)" fill-opacity=".55" stroke="var(--c-wing)" stroke-width="1.5"/><ellipse cx="148" cy="96" rx="44" ry="26" transform="rotate(24 148 96)" fill="url(#gWing)"/></g>
+            <g class="wing l lo"><ellipse cx="62" cy="140" rx="30" ry="17" transform="rotate(22 62 140)" fill="var(--c-wing)" fill-opacity=".5" stroke="var(--c-wing)" stroke-width="1.2"/></g>
+            <g class="wing r lo"><ellipse cx="138" cy="140" rx="30" ry="17" transform="rotate(-22 138 140)" fill="var(--c-wing)" fill-opacity=".5" stroke="var(--c-wing)" stroke-width="1.2"/></g>
+          </g>
+          <line x1="100" y1="168" x2="100" y2="180" stroke="#3a2a22" stroke-width="2"/>
+          <circle cx="100" cy="190" r="12" fill="#fffbe8"/>
+          <circle cx="100" cy="190" r="12" fill="var(--c-light)" fill-opacity=".55"/>
+          <path d="M100 112 L132 170 Q100 180 68 170 Z" fill="var(--c-accent)"/>
+          <path d="M100 112 L132 170 Q100 180 68 170 Z" fill="url(#gHead)"/>
+          <line x1="88" y1="52" x2="74" y2="22" stroke="#1a1416" stroke-width="2.4" stroke-linecap="round"/>
+          <line x1="112" y1="52" x2="126" y2="22" stroke="#1a1416" stroke-width="2.4" stroke-linecap="round"/>
+          <circle cx="73" cy="20" r="6" fill="var(--c-wing)"/><circle cx="127" cy="20" r="6" fill="var(--c-wing)"/>
+          <circle cx="100" cy="92" r="40" fill="var(--c-body)"/>
+          <path d="M59 92 Q58 48 100 47 Q142 48 141 92 Q132 70 112 66 Q100 76 86 66 Q66 70 59 92 Z" fill="var(--c-hair)"/>
+          <circle cx="133" cy="60" r="7" fill="var(--c-accent)"/><circle cx="133" cy="60" r="7" fill="url(#gHead)"/>
+          <circle cx="100" cy="92" r="40" fill="url(#gHead)"/>
+          <ellipse cx="86" cy="96" rx="5" ry="7.5" fill="#120c10"/><ellipse cx="114" cy="96" rx="5" ry="7.5" fill="#120c10"/>
+          <circle cx="88" cy="93" r="1.8" fill="#fff"/><circle cx="116" cy="93" r="1.8" fill="#fff"/>
+          <ellipse cx="74" cy="108" rx="7" ry="3.5" fill="var(--c-accent)" opacity=".45"/><ellipse cx="126" cy="108" rx="7" ry="3.5" fill="var(--c-accent)" opacity=".45"/>
+          <path d="M95 112 Q100 116 105 112" stroke="#3a1a1e" stroke-width="2" fill="none" stroke-linecap="round"/>
+        </g>
+      </svg>
+    </div>
+    <div class="bubble" id="bubble" data-who="阿萤" aria-live="polite"><p id="bubbleText">大侠，想把本萤打扮成什么样？</p><span class="meta" id="bubbleMeta"></span></div>
+  </aside>
+</div>
+
+<div class="bar">
+  <div class="msg" id="msg" role="status">所有改动都还没保存</div>
+  <div class="restart" id="restartBox"><span class="hint" id="restartWhat"></span><button class="btn sm" type="button" id="restartBtn">重启陪伴程序</button></div>
+  <button class="btn ghost" type="button" id="undo" disabled>撤销修改</button>
+  <button class="btn red" type="button" id="save" disabled>保 存</button>
+</div>
+
+<script>
+"use strict";
+const TOKEN = new URLSearchParams(location.search).get("t") || "";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+let S = null;        // 服务器上的状态
+let D = null;        // 草稿
+let base = "";       // 草稿的初始快照，用来判断有没有改动
+
+async function api(path, body) {
+  const opt = { headers: { "X-Token": TOKEN } };
+  if (body !== undefined) { opt.method = "POST"; opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({ ok: false, msg: `HTTP ${r.status}` }));
+  if (!r.ok && j.ok === undefined) j.ok = false;
+  return j;
+}
+const get = (path) => path.split(".").reduce((o, k) => (o == null ? o : o[k]), D);
+function set(path, v) {
+  const ks = path.split("."); let o = D;
+  for (const k of ks.slice(0, -1)) o = o[k] ??= {};
+  o[ks.at(-1)] = v;
+}
+const snapshot = () => JSON.stringify({ persona: D.persona, config: D.config, key: D.persona.key });
+
+// ------------------------------------------------ 数值显示
+const FMT = {
+  x: (v) => `×${(+v).toFixed(2)}`,
+  pct: (v) => `${Math.round(v * 100)}%`,
+  light: (v) => (+v === 0 ? "不发光" : `${v}`),
+  sec: (v) => `${v} 秒`,
+  px: (v) => `${v} px`,
+  temp: (v) => (+v).toFixed(2),
+  sent: (v) => `${v} 句`,
+  chatty: (v) => (v < 0.25 ? "安静" : v < 0.5 ? "偶尔说说" : v < 0.75 ? "爱聊天" : "话痨") + ` · ${Math.round(v * 100)}`,
+};
+function paintRange(r) {
+  const p = ((r.value - r.min) / (r.max - r.min)) * 100;
+  r.style.setProperty("--p", `${p}%`);
+  const out = r.parentElement.querySelector(".val");
+  const txt = FMT[r.dataset.f] ? FMT[r.dataset.f](r.value) : r.value;
+  if (out) out.textContent = txt;
+  r.setAttribute("aria-valuetext", txt);
+}
+
+// ------------------------------------------------ 把草稿填进表单
+function fill() {
+  for (const el of $$("[data-k]")) {
+    const v = get(el.dataset.k);
+    if (el.type === "radio") el.checked = el.value === v;
+    else if (el.type === "checkbox") el.checked = !!v;
+    else if (el.classList.contains("keycap")) el.textContent = prettyKey(v);
+    else if (el.tagName === "SELECT" && el.dataset.k.endsWith("_device")) { el.value = v ?? ""; }
+    else if (v !== undefined && v !== null) el.value = v;
+    if (el.type === "range") paintRange(el);
+    if (el.type === "color") el.parentElement.querySelector("code").textContent = el.value;
+  }
+  $$("#palettes input").forEach((i) => (i.checked = paletteMatch() === i.value));
+  $$("#personalities input").forEach((i) => (i.checked = D.persona.personality === i.value));
+  $$("#models input").forEach((i) => (i.checked = D.config.llm.model === i.value));
+  $("#s-persona").value = D.persona.key;
+  renderVoices();
+  refresh();
+}
+
+function paletteMatch() {
+  const c = D.persona.colors;
+  const near = (a, b) => !!a && !!b && [1, 3, 5].every((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) <= 3);
+  const hit = S.options.palettes.find((p) => Object.entries(p.colors).every(([k, v]) => near((c[k] || "").toLowerCase(), v)));
+  return hit ? hit.key : "";
+}
+
+// 改动后：刷新预览、脏标记、推到游戏
+let pushTimer = 0;
+function refresh(push = false) {
+  const c = D.persona.colors, look = D.persona.look;
+  const st = document.documentElement.style;
+  for (const k of ["body", "wing", "accent", "hair", "light"]) st.setProperty(`--c-${k}`, c[k]);
+  $("#stage").style.setProperty("--glow", c.light);
+  $("#stage").style.setProperty("--gi", Math.min(1, look.light / 1400));
+  const pet = $("#pet");
+  pet.style.transform = `scale(${0.55 + 0.45 * look.scale})`;
+  $("#wings").style.transform = `scale(${look.wings})`;
+  $("#wings").style.transformOrigin = "100px 112px";
+  $("#glow").setAttribute("opacity", Math.min(1, look.light / 1200));
+  $("#tag").textContent = D.config.pet.show_name ? D.persona.name : "";
+  $("#bubble").dataset.who = D.persona.name || "她";
+  $("#promptLen").textContent = `${(D.persona.system_prompt || "").length} 字`;
+  const dirty = snapshot() !== base;
+  $("#save").disabled = !dirty;
+  $("#undo").disabled = !dirty;
+  const m = $("#msg");
+  if (dirty) { m.className = "msg dirty"; m.textContent = "● 有改动还没保存"; }
+  else if (m.classList.contains("dirty")) { m.className = "msg"; m.textContent = "已是保存的状态"; }
+  if (push) { clearTimeout(pushTimer); pushTimer = setTimeout(pushPet, 220); }
+}
+async function pushPet(hop) {
+  if (!S.status.game) return;
+  await api("/api/preview/pet", { persona: D.persona, config: { pet: D.config.pet }, hop: !!hop });
+}
+
+// ------------------------------------------------ 表单事件（事件委托）
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (!el.dataset || !el.dataset.k) return;
+  let v = el.value;
+  if (el.type === "range") { v = +v; paintRange(el); }
+  if (el.type === "checkbox") v = el.checked;
+  if (el.type === "radio" && !el.checked) return;
+  if (el.type === "color") el.parentElement.querySelector("code").textContent = v;
+  set(el.dataset.k, v);
+  if (el.dataset.k === "persona.colors.body" || el.dataset.k.startsWith("persona.colors")) $$("#palettes input").forEach((i) => (i.checked = paletteMatch() === i.value));
+  const pet = el.dataset.k.startsWith("persona.colors") || el.dataset.k.startsWith("persona.look") || el.dataset.k.startsWith("config.pet") || el.dataset.k === "persona.name";
+  refresh(pet);
+  if (el.dataset.k === "config.tts.engine") engineUI();
+});
+document.addEventListener("change", (e) => {
+  if (e.target.matches("select[data-k]")) { set(e.target.dataset.k, e.target.value); refresh(); }
+});
+
+// ------------------------------------------------ 导航
+for (const b of $$("nav button")) {
+  b.addEventListener("click", () => {
+    $$("nav button").forEach((x) => x.removeAttribute("aria-current"));
+    b.setAttribute("aria-current", "page");
+    $$(".panel").forEach((p) => p.classList.toggle("on", p.id === `p-${b.dataset.p}`));
+    $("#main").scrollTop = 0;
+  });
+}
+
+// ------------------------------------------------ 配色、性格、模型 卡片
+function buildChoices() {
+  $("#palettes").innerHTML = "";
+  for (const p of S.options.palettes) {
+    const l = document.createElement("label"); l.className = "choice";
+    l.innerHTML = `<input type="radio" name="pal" value="${p.key}"><div class="box"><div class="nm"></div><div class="ds"></div><div class="sw">${["body", "wing", "accent", "hair", "light"].map((k) => `<i style="background:${p.colors[k]}"></i>`).join("")}</div></div>`;
+    $(".nm", l).textContent = p.name; $(".ds", l).textContent = p.desc;
+    $("input", l).addEventListener("change", () => { D.persona.colors = { ...p.colors }; fill(); refresh(true); pushPet(true); });
+    $("#palettes").append(l);
+  }
+  $("#personalities").innerHTML = "";
+  for (const p of S.options.personalities) {
+    const l = document.createElement("label"); l.className = "choice";
+    l.innerHTML = `<input type="radio" name="pers" value="${p.key}"><div class="box"><div class="nm"></div><div class="ds"></div></div>`;
+    $(".nm", l).textContent = p.name; $(".ds", l).textContent = p.desc;
+    $("input", l).addEventListener("change", () => { D.persona.personality = p.key; D.persona.system_prompt = p.prompt; fill(); });
+    $("#personalities").append(l);
+  }
+  $("#models").innerHTML = "";
+  if (!S.options.models.length) $("#modelsHint").textContent = "没读到 Ollama 里的模型：Ollama 没开？（开着游戏时它会在托盘里）";
+  for (const m of S.options.models) {
+    const l = document.createElement("label"); l.className = "choice";
+    l.innerHTML = `<input type="radio" name="model" value=""><div class="box model"><div><div class="nm"><span></span></div><div class="ds"></div>
+      <div class="meta"><span>显存 <b class="v1"></b></span><span>速度 <b class="v2"></b></span><span>体积 <b class="v3"></b></span></div></div><div class="bd"></div></div>`;
+    $("input", l).value = m.name;
+    $(".nm span", l).textContent = m.name;
+    $(".ds", l).textContent = m.note || "这台电脑上还没实测过";
+    $(".v1", l).textContent = m.vram || "—"; $(".v2", l).textContent = m.speed || "—"; $(".v3", l).textContent = `${m.size_gb} GB`;
+    if (m.tag) { const b = document.createElement("span"); b.className = m.tag === "推荐" ? "badge" : "badge gold"; b.textContent = m.tag; $(".bd", l).append(b); }
+    $("input", l).addEventListener("change", () => { D.config.llm.model = m.name; refresh(); });
+    $("#models").append(l);
+  }
+  const fillSel = (sel, list) => {
+    sel.innerHTML = "";
+    const o = new Option("系统默认", ""); sel.append(o);
+    for (const n of list) sel.append(new Option(n, n));
+  };
+  fillSel($("#s-mic"), S.options.inputs);
+  fillSel($("#s-spk"), S.options.outputs);
+  const ps = $("#s-persona"); ps.innerHTML = "";
+  for (const p of S.personas) ps.append(new Option(p.name + (p.custom ? "（已自定义）" : ""), p.key));
+}
+
+// ------------------------------------------------ 音色
+function renderVoices() {
+  const group = $("input[name=vg]:checked").value;
+  const list = S.options.voices[group] || [];
+  const cur = D.persona.voice.kokoro_voice;
+  $("#vcCount").textContent = `${S.options.voices.female.length} 个女声 · ${S.options.voices.male.length} 个男声`;
+  const box = $("#voices"); box.innerHTML = "";
+  for (const v of list) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "vc"; b.textContent = v.slice(3); b.dataset.v = v;
+    b.setAttribute("aria-pressed", v === cur ? "true" : "false");
+    b.setAttribute("aria-label", `${group === "female" ? "女声" : "男声"} ${v.slice(3)} 号`);
+    b.addEventListener("click", () => { D.persona.voice.kokoro_voice = v; $$(".vc").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false")); refresh(); playVoice(b); });
+    box.append(b);
+  }
+  if (!list.length) box.innerHTML = `<p class="hint">没找到 Kokoro 音色文件。</p>`;
+}
+for (const r of $$("input[name=vg]")) r.addEventListener("change", renderVoices);
+$("#vRandom").addEventListener("click", () => {
+  const bs = $$(".vc"); if (bs.length) bs[Math.floor(Math.random() * bs.length)].click();
+});
+let playing = false;
+async function playVoice(btn, text) {
+  if (playing) return;
+  playing = true;
+  btn?.classList.add("playing");
+  $("#vPlay").disabled = true;
+  const say = text || $("#t-say").value;
+  $("#vHint").textContent = S.status.mode === "app" ? "合成中…" : "合成中…（设置程序第一次合成要先加载语音模型，约 30 秒）";
+  speak(say, `音色 ${D.persona.voice.kokoro_voice}`);
+  try {
+    const r = await api("/api/preview/voice", { voice: D.persona.voice.kokoro_voice, speed: D.persona.voice.speed, volume: D.config.tts.volume, text: say });
+    $("#vHint").textContent = r.ok ? `${D.persona.voice.kokoro_voice} · ${r.secs} 秒语音，合成用了 ${r.synth_ms} 毫秒${r.load_s > 1 ? `（加载模型 ${r.load_s} 秒）` : ""}` : `试听失败：${r.msg}`;
+  } catch (e) { $("#vHint").textContent = `试听失败：${e}`; }
+  playing = false;
+  btn?.classList.remove("playing");
+  $("#vPlay").disabled = false;
+}
+$("#vPlay").addEventListener("click", () => playVoice($(`.vc[aria-pressed=true]`)));
+function engineUI() {
+  const e = D.config.tts.engine;
+  $("#kokoroCard").style.display = e === "kokoro" ? "" : "none";
+  $("#engHint").textContent = { kokoro: "Kokoro 用 CPU 合成，不占显卡；一句话约 0.1~0.8 秒。", sapi: "用 Windows 自带的语音，声音比较机械，但几乎不占资源。", none: "只显示字幕，不出声。" }[e] || "";
+}
+
+function speak(text, meta) {
+  $("#bubbleText").textContent = text;
+  $("#bubbleMeta").textContent = meta || "";
+}
+
+// ------------------------------------------------ 试聊
+$("#chatForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("#chatIn").value.trim(); if (!text) return;
+  const log = $("#chatLog");
+  const me = document.createElement("p"); me.className = "me"; me.textContent = `你：${text}`; log.prepend(me);
+  $("#chatBtn").disabled = true; $("#chatBtn").textContent = "她在想…";
+  speak("……", "思考中");
+  try {
+    const r = await api("/api/preview/chat", { text, persona: D.persona, config: { llm: { model: D.config.llm.model } } });
+    const p = document.createElement("p");
+    if (r.ok) {
+      p.className = "her"; p.textContent = `${D.persona.name}：${r.reply}`;
+      const s = document.createElement("small"); s.textContent = `${r.model} · ${r.secs} 秒`; p.append(s);
+      speak(r.reply, `${r.model} · ${r.secs} 秒`);
+      if ($("#chatSpeak").checked && D.config.tts.engine === "kokoro") playVoice(null, r.reply);
+    } else { p.textContent = `出错了：${r.msg}`; speak("（她没回答上来）", r.msg); }
+    log.prepend(p);
+  } finally { $("#chatBtn").disabled = false; $("#chatBtn").textContent = "问她"; }
+});
+
+// ------------------------------------------------ 角色切换 / 新建 / 恢复
+$("#s-persona").addEventListener("change", async (e) => {
+  const r = await api("/api/persona/switch", { persona_key: e.target.value });
+  if (r.ok) { D.persona = r.persona; fill(); refresh(true); }
+});
+$("#pNew").addEventListener("click", async () => {
+  const name = D.persona.name + "·二号";
+  const r = await api("/api/persona/new", { name, persona: { ...D.persona, name } });
+  if (r.ok) { S.personas = r.personas; buildChoices(); D.persona = r.persona; fill(); setMsg(`已新建角色「${name}」，记得点保存把它设为当前角色`, "ok"); }
+  else setMsg(r.msg, "err");
+});
+$("#pReset").addEventListener("click", async () => {
+  const r = await api("/api/reset", { persona_key: D.persona.key });
+  if (r.ok) { D.persona = r.persona; fill(); refresh(true); setMsg("已恢复角色原版（旧的自定义留了备份）", "ok"); }
+});
+
+// ------------------------------------------------ 按键录制
+const CODE = { Backquote: "`", Space: "space", CapsLock: "caps_lock", Tab: "tab", Insert: "insert", Home: "home", End: "end", PageUp: "page_up", PageDown: "page_down", Delete: "delete", Pause: "pause", ScrollLock: "scroll_lock", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/" };
+function keyName(e) {
+  if (CODE[e.code]) return CODE[e.code];
+  let m;
+  if ((m = e.code.match(/^Key([A-Z])$/))) return m[1].toLowerCase();
+  if ((m = e.code.match(/^Digit(\d)$/))) return m[1];
+  if ((m = e.code.match(/^F(\d{1,2})$/))) return `f${m[1]}`;
+  if ((m = e.code.match(/^Numpad(\d)$/))) return m[1];
+  return null;
+}
+function prettyKey(v) {
+  if (!v) return "（未设置）";
+  return v.split("+").map((p) => ({ "`": "` 反引号", mouse_x1: "鼠标侧键 1", mouse_x2: "鼠标侧键 2", caps_lock: "CapsLock", space: "空格" }[p] || p.toUpperCase())).join(" + ");
+}
+let capturing = null;
+for (const k of $$(".keycap")) {
+  k.addEventListener("click", () => {
+    capturing?.classList.remove("wait");
+    capturing = k; k.classList.add("wait"); k.textContent = "请按键… (Esc 取消)";
+  });
+}
+function finishCapture(v) {
+  const k = capturing; capturing = null; k.classList.remove("wait");
+  if (v) set(k.dataset.k, v);
+  k.textContent = prettyKey(get(k.dataset.k)); refresh();
+}
+document.addEventListener("keydown", (e) => {
+  if (!capturing) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.key === "Escape") return finishCapture(null);
+  if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;   // 等真正的键
+  const name = keyName(e);
+  if (!name) { capturing.textContent = "这个键用不了，换一个"; return; }
+  const mods = [e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift"].filter(Boolean);
+  if (capturing.dataset.single) {
+    if (mods.length) { capturing.textContent = "按住说话只能用单个键"; return; }
+    return finishCapture(name);
+  }
+  if (!mods.length) { capturing.textContent = "组合键要带 Ctrl / Alt / Shift"; return; }
+  finishCapture([...mods, name].join("+"));
+}, true);
+document.addEventListener("mousedown", (e) => {
+  if (!capturing || !capturing.dataset.single) return;
+  if (e.button === 3 || e.button === 4) { e.preventDefault(); finishCapture(e.button === 3 ? "mouse_x1" : "mouse_x2"); }
+}, true);
+
+// ------------------------------------------------ 保存 / 撤销 / 重启
+function setMsg(t, cls) { const m = $("#msg"); m.className = `msg ${cls || ""}`; m.textContent = t; }
+$("#undo").addEventListener("click", () => { D = Sdraft(); fill(); refresh(true); setMsg("已撤销所有未保存的修改"); });
+function Sdraft() { return { persona: structuredClone(S.persona), config: structuredClone(S.config) }; }
+$("#save").addEventListener("click", async () => {
+  $("#save").disabled = true; setMsg("保存中…");
+  const r = await api("/api/save", { persona_key: D.persona.key, persona: D.persona, config: D.config });
+  if (!r.ok) { setMsg(`保存失败：${r.msg}`, "err"); $("#save").disabled = false; return; }
+  await load(false);
+  const live = r.live ? "已生效" : "下次启动陪伴程序时生效";
+  setMsg(`✓ 已保存，${live}`, "ok");
+  speak(`记下了记下了！${D.persona.name}以后就是这个样子啦。`, "已保存");
+  if (r.restart?.length && S.status.mode === "app") { $("#restartWhat").textContent = `${r.restart.join("、")} 要重启后生效`; $("#restartBox").classList.add("on"); }
+});
+$("#restartBtn").addEventListener("click", async () => {
+  const r = await api("/api/restart", {});
+  if (!r.ok) return setMsg(r.msg, "err");
+  setMsg("正在重启陪伴程序…（约半分钟，页面会自动重连）");
+  $("#restartBox").classList.remove("on");
+  const t0 = Date.now();
+  await new Promise((ok) => setTimeout(ok, 2500));
+  while (Date.now() - t0 < 90000) {
+    try { const p = await api("/api/ping"); if (p.ok) { await load(false); setMsg("✓ 陪伴程序已重启", "ok"); return; } } catch {}
+    await new Promise((ok) => setTimeout(ok, 1500));
+  }
+  setMsg("重启好像没成功：双击 start.bat 手动启动一下", "err");
+});
+addEventListener("beforeunload", (e) => { if (D && snapshot() !== base) e.preventDefault(); });
+
+// ------------------------------------------------ 状态灯
+function statusUI(st) {
+  const app = st.mode === "app";
+  $("#dApp").className = `dot ${app ? (st.ready ? "on" : "warn") : ""}`;
+  $("#sApp").textContent = app ? (st.ready ? "陪伴程序运行中" : "陪伴程序加载中…") : "陪伴程序没开（改完下次启动生效）";
+  $("#dGame").className = `dot ${st.game ? "on" : ""}`;
+  $("#sGame").textContent = st.game ? (st.in_game ? "游戏已连接 · 实时预览中" : "游戏已连接（在主菜单）") : "游戏没开（只在这里预览）";
+  $("#stageMode").textContent = st.game && st.in_game ? "游戏内同步" : "";
+}
+setInterval(async () => {
+  try { const p = await api("/api/ping"); if (p.ok !== false) { Object.assign(S.status, p); statusUI(S.status); } } catch {}
+}, 4000);
+
+// ------------------------------------------------ 启动
+async function load(first = true) {
+  const r = await api("/api/state");
+  if (r.ok === false) { $("#loading").textContent = r.msg === "unauthorized" ? "链接失效：请从托盘菜单重新打开设置" : `出错了：${r.msg}`; return; }
+  S = r;
+  D = Sdraft();
+  base = snapshot();
+  if (first) buildChoices(); else { const ps = $("#s-persona"); ps.innerHTML = ""; for (const p of S.personas) ps.append(new Option(p.name + (p.custom ? "（已自定义）" : ""), p.key)); }
+  fill(); engineUI(); statusUI(S.status);
+  if (first) speak(`${S.persona.player_call}，想把本萤打扮成什么样？`);
+  $("#loading").classList.add("gone");
+}
+load();
+</script>
+</body>
+</html>

@@ -20,3 +20,4 @@ opencc-python-reimplemented>=0.1.7
 ddgs>=9.0
 trafilatura>=1.12
 pyttsx3>=2.98
+tomlkit>=0.12
