@@ -302,6 +302,36 @@ def run_console(cfg, persona):
     stop.set()
 
 
+def apply_perf(perf: dict):
+    """让陪伴程序给游戏让路：限制语音模型用的 CPU 线程数，进程优先级调低。
+    必须在加载 PyTorch / 语音模型之前调用（线程数环境变量只在库初始化时读取）。"""
+    import os
+
+    threads = int(perf.get("cpu_threads", 4) or 0)
+    if threads > 0:
+        for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+            os.environ.setdefault(var, str(threads))
+        try:
+            import torch  # noqa: F401  已装才设置；没装就跳过
+
+            torch.set_num_threads(threads)
+        except Exception:  # noqa: BLE001
+            pass
+    low = bool(perf.get("low_priority", True))
+    if low:
+        try:
+            if sys.platform == "win32":
+                import ctypes
+
+                BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+                ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS)
+            else:
+                os.nice(5)
+        except Exception:  # noqa: BLE001
+            low = False
+    logging.getLogger("spiritpal").info("性能：推理线程 %s，低优先级 %s", threads or "不限", low)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="spiritpal")
     ap.add_argument("--config", type=Path)
@@ -312,6 +342,8 @@ def main():
     setup_logging()
     cfg = load_config(args.config)
     persona = load_persona(cfg["persona"].get("name", "ayin"))
+    if not args.check:
+        apply_perf(cfg.get("perf", {}) or {})
     if args.check:
         cmd_check(cfg, persona)
     elif args.voices:

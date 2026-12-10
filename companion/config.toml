@@ -111,3 +111,9 @@ size = 220
 margin_x = 40
 margin_y = 120
 opacity = 0.96
+
+[perf]
+# 语音识别/合成最多用几个 CPU 线程（0 = 不限）。限住它们，玩游戏时她说话不会让游戏顿一下
+cpu_threads = 4
+# 程序以“低于正常”优先级运行，CPU 紧张时游戏优先
+low_priority = true
