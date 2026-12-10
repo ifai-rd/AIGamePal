@@ -21,6 +21,9 @@ from .config import APP_DIR, load_config, load_persona, resolve_runtime_dir
 log = logging.getLogger("spiritpal")
 
 
+_CFG_PATH = None  # 命令行 --config 指定的配置文件（热更新时按它重读）
+
+
 def setup_logging():
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%H:%M:%S")
     root = logging.getLogger()
@@ -104,6 +107,10 @@ class App:
         self.stt = self.brain = self.speaker = None
         self.ready = False
         self.was_connected = False
+        self.cfg_path = _CFG_PATH
+        self.on_persona_changed = None  # 换角色时界面（立绘）跟着换
+        self._watch_next = 0.0
+        self._watch_sig = None
 
     def load_models(self):
         """耗时加载放后台线程：Whisper、TTS、大模型预热。"""
@@ -192,6 +199,7 @@ class App:
     def pump(self):
         if not self.ready:
             return
+        self._hot_reload()
         conn = self.link.connected()
         if conn and not self.was_connected:
             log.info("已连上游戏！")
@@ -203,6 +211,65 @@ class App:
             log.info("游戏事件：%s", ev)
             self.brain.game_event(ev)
 
+
+    # 设置页保存后热更新：不用重启陪伴程序
+    def _watch_files(self):
+        key = self.cfg["persona"].get("name", "ayin")
+        local = (self.cfg_path or APP_DIR / "config.toml").with_name("config.local.toml")
+        pdir = APP_DIR / "personas" / key
+        sig = []
+        for f in (local, pdir / "persona.toml", pdir / "persona.local.toml"):
+            try:
+                sig.append(f.stat().st_mtime_ns)
+            except OSError:
+                sig.append(0)
+        return tuple(sig)
+
+    def _hot_reload(self):
+        now = time.time()
+        if now < self._watch_next:
+            return
+        self._watch_next = now + 2.0
+        sig = self._watch_files()
+        if self._watch_sig is None:
+            self._watch_sig = sig
+            return
+        if sig == self._watch_sig:
+            return
+        try:
+            cfg = load_config(self.cfg_path)
+            persona = load_persona(cfg["persona"].get("name", "ayin"))
+        except Exception as e:  # noqa: BLE001
+            log.warning("设置改了，但读新设置失败（先用旧的）：%s", e)
+            self._watch_sig = sig
+            return
+        old_cfg, old_p = self.cfg, self.persona
+        self.cfg, self.persona = cfg, persona
+        self._watch_sig = self._watch_files()
+        self.brain.reload(cfg, persona)
+        if cfg.get("llm") != old_cfg.get("llm"):
+            from .llm import LLM
+            self.brain.llm = LLM(cfg["llm"])
+        voice_old = (old_cfg.get("tts"), old_p.get("voice", default={}))
+        voice_new = (cfg.get("tts"), persona.get("voice", default={}))
+        if voice_new != voice_old:
+            def rebuild():
+                from .tts import build_tts
+                try:
+                    self.speaker.tts = build_tts(cfg["tts"], persona.get("voice", default={}) or {})
+                    self.player.volume = float(cfg["tts"].get("volume", 1.0))
+                    log.info("声音已换好")
+                except Exception as e:  # noqa: BLE001
+                    log.error("换声音失败，先用原来的：%s", e)
+            threading.Thread(target=rebuild, daemon=True).start()
+        if self.link.connected():
+            self.link.set_persona(persona.name, persona.get("colors", default=None))
+        if persona.key != old_p.key or persona.get("avatar", default={}) != old_p.get("avatar", default={}):
+            if self.on_persona_changed:
+                self.on_persona_changed(persona)
+        log.info("设置已更新：%s（%s）", persona.name, "换了角色" if persona.key != old_p.key else "同一个角色")
+        if persona.key != old_p.key:
+            self.brain.game_event({"type": "session_start"})
 
     # 进出游戏：退出时小结、玩久了提醒休息
     def _session_watch(self, conn: bool):
@@ -245,6 +312,12 @@ def run_gui(cfg, persona):
         win.show()
     chat = ChatInput(app.typed)
     chat.setPlaceholderText(f"跟{persona.name}说点什么…（回车发送，Esc 取消）")
+
+    def persona_changed(p):
+        chat.setPlaceholderText(f"跟{p.name}说点什么…（回车发送，Esc 取消）")
+        if win:
+            win.load_avatar(p.dir / ((p.get("avatar", default={}) or {}).get("file", "avatar.svg")))
+    app.on_persona_changed = persona_changed
 
     def toggle_overlay():
         if win:
@@ -408,6 +481,8 @@ def main():
         return
     setup_logging()
     cfg = load_config(args.config)
+    global _CFG_PATH
+    _CFG_PATH = args.config
     persona = load_persona(cfg["persona"].get("name", "ayin"))
     if (cfg.get("tts", {}) or {}).get("engine", "kokoro") == "kokoro" or (cfg.get("stt", {}) or {}).get("engine") == "whisper":
         from .config import ensure_hf_mirror

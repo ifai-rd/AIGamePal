@@ -11,6 +11,7 @@ import time
 from collections import deque
 from pathlib import Path
 
+from .persona_kit import fill, personalize
 from .llm import LLM
 
 log = logging.getLogger("spiritpal.brain")
@@ -142,6 +143,7 @@ class Brain:
         self.cfg, self.persona, self.llm, self.guides = cfg, persona, llm, guides
         self.link, self.speaker, self.ui = link, speaker, ui
         self.history: deque = deque(maxlen=2 * int(cfg["llm"].get("max_history_turns", 12)))
+        self.app_dir = app_dir
         self.memory = Memory(app_dir / f"memory_{persona.key}.json")
         self.banter_on = bool(cfg["banter"].get("enabled", True))
         self.chattiness = float(cfg["banter"].get("chattiness", 0.6))
@@ -159,6 +161,32 @@ class Brain:
         self._user_last = time.time()
         self.session = {"start": time.time(), "deaths": 0, "beaten": [], "met": []}
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
+
+    # ------------------------------------------------------------ 角色
+    def _p(self, text: str) -> str:
+        """人设里写死的名字、称呼换成设置页里现在的（改称呼不用重写整段人设）。"""
+        return personalize(text or "", self.persona.base_names, self.persona.names)
+
+    def reload(self, cfg: dict, persona) -> None:
+        """设置页保存后热更新：换角色、改性格、改称呼、改提醒开关，下一句话就生效，不用重启。"""
+        if persona.key != self.persona.key:
+            self.memory = Memory(self.app_dir / f"memory_{persona.key}.json")
+            self.history.clear()
+        self.cfg, self.persona = cfg, persona
+        b = cfg["banter"]
+        self.banter_on = bool(b.get("enabled", True))
+        self.chattiness = float(b.get("chattiness", 0.6))
+        self.min_gap = float(b.get("min_gap_seconds", 18))
+        self.roast = float(b.get("roast", 0.7))
+        self.quick_urgent = bool(b.get("quick_urgent", True))
+        self.auto_tips = bool(b.get("auto_tips", True))
+        self.off = set(b.get("off", []) or [])
+
+    def greeting_text(self) -> str:
+        n = self.persona.names
+        g = self.persona.get("greeting", default={}) or {}
+        return fill(g.get("text", "") or "", n["name"], n["call"], n["me"],
+                    total_deaths=self.memory.data.get("total_deaths", 0)).strip()
 
     # ------------------------------------------------------------ 外部调用
     def user_said(self, text: str, emotion: str | None = None, look: bool = False):
@@ -204,6 +232,15 @@ class Brain:
         self._last_event[kind] = now
         self._push(10 - prio, ("event", ev))
 
+    def _say_plain(self, line: str):
+        """不经过大模型，直接念一句（开场白固定模式、大模型没开时）。"""
+        m = TAG_RE.match(line)
+        emote = EMOTE_TAGS[m.group(1)] if m else "happy"
+        line = line[m.end():] if m else line
+        self.speaker.say(line, emote)
+        self._last_spoke = time.time()
+        self.history.append({"role": "assistant", "content": line})
+
     def _quick_line(self, ev: dict) -> bool:
         """残血、该喝药这种事，等 AI 想好一两秒就晚了：直接念人设里写好的短句。"""
         kind = ev.get("type", "")
@@ -218,7 +255,7 @@ class Brain:
         if now - self._last_event.get(kind, 0) < EVENT_RULES[kind][2] or now - self._urgent_last < 6:
             return True  # 刚喊过，别连着喊
         self._last_event[kind] = self._urgent_last = now
-        line = random.choice(lines)
+        line = self._p(random.choice(lines))
         m = TAG_RE.match(line)
         emote = EMOTE_TAGS[m.group(1)] if m else "excited"
         line = line[m.end():] if m else line
@@ -352,11 +389,11 @@ class Brain:
         maps = p.get("map_names", default={}) or {}
         map_hint = ("地图代号对照：" + "，".join(f"{k}={v}" for k, v in maps.items()) + "。") if maps else ""
         return (
-            f"{p.system_prompt}\n\n"
+            f"{self._p(p.system_prompt)}\n\n"
             f"【说话规则】你说的话会被直接念出来并显示成游戏字幕：只用口语中文，不要表情符号、不要 markdown、不要括号动作描写。"
             f"平时一到两句、四十字以内；讲攻略时也控制在一百二十字以内，挑最关键的说。"
             f"示范——玩家：我又死了。你：【得意】记下了，第七次！这回死得挺有创意啊。"
-            f"玩家：今天好累。你：【平静】那就慢慢打，本萤给你掌灯。\n"
+            f"玩家：今天好累。你：【平静】那就慢慢打，{self.persona.names['me']}陪着你。\n"
             f"每次回答开头加一个情绪标签，只能是【开心】【得意】【惊讶】【生气】【难过】【平静】【激动】之一。"
             f"不知道的游戏细节不要编，可以调用 search_guide 去查，查不到就老实说。\n"
             f"【游戏实时状态】{self._game_context()}\n{map_hint}"
@@ -556,7 +593,12 @@ class Brain:
         cancel_id = self._cancel
         kind = ev.get("type")
         prompts = self.persona.get("events", default={}) or {}
-        tmpl = prompts.get(kind)
+        tmpl = self._p(prompts.get(kind) or "")
+        greet = self.greeting_text() if kind == "session_start" else ""
+        mode = (self.persona.get("greeting", "mode", default="ai") or "ai")
+        if greet and (mode == "fixed" or not tmpl):
+            self._say_plain(greet)
+            return
         if not tmpl:
             return
         try:
@@ -569,6 +611,8 @@ class Brain:
         if kind == "player_died" and ev.get("cause") == "fall":
             desc += "（是从高处摔死的，不是被打死的）"
         desc += self.boss_note(kind, ev)
+        if greet:
+            desc += f"（参考开场白，可以照着这个味道改说法：{greet}）"
         extra = ""
         rec = ev.get("_rec") or {}
         if (kind == "player_died" and self.auto_tips and ev.get("boss")
@@ -576,12 +620,21 @@ class Brain:
             ref, ok = self._lookup_scored(f"{ev['boss']} 打法 技巧")
             if ok:
                 extra = ("【攻略资料，只能用这里的内容】\n" + ref[:1200] +
-                         "\n大侠在这个 Boss 手里死了好几次了：先用一句话安慰或调侃，再从资料里挑一个最关键的技巧告诉他。不准编资料里没有的。\n")
+                         f"\n{self.persona.names['call']}在这个 Boss 手里死了好几次了：先用一句话安慰或调侃，再从资料里挑一个最关键的技巧告诉他。不准编资料里没有的。\n")
         msgs = [{"role": "system", "content": self._system(extra)},
                 *list(self.history)[-4:],
                 {"role": "user", "content": f"[游戏事件，不是玩家说的话] {desc}\n" +
                  ("用你的风格说两三句（八十字以内）。" if extra else "用你的风格说一句（二十五字以内）。")}]
-        answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=260 if extra else 120), cancel_id,
-                                    "guide" if extra else "event")
+        try:
+            answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=260 if extra else 120), cancel_id,
+                                        "guide" if extra else "event")
+        except Exception:
+            if not greet:
+                raise
+            log.warning("大模型没响应，开场白改念固定那句")
+            answer = None
+        if greet and not answer:
+            self._say_plain(greet)
+            return
         if answer:
             self.history.append({"role": "assistant", "content": answer})

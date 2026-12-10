@@ -26,6 +26,7 @@ BUILTIN = {
     "lantern": "灯笼妖",
     "sword": "小剑灵",
     "sparrow": "团雀",
+    "cat": "小橘",
 }
 
 

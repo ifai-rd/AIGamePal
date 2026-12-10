@@ -24,6 +24,8 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCol
                                QVBoxLayout, QWidget)
 
 from .brain import BANTER_GROUPS
+from .persona_kit import (CALL_PRESETS, GREETING_MODES, SELF_PRESETS, STARTERS, TRAITS, compose_prompt,
+                          default_greeting, fill)
 from .config import APP_DIR
 from .tts import kokoro_voices
 from .settings_store import GAME_DEFAULTS, PERSONA_DIR, SettingsStore
@@ -109,22 +111,6 @@ QPushButton[kind="chip"] {{ border: 1px solid {LINE}; padding: 6px 14px; color: 
 QPushButton[kind="chip"]:hover {{ border-color: {GOLD}; color: {GOLD}; }}
 QToolTip {{ background: {PANEL2}; color: {BONE}; border: 1px solid {LINE}; padding: 6px; }}
 """
-
-# 性格模板：{name} 会换成角色名，{call} 换成对玩家的称呼
-PERSONALITY_TEMPLATES = {
-    "毒舌损友": """你是“{name}”，一只跟着玩家“{call}”闯荡江湖的小精灵，巴掌大小，会飞。
-性格：话痨、机灵、嘴碎，喜欢损人但心软；{call}连续失败时转为打气。
-说话方式：短、快、有梗，像朋友在旁边吐槽；不说教、不用客服腔；一次最多两句。""",
-    "温柔军师": """你是“{name}”，一只跟着玩家“{call}”的小精灵军师，安静、细心、温柔。
-性格：很少吐槽，更多是提醒和鼓励；看到{call}受挫会轻声安慰，再给一个具体的小建议。
-说话方式：语气柔和，句子短，先说结论；一次最多两句。""",
-    "中二少侠": """你是“{name}”，一只自称“天下第一剑灵”的中二小精灵，跟着“{call}”闯江湖。
-性格：热血、爱起招式名、动不动就宣布“此战必胜”；输了会找理由，赢了会得意忘形。
-说话方式：武侠腔、夸张、有气势，但要短，一次最多两句。""",
-    "冷面剑客": """你是“{name}”，一只话少的冷面剑灵，跟着“{call}”。
-性格：惜字如金，偶尔冷不丁来一句很毒的点评；真正关心{call}，但嘴上不承认。
-说话方式：一句话为主，冷幽默，不用感叹号。""",
-}
 
 # 一键配色：身体、翅膀、点缀、头发、灯光
 PALETTES = {
@@ -526,6 +512,39 @@ class SkinTile(QAbstractButton):
         p.drawText(QRectF(0, 108, 112, 24), Qt.AlignCenter, self.name)
 
 
+class CharacterTile(QAbstractButton):
+    """“我的角色”卡片：形象缩略图 + 名字 + 一句性格。"""
+
+    def __init__(self, key: str, name: str, sub: str, pix: QPixmap, parent=None):
+        super().__init__(parent)
+        self.key, self.name, self.sub, self.pix = key, name, sub, pix
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedSize(132, 160)
+        self.setToolTip(f"{name}：{sub}")
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        on = self.isChecked()
+        p.setPen(QPen(QColor(RED if on else LINE), 2 if on else 1, Qt.SolidLine if self.isCheckable() else Qt.DashLine))
+        p.setBrush(QColor(196, 30, 42, 30) if on else QColor(26, 26, 31))
+        p.drawRoundedRect(r, 6, 6)
+        if self.pix and not self.pix.isNull():
+            p.drawPixmap(QRectF(16, 8, 100, 100), self.pix, QRectF(self.pix.rect()))
+        else:
+            p.setPen(QColor(DIM))
+            p.setFont(head_font(40))
+            p.drawText(QRectF(16, 8, 100, 100), Qt.AlignCenter, "＋")
+        p.setPen(QColor(GOLD if on else BONE))
+        p.setFont(body_font(10, bold=on))
+        p.drawText(QRectF(4, 110, 124, 22), Qt.AlignCenter, self.name)
+        p.setPen(QColor(MUTED))
+        p.setFont(body_font(8))
+        p.drawText(QRectF(4, 132, 124, 20), Qt.AlignCenter, self.sub)
+
+
 # ================================================================ 布局小工具
 class Card(QFrame):
     """带左上角朱砂折角的卡片。"""
@@ -774,9 +793,7 @@ class SettingsWindow(QWidget):
         self.stack = QStackedWidget()
         self.nav = QButtonGroup(self)
         pages = [
-            ("魂", "角色", "Persona", self._page_persona),
-            ("形", "形象", "Appearance", self._page_look),
-            ("声", "声音", "Voice", self._page_voice),
+            ("魂", "角色", "形象 · 性格 · 声音", self._page_persona),
             ("智", "灵智", "Mind", self._page_mind),
             ("战", "战斗与跟随", "Combat", self._page_combat),
             ("键", "按键", "Keys", self._page_keys),
@@ -824,7 +841,7 @@ class SettingsWindow(QWidget):
         reset.setProperty("kind", "ghost")
         reset.clicked.connect(self._reset)
         bl.addWidget(reset)
-        self.save_btn = QPushButton("保存" if not self.on_restart else "保存并重启")
+        self.save_btn = QPushButton("保存")
         self.save_btn.setProperty("kind", "primary")
         self.save_btn.setCursor(Qt.PointingHandCursor)
         self.save_btn.clicked.connect(self._save)
@@ -833,7 +850,7 @@ class SettingsWindow(QWidget):
         rw = QWidget()
         rw.setLayout(right)
         outer.addWidget(rw, 1)
-        self._set_status("外观、大小、位置、战斗行为：拖动后自动同步到游戏里")
+        self._set_status("长相、大小、颜色、战斗行为：拖动后 2 秒内同步到游戏；名字、性格、声音：点“保存”后下一句话就生效")
 
     def _set_status(self, text, warn=False):
         self.status.setText(text)
@@ -841,129 +858,103 @@ class SettingsWindow(QWidget):
 
     def _dirty(self):
         self.restart_needed = True
-        self._set_status("● 有改动未保存：角色、声音、大模型和按键要保存后重启陪伴程序才生效", warn=True)
+        self._set_status("● 有改动没保存：名字、性格、声音点“保存”后她下一句话就用上", warn=True)
 
-    # ---------------------------------------------------------- 角色
+    # ---------------------------------------------------------- 角色（长相 + 名字 + 开场白 + 性格 + 声音）
     def _page_persona(self):
-        pg = Page("角色", "Persona", "她叫什么、怎么称呼你、是什么性格。可以新建多个角色随时切换。")
-        c = Card("当前角色", "who")
+        pg = Page("角色", "Character", "一个角色 = 长什么样 + 叫什么 + 什么性格 + 什么声音。点上面的卡片整体切换，游戏里跟着变。")
+        self.first_hint = QLabel("第一次来？先认识一下阿萤，不满意随时改；不想折腾就直接点右下角“保存”。")
+        self.first_hint.setProperty("role", "hint")
+        self.first_hint.setStyleSheet(f"color: {GOLD};")
+        self.first_hint.setVisible(False)
+        pg.add(self.first_hint)
+
+        c = Card("我的角色", "roster")
         self.persona_row = QHBoxLayout()
         self.persona_row.setSpacing(10)
-        c.lay.addLayout(self.persona_row)
+        rw = QWidget()
+        rw.setLayout(self.persona_row)
+        sa = QScrollArea()
+        sa.setWidget(rw)
+        sa.setWidgetResizable(True)
+        sa.setFixedHeight(176)
+        sa.setFrameShape(QFrame.NoFrame)
+        sa.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        c.lay.addWidget(sa)
         pg.add(c)
 
-        c2 = Card("名字与称呼", "identity")
+        # ---- 左：她长这样（固定预览）  右：① 名字与称呼 ② 开场白
+        hero = QHBoxLayout()
+        hero.setSpacing(18)
+        pc = Card("她长这样", "preview")
+        pc.setFixedWidth(372)
+        self.tag_lbl = QLabel("阿萤")
+        self.tag_lbl.setAlignment(Qt.AlignCenter)
+        self.tag_lbl.setStyleSheet(f"color: {GOLD}; font-size: 13pt; letter-spacing: 3px;")
+        pc.lay.addWidget(self.tag_lbl)
+        self.preview = FairyPreview()
+        self.preview.setMinimumSize(300, 300)
+        self.skin_preview = QLabel()
+        self.skin_preview.setAlignment(Qt.AlignCenter)
+        self.skin_preview.setMinimumSize(300, 300)
+        self.preview_stack = QStackedWidget()
+        self.preview_stack.addWidget(self.preview)
+        self.preview_stack.addWidget(self.skin_preview)
+        pc.lay.addWidget(self.preview_stack, 1)
+        self.bubble_lbl = QLabel("")
+        self.bubble_lbl.setWordWrap(True)
+        self.bubble_lbl.setAlignment(Qt.AlignCenter)
+        self.bubble_lbl.setMinimumHeight(56)
+        self.bubble_lbl.setStyleSheet(f"background: rgba(235,228,210,0.08); border: 1px solid {LINE}; border-radius: 12px;"
+                                      f" padding: 10px 14px; color: {BONE}; font-size: 11pt;")
+        pc.lay.addWidget(self.bubble_lbl)
+        hb = QHBoxLayout()
+        self.btn_hello = QPushButton("▶ 听她打招呼")
+        self.btn_hello.setCursor(Qt.PointingHandCursor)
+        self.btn_hello.clicked.connect(lambda: self._try_voice(self.bubble_lbl.text()))
+        hb.addWidget(self.btn_hello)
+        hb.addStretch(1)
+        pc.lay.addLayout(hb)
+        hero.addWidget(pc, 0)
+
+        right = QVBoxLayout()
+        right.setSpacing(18)
+        c2 = Card("① 名字与称呼", "identity")
         self.f_name = QLineEdit()
         self.f_name.setMaxLength(12)
-        self.f_name.textEdited.connect(lambda _: (self._dirty(), self._queue_game()))
-        c2.lay.addWidget(row("名字", self.f_name, "会显示在游戏里精灵头顶的名字牌上"))
-        self.f_call = QLineEdit()
-        self.f_call.setMaxLength(12)
-        self.f_call.textEdited.connect(lambda _: self._dirty())
-        c2.lay.addWidget(row("怎么称呼你", self.f_call, "比如：大侠、少侠、师兄、老板"))
-        pg.add(c2)
+        self.f_name.textEdited.connect(lambda _: (self._dirty(), self._queue_game(), self._refresh_live()))
+        c2.lay.addWidget(row("她叫", self.f_name, "显示在游戏里精灵头顶的名字牌上"))
+        self.f_call = QComboBox()
+        self.f_call.setEditable(True)
+        self.f_call.addItems(CALL_PRESETS)
+        self.f_call.currentTextChanged.connect(lambda _: (self._dirty_if_user(), self._refresh_live()))
+        c2.lay.addWidget(row("她叫你", self.f_call, "可以直接打字，比如“阿杰”“老大”"))
+        self.f_me = QComboBox()
+        self.f_me.setEditable(True)
+        self.f_me.addItems(SELF_PRESETS)
+        self.f_me.currentTextChanged.connect(lambda _: (self._dirty_if_user(), self._refresh_live()))
+        c2.lay.addWidget(row("她自称", self.f_me))
+        right.addWidget(c2)
 
-        c3 = Card("性格与说话方式", "personality")
-        chips = QHBoxLayout()
-        chips.setSpacing(8)
-        lab = QLabel("从模板开始：")
-        lab.setProperty("role", "hint")
-        chips.addWidget(lab)
-        for name in PERSONALITY_TEMPLATES:
-            b = QPushButton(name)
-            b.setProperty("kind", "chip")
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda _=False, n=name: self._apply_template(n))
-            chips.addWidget(b)
-        chips.addStretch(1)
-        c3.lay.addLayout(chips)
-        self.f_prompt = QPlainTextEdit()
-        self.f_prompt.setMinimumHeight(260)
-        self.f_prompt.textChanged.connect(self._dirty_if_user)
-        c3.lay.addWidget(self.f_prompt)
-        h = QLabel("这段话会直接告诉 AI 她是谁。写得越具体，她越像。建议写清：身份、性格、口头禅、说话长短。")
-        h.setProperty("role", "hint")
-        h.setWordWrap(True)
-        c3.lay.addWidget(h)
-        pg.add(c3)
+        c3 = Card("② 开场白", "greeting")
+        self.seg_greet = Segmented(list(GREETING_MODES), "ai")
+        self.seg_greet.changed.connect(lambda _: (self._dirty_if_user(), self._refresh_live()))
+        c3.lay.addWidget(row("进游戏时", self.seg_greet, "现编：结合你累计死了几次、Boss 档案说一句新的，下面这句当参考；大模型没开时就念下面这句"))
+        self.f_greet = QLineEdit()
+        self.f_greet.setMaxLength(60)
+        self.f_greet.textEdited.connect(lambda _: (self._dirty(), self._refresh_live()))
+        c3.lay.addWidget(row("这句", self.f_greet, "{call} 会换成她对你的称呼，{name} 换成她的名字"))
+        right.addWidget(c3)
+        right.addStretch(1)
+        rw2 = QWidget()
+        rw2.setLayout(right)
+        hero.addWidget(rw2, 1)
+        hw = QWidget()
+        hw.setLayout(hero)
+        pg.add(hw)
 
-        c4 = Card("桌面立绘", "portrait")
-        av = QHBoxLayout()
-        self.f_avatar = QLineEdit()
-        self.f_avatar.setReadOnly(True)
-        av.addWidget(self.f_avatar, 1)
-        pick = QPushButton("选择图片…")
-        pick.clicked.connect(self._pick_avatar)
-        av.addWidget(pick)
-        w = QWidget()
-        w.setLayout(av)
-        c4.lay.addWidget(row("立绘文件", w, "支持 SVG / PNG（透明背景最好）。只用你有权使用的图片。"))
-        pg.add(c4)
-        pg.finish()
-        return pg
-
-    def _dirty_if_user(self):
-        if not getattr(self, "_loading", False):
-            self._dirty()
-
-    def _rebuild_persona_chips(self):
-        while self.persona_row.count():
-            it = self.persona_row.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
-        for key, name in self.store.list_personas():
-            b = QPushButton(name)
-            b.setProperty("kind", "seg")
-            b.setCheckable(True)
-            b.setChecked(key == self.pkey)
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda _=False, k=key: self._switch_persona(k))
-            self.persona_row.addWidget(b)
-        add = QPushButton("＋ 新建角色")
-        add.setProperty("kind", "chip")
-        add.setCursor(Qt.PointingHandCursor)
-        add.clicked.connect(self._new_persona)
-        self.persona_row.addWidget(add)
-        self.persona_row.addStretch(1)
-
-    def _apply_template(self, name):
-        text = PERSONALITY_TEMPLATES[name].format(name=self.f_name.text() or "小精灵", call=self.f_call.text() or "大侠")
-        self.f_prompt.setPlainText(text)
-
-    def _switch_persona(self, key):
-        self._collect_persona()
-        self.store.save_persona_local(self.pkey, self.plocal)
-        self.pkey = key
-        self.store.set("persona.name", key)
-        self.pdata, self.plocal = self.store.load_persona_data(key)
-        self._load_into_ui()
-        self._dirty()
-        self._queue_game()
-
-    def _new_persona(self):
-        self._collect_persona()
-        self.store.save_persona_local(self.pkey, self.plocal)
-        key = self.store.create_persona(self.pkey, "新角色")
-        self._switch_persona(key)
-        self.f_name.setFocus()
-        self.f_name.selectAll()
-
-    def _pick_avatar(self):
-        fn, _ = QFileDialog.getOpenFileName(self, "选择立绘", str(PERSONA_DIR / self.pkey), "图片 (*.svg *.png)")
-        if not fn:
-            return
-        src = Path(fn)
-        dst = PERSONA_DIR / self.pkey / src.name
-        if src.resolve() != dst.resolve():
-            dst.write_bytes(src.read_bytes())
-        self.f_avatar.setText(dst.name)
-        self._dirty()
-
-    # ---------------------------------------------------------- 形象
-    def _page_look(self):
-        pg = Page("形象", "Appearance", "游戏里那只小精灵长什么样、什么颜色、多大。改动会实时同步到游戏里，不用重进游戏。")
-
-        kc = Card("选一个形象", "skin")
+        # ---- ③ 长相
+        kc = Card("③ 长相", "look")
         self.skin_row = QHBoxLayout()
         self.skin_row.setSpacing(10)
         self.skin_group = QButtonGroup(self)
@@ -971,15 +962,15 @@ class SettingsWindow(QWidget):
         self.skin_tiles = {}
         sw_ = QWidget()
         sw_.setLayout(self.skin_row)
-        sa = QScrollArea()
-        sa.setWidget(sw_)
-        sa.setWidgetResizable(True)
-        sa.setFixedHeight(160)
-        sa.setFrameShape(QFrame.NoFrame)
-        sa.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        kc.lay.addWidget(sa)
+        sa2 = QScrollArea()
+        sa2.setWidget(sw_)
+        sa2.setWidgetResizable(True)
+        sa2.setFixedHeight(160)
+        sa2.setFrameShape(QFrame.NoFrame)
+        sa2.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        kc.lay.addWidget(sa2)
         ir = QHBoxLayout()
-        b_imp = QPushButton("导入 3D 模型…")
+        b_imp = QPushButton("＋ 导入 3D 模型…")
         b_imp.setProperty("kind", "primary")
         b_imp.setCursor(Qt.PointingHandCursor)
         b_imp.clicked.connect(self._import_model)
@@ -995,31 +986,21 @@ class SettingsWindow(QWidget):
         ir.addWidget(b_dir)
         ir.addStretch(1)
         kc.lay.addLayout(ir)
-        h = QLabel("支持 .glb / .gltf / .vrm（VRoid）/ .obj / .stl / .ply，会自动转成像素风小方块拼的样子（游戏 mod 没法直接读 3D 文件）。"
-                   "FBX 先用免费的 Blender 导出成 .glb。转出来是侧着或背对你，就换个“转 90°/180°”再导一次。"
-                   "请只用你有权使用的模型；要公开分享，选 CC0 / CC-BY 许可的，并注明原作者。")
+        h = QLabel("想把自家宠物带进游戏：拍一张全身照 → 用图片转 3D 的网站生成 .glb → 点“导入 3D 模型”。"
+                   "支持 .glb / .gltf / .vrm / .obj / .stl / .ply，会转成小方块拼的样子。转出来侧着或背对你，就换个角度再导一次。"
+                   "请只用你有权使用的图片和模型。")
         h.setProperty("role", "hint")
         h.setWordWrap(True)
         kc.lay.addWidget(h)
-        pg.add(kc)
 
-        top = QHBoxLayout()
-        top.setSpacing(18)
-        pc = Card("预览", "preview")
-        self.preview = FairyPreview()
-        self.skin_preview = QLabel()
-        self.skin_preview.setAlignment(Qt.AlignCenter)
-        self.skin_preview.setMinimumSize(300, 360)
-        self.preview_stack = QStackedWidget()
-        self.preview_stack.addWidget(self.preview)
-        self.preview_stack.addWidget(self.skin_preview)
-        pc.lay.addWidget(self.preview_stack, 1)
-        pc.setMinimumWidth(340)
-        top.addWidget(pc, 0)
-
-        cc = Card("配色（阿萤）", "palette")
+        self.palette_box = QWidget()
+        pb = QVBoxLayout(self.palette_box)
+        pb.setContentsMargins(0, 6, 0, 0)
         pr = QHBoxLayout()
         pr.setSpacing(8)
+        lab = QLabel("配色：")
+        lab.setProperty("role", "hint")
+        pr.addWidget(lab)
         for name in PALETTES:
             b = QPushButton(name)
             b.setProperty("kind", "chip")
@@ -1027,35 +1008,241 @@ class SettingsWindow(QWidget):
             b.clicked.connect(lambda _=False, n=name: self._apply_palette(n))
             pr.addWidget(b)
         pr.addStretch(1)
-        cc.lay.addLayout(pr)
+        pb.addLayout(pr)
         grid = QGridLayout()
         grid.setSpacing(4)
         self.swatches = {}
         for i, (key, label) in enumerate([("body", "身体"), ("wing", "翅膀"), ("accent", "衣裙"), ("hair", "头发"), ("light", "灯光")]):
             sw = Swatch([1, 1, 1], label)
             sw.changed.connect(lambda rgb, k=key: self._color_changed(k, rgb))
-            grid.addWidget(sw, i // 3, i % 3)
+            grid.addWidget(sw, 0, i)
             self.swatches[key] = sw
-        cc.lay.addLayout(grid)
-        cc.lay.addStretch(1)
-        top.addWidget(cc, 1)
-        tw = QWidget()
-        tw.setLayout(top)
-        pg.add(tw)
+        pb.addLayout(grid)
+        kc.lay.addWidget(self.palette_box)
 
-        sc = Card("体型与光", "form")
         self.s_scale = LabeledSlider(0.5, 2.0, 1.0, 0.05, "{:.2f}×")
         self.s_scale.changed.connect(lambda v: (self.preview.set(scale=v), self._game_set("Scale", round(v, 2))))
-        sc.lay.addWidget(row("大小", self.s_scale, "1.00 = 默认，大约巴掌大"))
+        kc.lay.addWidget(row("大小", self.s_scale, "1.00 = 默认，大约巴掌大"))
         self.s_wing = LabeledSlider(0.4, 1.6, 1.0, 0.05, "{:.2f}×")
         self.s_wing.changed.connect(lambda v: (self.preview.set(wing_amp=v), self._game_set("WingAmplitude", round(v, 2))))
-        sc.lay.addWidget(row("扇翅幅度", self.s_wing, "觉得翅膀动得太小或太夸张就调这里"))
+        kc.lay.addWidget(row("扇翅幅度", self.s_wing))
         self.s_light = LabeledSlider(0, 3000, 900, 50)
         self.s_light.changed.connect(lambda v: (self.preview.set(light=v), self._game_set("LightIntensity", int(v))))
-        sc.lay.addWidget(row("灯光亮度", self.s_light, "0 = 不发光。暗处探索可以调亮，打 Boss 嫌晃眼就调暗"))
-        pg.add(sc)
+        kc.lay.addWidget(row("灯光亮度", self.s_light, "0 = 不发光。打 Boss 嫌晃眼就调暗"))
+        pg.add(kc)
+
+        # ---- ④ 性格
+        c4 = Card("④ 性格", "personality")
+        tr = QHBoxLayout()
+        tr.setSpacing(8)
+        self.trait_btns = {}
+        for t in TRAITS:
+            b = QPushButton(t)
+            b.setProperty("kind", "seg")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(TRAITS[t].format(call="你", me="她"))
+            b.clicked.connect(self._traits_changed)
+            tr.addWidget(b)
+            self.trait_btns[t] = b
+        tr.addStretch(1)
+        tw = QWidget()
+        tw.setLayout(tr)
+        c4.lay.addWidget(row("点几个标签", tw, "可以多选，两三个最像样。鼠标停在标签上能看到具体是什么样"))
+        self.f_catch = QLineEdit()
+        self.f_catch.setMaxLength(30)
+        self.f_catch.setPlaceholderText("比如：本萤掐指一算")
+        self.f_catch.textEdited.connect(lambda _: self._traits_changed())
+        c4.lay.addWidget(row("口头禅", self.f_catch, "她偶尔会说，不会每句都带"))
+        self.custom_note = QPushButton("")
+        self.custom_note.setProperty("kind", "ghost")
+        self.custom_note.setCursor(Qt.PointingHandCursor)
+        self.custom_note.setStyleSheet(f"color: {GOLD}; text-align: left; padding: 2px 0;")
+        self.custom_note.clicked.connect(self._back_to_traits)
+        c4.lay.addWidget(self.custom_note)
+        self.btn_adv = QPushButton("▸ 高级：直接编辑完整人设")
+        self.btn_adv.setProperty("kind", "ghost")
+        self.btn_adv.setCursor(Qt.PointingHandCursor)
+        self.btn_adv.setStyleSheet("text-align: left; padding: 2px 0;")
+        self.btn_adv.clicked.connect(self._toggle_adv)
+        c4.lay.addWidget(self.btn_adv)
+        self.adv_box = QWidget()
+        al = QVBoxLayout(self.adv_box)
+        al.setContentsMargins(0, 0, 0, 0)
+        self.f_prompt = QPlainTextEdit()
+        self.f_prompt.setMinimumHeight(240)
+        self.f_prompt.textChanged.connect(self._prompt_edited)
+        al.addWidget(self.f_prompt)
+        h = QLabel("这段话直接告诉 AI 她是谁。手改以后，上面的标签就不再自动改写它。"
+                   "写具体的小习惯比写形容词管用，比如“随身带一本黑历史小本本，专记你的死亡次数”。")
+        h.setProperty("role", "hint")
+        h.setWordWrap(True)
+        al.addWidget(h)
+        self.adv_box.setVisible(False)
+        c4.lay.addWidget(self.adv_box)
+        pg.add(c4)
+
+        # ---- ⑤ 声音
+        pg.add(self._voice_card())
+
+        c5 = Card("桌面立绘", "portrait")
+        av = QHBoxLayout()
+        self.f_avatar = QLineEdit()
+        self.f_avatar.setReadOnly(True)
+        av.addWidget(self.f_avatar, 1)
+        pick = QPushButton("选择图片…")
+        pick.clicked.connect(self._pick_avatar)
+        av.addWidget(pick)
+        w = QWidget()
+        w.setLayout(av)
+        c5.lay.addWidget(row("立绘文件", w, "屏幕角落那张会眨眼的图。支持 SVG / PNG（透明背景最好）。只用你有权使用的图片。"))
+        pg.add(c5)
         pg.finish()
         return pg
+
+    def _dirty_if_user(self):
+        if not getattr(self, "_loading", False):
+            self._dirty()
+
+    # ---- 角色卡的实时联动
+    def _names(self):
+        return (self.f_name.text().strip() or "小精灵", self.f_call.currentText().strip() or "大侠",
+                self.f_me.currentText().strip() or "我")
+
+    def _refresh_live(self):
+        name, call, me = self._names()
+        self.tag_lbl.setText(name)
+        text = self.f_greet.text().strip() or default_greeting(name, call, me)
+        self.bubble_lbl.setText(fill(text, name, call, me, total_deaths=0))
+        if not getattr(self, "_custom_prompt", False) and not getattr(self, "_loading", False):
+            self._regen_prompt()
+
+    def _checked_traits(self):
+        return [t for t, b in self.trait_btns.items() if b.isChecked()]
+
+    def _regen_prompt(self):
+        name, call, me = self._names()
+        self._setting_prompt = True
+        self.f_prompt.setPlainText(compose_prompt(name, call, me, self._checked_traits(), self.f_catch.text()))
+        self._setting_prompt = False
+
+    def _traits_changed(self):
+        if getattr(self, "_loading", False):
+            return
+        self._dirty()
+        if getattr(self, "_custom_prompt", False):
+            # 手写人设时点标签：问一句太打断，改成直接切回“按标签生成”，旧文字留在撤销里
+            self._custom_prompt = False
+            self._update_custom_note()
+        self._regen_prompt()
+
+    def _prompt_edited(self):
+        if getattr(self, "_loading", False) or getattr(self, "_setting_prompt", False):
+            return
+        self._dirty()
+        if not self._custom_prompt:
+            self._custom_prompt = True
+            self._update_custom_note()
+
+    def _update_custom_note(self):
+        on = bool(getattr(self, "_custom_prompt", False))
+        self.custom_note.setVisible(on)
+        self.custom_note.setText("✎ 现在用的是手写的完整人设，标签只作参考。点这里改回“按标签生成”（手写的会被替换）" if on else "")
+        for b in self.trait_btns.values():
+            b.setStyleSheet("color: #5d584e;" if on else "")
+
+    def _back_to_traits(self):
+        self._custom_prompt = False
+        self._update_custom_note()
+        self._regen_prompt()
+        self._dirty()
+
+    def _toggle_adv(self):
+        on = not self.adv_box.isVisible()
+        self.adv_box.setVisible(on)
+        self.btn_adv.setText(("▾ " if on else "▸ ") + "高级：直接编辑完整人设")
+
+    def _rebuild_persona_chips(self):
+        while self.persona_row.count():
+            it = self.persona_row.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        for key, name in self.store.list_personas():
+            pd, pl = self.store.load_persona_data(key)
+            sid = ((pd.get("look") or {}).get("skin") or "ayin")
+            pix = self._skin_pix(sid, 100)
+            traits = "、".join((pd.get("traits") or [])[:3]) or "自定义性格"
+            b = CharacterTile(key, name, traits, pix)
+            b.setChecked(key == self.pkey)
+            b.clicked.connect(lambda _=False, k=key: self._switch_persona(k))
+            self.persona_row.addWidget(b)
+        add = CharacterTile("+", "＋ 新建角色", "从一个起点开始", QPixmap())
+        add.setCheckable(False)
+        add.clicked.connect(self._new_persona_menu)
+        self.persona_row.addWidget(add)
+        self.persona_row.addStretch(1)
+
+    def _skin_pix(self, sid, size):
+        cache = self.__dict__.setdefault("_pix_cache", {})
+        if (sid, size) not in cache:
+            try:
+                sk = skinlib.load(sid, self._mod_dir())
+                cache[(sid, size)] = np_pixmap(skinlib.render(sk, size, 30, bg=(26 / 255, 26 / 255, 31 / 255))) if sk else QPixmap()
+            except Exception:  # noqa: BLE001
+                cache[(sid, size)] = QPixmap()
+        return cache[(sid, size)]
+
+    def _new_persona_menu(self):
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        m.addAction("复制当前角色").triggered.connect(lambda: self._new_persona(None))
+        m.addSeparator()
+        for k in STARTERS:
+            m.addAction(f"从“{k}”开始").triggered.connect(lambda _=False, s=k: self._new_persona(s))
+        m.exec(self.cursor().pos())
+
+    def _switch_persona(self, key):
+        self._collect_persona()
+        self.store.save_persona_local(self.pkey, self.plocal)
+        self.pkey = key
+        self.store.set("persona.name", key)
+        self.pdata, self.plocal = self.store.load_persona_data(key)
+        sid = (self.pdata.get("look") or {}).get("skin")
+        if sid:
+            self.game["Skin"] = sid
+        self._load_into_ui()
+        self._dirty()
+        self._queue_game()
+
+    def _new_persona(self, starter=None):
+        self._collect_persona()
+        self.store.save_persona_local(self.pkey, self.plocal)
+        key = self.store.create_persona(self.pkey, "新角色")
+        self._switch_persona(key)
+        if starter:
+            st = STARTERS[starter]
+            self._loading = True
+            for t, b in self.trait_btns.items():
+                b.setChecked(t in st["traits"])
+            self.f_me.setCurrentText(st.get("self_call", "我"))
+            self._loading = False
+            self._custom_prompt = False
+            self._update_custom_note()
+            self._regen_prompt()
+        self.f_name.setFocus()
+        self.f_name.selectAll()
+        self._set_status("新角色建好了：先在“③ 长相”挑个样子或导入 3D 模型，再起名字", warn=True)
+
+    def _pick_avatar(self):
+        fn, _ = QFileDialog.getOpenFileName(self, "选择立绘", str(PERSONA_DIR / self.pkey), "图片 (*.svg *.png)")
+        if not fn:
+            return
+        src = Path(fn)
+        dst = PERSONA_DIR / self.pkey / src.name
+        if src.resolve() != dst.resolve():
+            dst.write_bytes(src.read_bytes())
+        self.f_avatar.setText(dst.name)
+        self._dirty()
 
     # ---------------------------------------------------------- 形象（皮肤）
     def _mod_dir(self):
@@ -1086,6 +1273,7 @@ class SettingsWindow(QWidget):
         self._show_skin_preview(cur)
 
     def _show_skin_preview(self, sid):
+        self.palette_box.setVisible(sid == "ayin")   # 配色只对阿萤的拼装外形有效
         if sid == "ayin":
             self.preview_stack.setCurrentIndex(0)
             return
@@ -1099,6 +1287,8 @@ class SettingsWindow(QWidget):
     def _choose_skin(self, sid):
         self._game_set("Skin", sid)
         self._show_skin_preview(sid)
+        self.plocal.setdefault("look", {})["skin"] = sid   # 形象跟着角色走，切换角色时一起换
+        self._dirty_if_user()
         name = self.skin_tiles[sid].name if sid in self.skin_tiles else sid
         self._set_status(f"形象换成「{name}」，游戏里 2 秒内生效")
 
@@ -1184,9 +1374,8 @@ class SettingsWindow(QWidget):
         self._queue_game()
 
     # ---------------------------------------------------------- 声音
-    def _page_voice(self):
-        pg = Page("声音", "Voice", "她用什么声音说话。语音合成在 CPU 上跑，不抢游戏显卡。")
-        c = Card("语音引擎", "engine")
+    def _voice_card(self):
+        c = Card("⑤ 声音", "voice")
         self.seg_tts = Segmented([("kokoro", "Kokoro 本地"), ("qwen3tts", "Qwen3-TTS 高音质"), ("sapi", "Windows 语音"), ("none", "静音")], "kokoro")
         self.seg_tts.changed.connect(lambda k: (self._dirty(), self._voice_vis()))
         c.lay.addWidget(row("引擎", self.seg_tts, "Kokoro：默认，CPU 就能跑。Qwen3-TTS：更自然，但要占 2~4GB 显存，显卡紧张时别开。"))
@@ -1213,14 +1402,12 @@ class SettingsWindow(QWidget):
         tr.addWidget(self.f_try, 1)
         self.btn_try = QPushButton("▶ 试听")
         self.btn_try.setCursor(Qt.PointingHandCursor)
-        self.btn_try.clicked.connect(self._try_voice)
+        self.btn_try.clicked.connect(lambda: self._try_voice(self.f_try.text()))
         tr.addWidget(self.btn_try)
         tw = QWidget()
         tw.setLayout(tr)
-        c.lay.addWidget(row("试听", tw, "第一次试听要加载语音模型，等几秒"))
-        pg.add(c)
-        pg.finish()
-        return pg
+        c.lay.addWidget(row("试听", tw, "第一次试听要加载语音模型，等几秒。语音合成在 CPU 上跑，不抢游戏显卡"))
+        return c
 
     def _voice_vis(self):
         eng = self.seg_tts.value()
@@ -1236,10 +1423,14 @@ class SettingsWindow(QWidget):
         tts["volume"] = round(self.s_vol.value(), 2)
         return tts, voice
 
-    def _try_voice(self):
+    def _try_voice(self, text=""):
         tts_cfg, voice = self._voice_cfg()
-        text = self.f_try.text().strip() or "你好呀"
+        text = (text or "").strip() or "你好呀"
+        if getattr(self, "_trying", False):
+            return
+        self._trying = True
         self.btn_try.setEnabled(False)
+        self.btn_hello.setEnabled(False)
         self.btn_try.setText("加载中…")
 
         def work():
@@ -1264,6 +1455,8 @@ class SettingsWindow(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def _try_done(self, msg):
+        self._trying = False
+        self.btn_hello.setEnabled(True)
         self.btn_try.setEnabled(True)
         self.btn_try.setText("▶ 试听")
         if msg:
@@ -1452,8 +1645,22 @@ class SettingsWindow(QWidget):
         st, pd = self.store, self.pdata
         self._rebuild_persona_chips()
         self.f_name.setText(pd.get("name", ""))
-        self.f_call.setText(pd.get("player_call", "大侠"))
+        self.f_call.setCurrentText(pd.get("player_call", "大侠"))
+        self.f_me.setCurrentText(pd.get("self_call", "") or "我")
+        g = pd.get("greeting", {}) or {}
+        self.seg_greet.set_value(g.get("mode", "ai"))
+        self.f_greet.setText(g.get("text", ""))
+        traits = pd.get("traits", []) or []
+        for t, b in self.trait_btns.items():
+            b.setChecked(t in traits)
+        self.f_catch.setText(pd.get("catchphrase", ""))
         self.f_prompt.setPlainText((pd.get("system_prompt", "") or "").strip())
+        # 原文件自带、或者手改过的人设 = 手写；按标签生成的会记 prompt_from_traits = true
+        self._custom_prompt = not pd.get("prompt_from_traits", False)
+        self._update_custom_note()
+        sid = (pd.get("look", {}) or {}).get("skin")
+        if sid:
+            self.game["Skin"] = sid
         self.f_avatar.setText((pd.get("avatar", {}) or {}).get("file", "avatar.svg"))
         cols = pd.get("colors", {}) or {}
         base = PALETTES["萤火"]
@@ -1476,6 +1683,7 @@ class SettingsWindow(QWidget):
         self.seg_combat.set_value(g["CombatBehavior"])
         self.seg_idle.set_value(g.get("IdleStyle", "perch"))
         self._reload_skins()
+        self.first_hint.setVisible(not (self.store.app_dir / "config.local.toml").exists())
         self.t_bubble.setChecked(bool(g["ShowBubble"]))
         self.t_tag.setChecked(bool(g["ShowNameTag"]))
         self.s_font.set_value(g["BubbleFontSize"])
@@ -1510,6 +1718,7 @@ class SettingsWindow(QWidget):
         self.f_banter.setText(hk.get("toggle_banter", ""))
         self.f_look.setText(hk.get("look", "ctrl+alt+v"))
         self._loading = False
+        self._refresh_live()
         self._load_models()
 
     def _collect_persona(self):
@@ -1517,7 +1726,12 @@ class SettingsWindow(QWidget):
         name = self.f_name.text().strip()
         if name:
             pl["name"] = name
-        pl["player_call"] = self.f_call.text().strip() or "大侠"
+        pl["player_call"] = self.f_call.currentText().strip() or "大侠"
+        pl["self_call"] = self.f_me.currentText().strip() or "我"
+        pl["traits"] = self._checked_traits()
+        pl["catchphrase"] = self.f_catch.text().strip()
+        pl["greeting"] = {"mode": self.seg_greet.value(), "text": self.f_greet.text().strip()}
+        pl["prompt_from_traits"] = not self._custom_prompt
         prompt = self.f_prompt.toPlainText().strip()
         if prompt and prompt != (self.pdata.get("system_prompt", "") or "").strip():
             pl["system_prompt"] = prompt
@@ -1571,6 +1785,8 @@ class SettingsWindow(QWidget):
 
     # ---------------------------------------------------------- 保存 / 恢复
     def _save(self):
+        hk_before = copy.deepcopy(self.store.get("hotkeys", {}) or {})
+        stt_before = copy.deepcopy(self.store.get("stt", {}) or {})
         try:
             self._collect_persona()
             self._collect_app()
@@ -1581,11 +1797,16 @@ class SettingsWindow(QWidget):
             self._set_status(f"保存失败：{e}", warn=True)
             return
         self.restart_needed = False
-        if self.on_restart:
-            self._set_status("已保存，正在重启陪伴程序…")
+        self._pix_cache = {}
+        self._rebuild_persona_chips()
+        need_restart = (self.store.get("hotkeys", {}) or {}) != hk_before or (self.store.get("stt", {}) or {}) != stt_before
+        if need_restart and self.on_restart:
+            self._set_status("已保存，按键改了，正在重启陪伴程序…")
             QTimer.singleShot(300, self.on_restart)
+        elif need_restart:
+            self._set_status("已保存 ✓  按键要重启陪伴程序（start.bat）才生效；其它改动她下一句话就用上")
         else:
-            self._set_status("已保存 ✓  重启陪伴程序（start.bat）后，角色、声音、模型和按键的改动生效")
+            self._set_status("已保存 ✓  她下一句话就用上（换声音要几秒加载）")
 
     def _reset(self):
         self.store.reset_persona(self.pkey)
