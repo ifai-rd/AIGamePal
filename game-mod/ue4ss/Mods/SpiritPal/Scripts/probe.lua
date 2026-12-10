@@ -3,6 +3,7 @@
 --   probe mesh     能不能在运行时用顶点数据生成网格（换模型的关键：玩家自己的 .glb/.obj 不用 UE 编辑器打包）
 --   probe assets   列出游戏里所有静态模型、骨骼模型、特效、动画资源的路径（找“现成模型”换皮用）
 --   probe loaded   只列当前已加载的模型/特效（assets 失败时的后备）
+--   probe tex      能不能在运行时读图片当贴图、有没有带贴图参数的材质（换模型支持贴图的关键）
 local U = require("util")
 
 local Probe = {}
@@ -99,7 +100,52 @@ local function fullName(o)
     return ok and s or "?"
 end
 
-local WANT = { StaticMesh = true, SkeletalMesh = true, NiagaraSystem = true, AnimSequence = true, ParticleSystem = true }
+local WANT = { StaticMesh = true, SkeletalMesh = true, NiagaraSystem = true, AnimSequence = true, ParticleSystem = true,
+    Material = true, MaterialInstanceConstant = true }
+
+-- 运行时贴图：KismetRenderingLibrary.ImportFileAsTexture2D 读 png，再找一个带贴图参数的材质贴上去
+local TEX_MATERIALS = {  -- { 路径, 贴图参数名 }
+    { "/Engine/EngineMaterials/Widget3DPassThrough_Opaque.Widget3DPassThrough_Opaque", "SlateUI" },
+    { "/Engine/EngineMaterials/Widget3DPassThrough_Masked.Widget3DPassThrough_Masked", "SlateUI" },
+    { "/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent", "SlateUI" },
+    { "/Engine/EngineMaterials/Widget3DPassThrough.Widget3DPassThrough", "SlateUI" },
+    { "/Engine/EngineMaterials/DefaultTextMaterialOpaque.DefaultTextMaterialOpaque", "Texture" },
+    { "/Engine/EngineResources/DefaultTexture.DefaultTexture", nil },
+}
+
+local function testTexture(S, runtime, out)
+    local lib = U.find("/Script/Engine.Default__KismetRenderingLibrary")
+    out("tex.lib", lib and "found" or "missing")
+    local png = runtime .. "/probe_tex.png"
+    local fh = io.open(png, "rb")
+    out("tex.png", fh and "present" or "missing (put any png there)")
+    if fh then fh:close() end
+    local tex
+    local actor = S.body and S.body.actor
+    if lib and fh and U.valid(actor) then
+        local ok, t = pcall(function() return lib:ImportFileAsTexture2D(actor, png) end)
+        tex = ok and U.valid(t) and t or nil
+        out("tex.import", tex and ("ok " .. tostring(U.call(tex, "Blueprint_GetSizeX")) .. "x" .. tostring(U.call(tex, "Blueprint_GetSizeY"))) or tostring(t))
+    end
+    local pmc = U.find("/Script/ProceduralMeshComponent.ProceduralMeshComponent")
+    local comp = U.valid(actor) and pmc and U.call(actor, "AddComponentByClass", pmc, false, rel(), false)
+    if U.valid(comp) then
+        local UV = { { X = 0, Y = 0 }, { X = 1, Y = 0 }, { X = 0, Y = 1 }, { X = 1, Y = 1 } }
+        pcall(function() comp:CreateMeshSection_LinearColor(0, V, T, {}, UV, {}, {}, {}, C, {}, false, false) end)
+    end
+    for _, m in ipairs(TEX_MATERIALS) do
+        local mat = U.load(m[1])
+        local line = mat and "found" or "missing"
+        if mat and m[2] and tex and U.valid(comp) then
+            local mid = U.call(comp, "CreateDynamicMaterialInstance", 0, mat, FName("None"))
+            if U.valid(mid) then
+                local ok = U.ok(mid, "SetTextureParameterValue", FName(m[2]), tex)
+                line = line .. " setTexture=" .. tostring(ok)
+            end
+        end
+        out("tex.material " .. m[1], line)
+    end
+end
 
 local function listLoaded(path, out)
     local f = io.open(path, "wb")
@@ -165,6 +211,8 @@ function Probe.run(S, what, runtime)
             if not listRegistry(runtime .. "/probe_assets.txt", out) then
                 listLoaded(runtime .. "/probe_assets.txt", out)
             end
+        elseif what == "tex" then
+            testTexture(S, runtime, out)
         elseif what == "loaded" then
             listLoaded(runtime .. "/probe_loaded.txt", out)
         else
