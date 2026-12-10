@@ -190,13 +190,11 @@ ollama pull qwen3.5:9b    ← 16GB 以上显存再用，约 6.6GB，演人设更
 ### 把一张图 / 自家宠物照片变成游戏里的宠物
 
 1. 用“图片变 3D”网站（混元 3D、Tripo、Meshy 等）把图变成带贴图的 `.glb`。
-2. 用 Blender 自动精修（不用打开界面，一条命令）：
-   `blender -b -P tools\blender\pet_prep.py -- 原始模型.glb 宠物.glb --height 34 --preview 预览.png`
-   它会清理碎片、减面、摆正、缩放、没翅膀就加一对，并画出三视图预览。加 `--rig --fbx 宠物.fbx` 还会自动绑骨骼、做悬浮/扇翅/开心三段动作，给 UE 打包用。
-3. 放进游戏：游戏内直接导入（设置页“换模型”，不用装 UE），或者用 UE 5.7 打包出带贴图和动画的精品版。
+2. 用 Blender 自动精修（不用打开界面，一条命令）：`tools/blender_refine.py` 会清理碎片、减面、摆正、缩放，没翅膀就加一对（`--add-wings auto`），并画出三视图。加 `--rig` 还会自动绑骨骼、做悬浮/扇翅/开心三段动作，给 UE 打包用。
+3. 放进游戏：设置页“换模型”直接导入（不用装 UE），或者用 UE 5.7 打包出带贴图和动画的精品版。
 
-整套步骤写成了 AI 助手能照着做的说明：[skills/aigamepal-pet/SKILL.md](skills/aigamepal-pet/SKILL.md)。让你的 AI 助手读它，说一句“把这个模型放进游戏”就行。
-示例：`tools/blender/make_demo_pet.py` 用脚本捏了一只原创灯笼猫“团团”，可以拿它试一遍整条流程。
+整套步骤写成了 AI 助手能照着做的说明：[skills/aigamepal-model/SKILL.md](skills/aigamepal-model/SKILL.md)。让你的 AI 助手读它，说一句“把这个模型放进游戏”就行。
+示例：`tools/make_demo_pet.py` 用脚本捏了一只原创灯笼猫“团团”，可以拿它试一遍整条流程。
 
 ---
 
