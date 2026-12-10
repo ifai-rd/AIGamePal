@@ -955,6 +955,8 @@ class SettingsWindow(QWidget):
 
         # ---- ③ 长相
         kc = Card("③ 长相", "look")
+        self.look_card = kc
+        self.persona_page = pg
         self.skin_row = QHBoxLayout()
         self.skin_row.setSpacing(10)
         self.skin_group = QButtonGroup(self)
@@ -1234,7 +1236,8 @@ class SettingsWindow(QWidget):
             self._regen_prompt()
         self.f_name.setFocus()
         self.f_name.selectAll()
-        self._set_status("新角色建好了：先在“③ 长相”挑个样子或导入 3D 模型，再起名字", warn=True)
+        self._set_status("新角色建好了：先在“③ 长相”挑个样子或导入 3D 模型，再回上面起名字", warn=True)
+        QTimer.singleShot(120, lambda: self.persona_page.ensureWidgetVisible(self.look_card, 0, 40))
 
     def _pick_avatar(self):
         fn, _ = QFileDialog.getOpenFileName(self, "选择立绘", str(PERSONA_DIR / self.pkey), "图片 (*.svg *.png)")
