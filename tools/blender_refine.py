@@ -22,6 +22,7 @@
   --tint R,G,B         全部颜色乘上这个颜色（整体偏暖/偏冷）
   --size CM            最长边缩放到多少厘米（默认 30），并把底部中心放到原点
   --add-wings auto     模型自己没翅膀时，在背上加一对小翅膀 Wing_L / Wing_R（游戏里会扇）。
+                       翅膀和身体长在一起的模型别用它，改用 --cut 拆出原来的翅膀。
                        也可以写颜色：--add-wings 0.6,0.9,1.0（RGB，0~1 或 0~255）
   --rig                绑骨骼（root/body/head/尾巴两节/两只翅膀，自动刷权重）并做三段动作：
                        Idle 悬浮呼吸、Flap 扇翅膀、Happy 开心蹦一下。只对 UE 精致版有用（导出 .fbx / .glb 都带）
@@ -35,6 +36,7 @@
 """
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -47,7 +49,8 @@ from mathutils import Matrix, Vector
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 if len(argv) < 2:
     sys.exit(__doc__)
-SRC, DST = argv[0], argv[1]
+# 先转成绝对路径：后台模式下 Blender 会把相对路径当成“相对 .blend 文件”，没打开 .blend 时会落到盘符根目录
+SRC, DST = os.path.abspath(argv[0]), os.path.abspath(argv[1])
 OPT = {"cut": [], "rename": [], "color": []}
 i = 2
 while i < len(argv):
@@ -463,7 +466,20 @@ def make_wing(side, rgba, lo, hi):
     m = Matrix.Scale(L, 4)
     if side < 0:
         m = Matrix.Scale(-1, 4, Vector((1, 0, 0))) @ m
-    root = Vector((side * float(dim[0]) * 0.12, float(hi[1]) - float(dim[1]) * 0.3, float(lo[2]) + float(dim[2]) * 0.62))
+    # 站着的 Q 版宠物（比长度高）：翅膀根在背后 6 成高处。
+    # 趴着的四足动物（比高度长）：取身体中线、肩后那一段的最高点，落在背脊上，不挂在肚子侧面
+    ry = float(hi[1]) - float(dim[1]) * 0.3
+    band = []
+    if dim[1] > dim[2]:
+        ry = float(lo[1]) + float(dim[1]) * 0.55
+        pts = [o.matrix_world @ v.co for o in meshes() if not is_named_part(o.name) for v in o.data.vertices]
+        band = [p for p in pts if abs(p.y - ry) < dim[1] * 0.12 and abs(p.x) < dim[0] * 0.25]
+    if band:
+        top = max(band, key=lambda p: p.z)
+        rz, ry = float(top.z) + float(dim[2]) * 0.06, float(top.y)
+    else:
+        rz = float(lo[2]) + float(dim[2]) * 0.62
+    root = Vector((side * float(dim[0]) * 0.12, ry, rz))
     rot = Matrix.Rotation(math.radians(28 * side), 4, "Z") @ Matrix.Rotation(math.radians(-25 * side), 4, "Y")
     o.data.transform(Matrix.Translation(root) @ rot @ m)
     if side < 0:
@@ -484,6 +500,7 @@ if OPT.get("add_wings"):
         make_wing(-1, rgba, lo, hi)
         make_wing(+1, rgba, lo, hi)
         say("加翅膀：在背上加了一对 Wing_L / Wing_R（游戏里会扇）")
+        say("  提示：如果模型本来就有翅膀、只是和身体长在一起，请改用 --cut 把它拆成 Wing_L / Wing_R，不然会变成 4 只翅膀")
 
 # ------------------------------------------------------------------ 骨骼和动作（UE 精致版用）
 ARM = None
