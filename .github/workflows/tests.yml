@@ -18,6 +18,7 @@ jobs:
           python tests/test_lua.py
           python tests/test_main_mock.py
           python tests/test_livecfg.py
+          cd tests && python test_gaits.py
       - name: 游戏 ↔ 陪伴程序 通信
         run: python tests/test_cross.py
       - name: 陪伴程序端到端（模拟大模型）

@@ -56,7 +56,40 @@ function Follow.new(cfg)
     self.hop = 0                     -- 情绪小跳跃剩余时间
     self.squash = 0
     self.teleported = false
+    self.combatBlend = 0             -- 0..1 战斗姿态混合
+    self.gait = "hover"
+    self.gp = nil                    -- 当前混合后的姿态参数
+    self.lastWing = nil
     return self
+end
+
+local GAIT_ORDER = { "hover", "walk", "run", "dash" }
+local GAIT_KEYS = { "hz", "amp", "raise", "down", "lift", "lean", "surge" }
+local DEFAULT_GAITS = {
+    hover = { from = 0,   hz = 4.2, amp = 38, raise = 0,  down = 0.15, lift = 0,   lean = 0,  surge = 0 },
+    walk  = { from = 70,  hz = 3.4, amp = 46, raise = 4,  down = 0.30, lift = 2.5, lean = 4,  surge = 0 },
+    run   = { from = 280, hz = 4.6, amp = 50, raise = 6,  down = 0.45, lift = 4,   lean = 10, surge = 6 },
+    dash  = { from = 900, hz = 6.0, amp = 8,  raise = 38, down = 0,    lift = 0,   lean = 16, surge = 0 },
+}
+Follow.GAIT_ORDER = GAIT_ORDER
+
+-- 按速度选姿态，带滞回：升档要超过门槛，降档要低于门槛的 (1 - 滞回)
+function Follow:pickGait(speed)
+    local G = self.cfg.Gaits or DEFAULT_GAITS
+    local h = self.cfg.GaitHysteresis or 0.15
+    local curIdx = 1
+    for i, name in ipairs(GAIT_ORDER) do if name == self.gait then curIdx = i end end
+    local want = 1
+    for i, name in ipairs(GAIT_ORDER) do
+        local g = G[name]
+        if g then
+            local th = g.from
+            if i <= curIdx then th = th * (1 - h) end
+            if speed >= th then want = i end
+        end
+    end
+    self.gait = GAIT_ORDER[want]
+    return self.gait
 end
 
 function Follow:setMode(mode)
@@ -86,9 +119,13 @@ function Follow:anchor(input)
     local side, back, up = c.SideOffset, c.BackOffset, c.HeightOffset
     if self.mode == "shoulder_left" then side = -side
     elseif self.mode == "above" then side, back, up = 0, c.BackOffset * 0.3, c.HeightOffset + 70 end
-    if input.combat then
-        up = up + c.CombatExtraHeight
-        back = back + c.CombatExtraBack
+    local cb = self.combatBlend
+    if cb > 0 then
+        -- 战斗：飞到右上方（左肩模式就是左上方），往远离镜头的方向躲
+        up = up + (c.CombatExtraHeight or 55) * cb
+        back = back - (c.CombatForward or 60) * cb
+        side = side * (1 + ((c.CombatSideScale or 1.3) - 1) * cb)
+        if self.mode == "above" then side = side + (c.SideOffset or 70) * 0.8 * cb end
     end
     if input.talking then
         -- 说话时往镜头这侧靠一点，保证玩家看得到它
@@ -105,13 +142,14 @@ function Follow:anchor(input)
     ax = ax + v.X * c.LeadSeconds
     ay = ay + v.Y * c.LeadSeconds
 
-    -- 站着不动一段时间后，切到绕着玩家飞的“8 字”巡游
+    -- 站着不动一段时间后，切到绕着玩家飞的椭圆巡游
     if self.idleBlend > 0.001 then
         local w = 2 * pi / c.IdleOrbitPeriod
         local a = self.t * w
         local R = c.IdleOrbitRadius
-        local ox = R * sin(a)
-        local oy = R * 0.55 * sin(2 * a)
+        -- 平缓的椭圆（比 8 字更自然，也更少穿过画面中间）
+        local ox = R * 0.6 * sin(a)
+        local oy = R * 0.45 * cos(a)
         -- 以“肩膀锚点”为中心偏向玩家，绕玩家头部附近飞
         local cx = lerp(ax, p.X - fx * 20, 0.5)
         local cy = lerp(ay, p.Y - fy * 20, 0.5)
@@ -143,7 +181,43 @@ function Follow:step(dt, input)
     local wantIdle = (self.idleTime > c.IdleDelay and not input.talking) and 1 or 0
     self.idleBlend = self.idleBlend + (wantIdle - self.idleBlend) * min(1, dt * 1.2)
 
+    -- 战斗姿态平滑过渡
+    local wantCombat = input.combat and 1 or 0
+    self.combatBlend = self.combatBlend + (wantCombat - self.combatBlend) * min(1, dt * 5)
+
     local target = self:anchor(input)
+
+    -- 防遮挡：精灵离镜头正前方太近（夹角小）就往侧面推开
+    self.tooClose = false
+    local cp = input.camPos
+    if cp then
+        local cy, cpit = rad(input.camYaw or 0), rad(input.camPitch or 0)
+        local fx, fy, fz = cos(cpit) * cos(cy), cos(cpit) * sin(cy), sin(cpit)
+        local rx, ry = -sin(cy), cos(cy)
+        local dx, dy, dz = target.X - cp.X, target.Y - cp.Y, target.Z - cp.Z
+        local along = dx * fx + dy * fy + dz * fz
+        if along > 1 then
+            local px, py, pz = dx - fx * along, dy - fy * along, dz - fz * along
+            local lateral = len3(px, py, pz)
+            local need = along * math.tan(rad(c.AvoidCenterDeg or 14))
+            if lateral < need then
+                -- 沿“离开画面中心”的方向推开；正好在中心线上就按跟随模式往右（或左）推
+                local ux, uy, uz
+                if lateral > 1 then
+                    ux, uy, uz = px / lateral, py / lateral, pz / lateral
+                else
+                    local sgn = (self.mode == "shoulder_left") and -1 or 1
+                    ux, uy, uz = rx * sgn, ry * sgn, 0
+                end
+                local push = need - lateral
+                target = { X = target.X + ux * push, Y = target.Y + uy * push, Z = target.Z + uz * push }
+            end
+        end
+        if self.pos then
+            local d = len3(self.pos.X - cp.X, self.pos.Y - cp.Y, self.pos.Z - cp.Z)
+            self.tooClose = d < (c.HideNearCameraCm or 55)
+        end
+    end
 
     if not self.pos then
         self.pos = { X = target.X, Y = target.Y, Z = target.Z }
@@ -201,17 +275,47 @@ function Follow:step(dt, input)
     self.pitch = self.pitch + (wantPitch - self.pitch) * min(1, dt * 6)
     self.roll = self.roll + (wantRoll - self.roll) * min(1, dt * 6)
 
-    -- 扇翅膀：越快扇得越快，兴奋时也加快
-    local hz = c.FlapHz + clamp(myspeed / 400, 0, 1) * c.FlapHzFast + self.excite * 1.5
-    -- 防“抽帧感”：按当前帧率限制扇翅速度，保证每扇一下至少有 FlapMinFramesPerBeat 帧画面
-    local fps = input.fps or (1 / max(dt, 1e-3))
-    hz = min(hz, max(1.5, fps / (c.FlapMinFramesPerBeat or 9)))
-    -- 频率变化时平滑过渡，避免翅膀突然加速
-    self.flapHz = (self.flapHz or hz) + (hz - (self.flapHz or hz)) * min(1, dt * 4)
-    hz = self.flapHz
-    self.flapPhase = (self.flapPhase + dt * hz * 2 * pi) % (2 * pi)
-    local wing = sin(self.flapPhase) * c.FlapAngle * (c.WingAmplitude or 1)
+    -- 飞行姿态：按玩家水平速度选档，参数平滑混合
+    local G = c.Gaits or DEFAULT_GAITS
+    local gname = self:pickGait(speed)
+    local tg = G[gname] or DEFAULT_GAITS[gname]
+    if not self.gp then
+        self.gp = {}
+        for _, k in ipairs(GAIT_KEYS) do self.gp[k] = tg[k] or 0 end
+    else
+        local k = min(1, dt / max(0.01, c.GaitBlendTime or 0.2))
+        for _, key in ipairs(GAIT_KEYS) do self.gp[key] = self.gp[key] + ((tg[key] or 0) - self.gp[key]) * k end
+    end
+    local gp = self.gp
+    local amp = gp.amp * (c.WingAmplitude or 1) * (1 + self.excite * 0.15)
 
+    -- 扇翅频率：兴奋时快一点；再按“每帧最多转 MaxWingStepDeg 度”限速，帧率低时扇慢但幅度不变
+    local hz = gp.hz + self.excite * 1.2
+    local fps = input.fps or (1 / max(dt, 1e-3))
+    local stepDeg = c.MaxWingStepDeg or 30
+    if amp > 1 then
+        -- 正弦最大角速度 = amp * 2π * hz（度/秒）；下拍加速会让最大值再放大 (1 + down)
+        local hzCap = stepDeg * fps / (2 * pi * amp * (1 + gp.down))
+        hz = min(hz, max(1.2, hzCap))
+    end
+    self.flapHz = (self.flapHz or hz) + (hz - (self.flapHz or hz)) * min(1, dt * 4)
+    self.flapPhase = (self.flapPhase + dt * self.flapHz * 2 * pi) % (2 * pi)
+    -- 非对称扇动：下拍（相位前半）快、上抬慢
+    local ph = self.flapPhase
+    local warped = ph + gp.down * sin(ph)
+    local wing = gp.raise + sin(warped) * amp
+    -- 硬保险：无论如何一帧不超过 stepDeg
+    if self.lastWing and not self.teleported then
+        local dw = wing - self.lastWing
+        if dw > stepDeg then wing = self.lastWing + stepDeg elseif dw < -stepDeg then wing = self.lastWing - stepDeg end
+    end
+    self.lastWing = wing
+
+    -- 每扇一下身体被托起一点（下拍时）；奔跑时一窜一窜往前
+    local liftZ = gp.lift * max(0, sin(warped))
+    local surge = gp.surge * sin(ph)
+    local sfx, sfy = 0, 0
+    if myspeed > 1 then sfx, sfy = vel.X / myspeed * surge, vel.Y / myspeed * surge end
     -- 呼吸式缩放 + 说话时的“嘴巴”节奏（身体轻微挤压）
     local breathe = 1 + sin(self.t * 2 * pi * 0.35) * 0.025
     local talkSquash = input.talking and (math.abs(sin(self.t * 13)) * 0.06) or 0
@@ -220,11 +324,14 @@ function Follow:step(dt, input)
 
     local glow = clamp(0.65 + 0.35 * sin(self.t * 2 * pi * 0.5) * 0.5 + self.excite * 0.35, 0, 1.5)
 
+    local cb = self.combatBlend
     return {
-        pos = { X = p.X, Y = p.Y, Z = p.Z + bob + hopZ },
+        pos = { X = p.X + sfx, Y = p.Y + sfy, Z = p.Z + bob + hopZ + liftZ },
         target = target,
-        yaw = self.yaw, pitch = self.pitch, roll = self.roll,
-        wing = wing, scale = scale, glow = glow,
+        yaw = self.yaw, pitch = self.pitch - gp.lean, roll = self.roll,
+        wing = wing, scale = scale, glow = glow * (1 - (1 - (c.CombatLight or 0.35)) * cb),
+        scaleMul = 1 - (1 - (c.CombatScale or 0.75)) * cb,
+        combat = cb, gait = gname, tooClose = self.tooClose,
         teleported = self.teleported, speed = myspeed, idle = self.idleBlend,
     }
 end

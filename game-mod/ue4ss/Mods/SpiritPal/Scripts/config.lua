@@ -17,17 +17,37 @@ return {
     IdleDelay = 2.5,            -- 站多久开始绕着你飞
     IdleOrbitRadius = 95,
     IdleOrbitPeriod = 9.0,
-    CombatExtraHeight = 55,     -- 战斗时飞高一点，别挡刀
-    CombatExtraBack = 45,
-    HideInCombat = false,       -- true = 战斗中直接隐身
+    -- 战斗时不挡视线：飞到右上方、往远离镜头的方向躲、缩小、灯光调暗
+    CombatBehavior = "dodge",   -- dodge（躲到一边）/ hide（隐身，战斗结束几秒后回来）
+    CombatExtraHeight = 55,     -- 战斗时额外飞高多少
+    CombatForward = 60,         -- 战斗时往远离镜头的方向挪多少
+    CombatSideScale = 1.3,      -- 战斗时横向距离放大倍数
+    CombatScale = 0.75,         -- 战斗时缩小到多少
+    CombatLight = 0.35,         -- 战斗时灯光亮度比例
+    CombatHoldSeconds = 4,      -- 最后一次攻击/挨打后多久算脱战
+    CombatKeys = { "LEFT_MOUSE_BUTTON", "RIGHT_MOUSE_BUTTON" }, -- 按这些键就算进入战斗
+    -- 任何时候：精灵离画面正中心太近（夹角小于这个度数）就往旁边让；离镜头太近就先隐身
+    AvoidCenterDeg = 14,
+    HideNearCameraCm = 55,
+    HideInCombat = false,       -- 旧配置兼容：true 等同 CombatBehavior = "hide"
     HideWhenPaused = true,
     HideInCutscene = true,
 
     ---------------------------------------------------------------- 动画
     BobHz = 0.55, BobAmplitude = 7,
-    -- 扇翅频率（次/秒）。跑动时只略微加快：扇得太快，游戏每帧只能采到两三个姿势，看起来像掉帧
-    FlapHz = 4.2, FlapHzFast = 1.6, FlapAngle = 34,
-    FlapMinFramesPerBeat = 9,   -- 每扇一下至少要有这么多帧画面，帧率低时自动放慢扇翅
+    -- 飞行姿态：按玩家水平速度（cm/s）切换。实测：走路 130~200，小跑 300~400，奔跑 500~630，闪身冲刺 2300~2800
+    --   hz 扇翅频率；amp 单边摆动角度（度）；raise 翅膀整体上扬角度；down 下拍比上抬快多少（0~0.6）
+    --   lift 每扇一下身体被托起多少厘米；lean 额外前倾角度；surge 奔跑时一窜一窜的前后幅度（厘米）
+    Gaits = {
+        hover = { from = 0,    hz = 4.2, amp = 38, raise = 0,   down = 0.15, lift = 0,   lean = 0,  surge = 0 },
+        walk  = { from = 70,   hz = 3.4, amp = 46, raise = 4,   down = 0.30, lift = 2.5, lean = 4,  surge = 0 },
+        run   = { from = 280,  hz = 4.6, amp = 50, raise = 6,   down = 0.45, lift = 4,   lean = 10, surge = 6 },
+        dash  = { from = 900,  hz = 6.0, amp = 8,  raise = 38,  down = 0,    lift = 0,   lean = 16, surge = 0 },
+    },
+    GaitBlendTime = 0.2,        -- 姿态切换的过渡时间（秒）
+    GaitHysteresis = 0.15,      -- 速度在两档之间来回抖时防止频繁切换（比例）
+    MaxWingStepDeg = 30,        -- 翅膀一帧最多转多少度，超过会自动扇慢一点（防“抽帧感”）
+    FlapAngle = 38,             -- 兼容旧配置：hover 的摆动角度
     TurnRate = 5.0, MaxLean = 18,
     Scale = 1.0,                -- 整体缩放
 
