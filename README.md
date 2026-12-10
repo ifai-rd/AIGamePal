@@ -83,22 +83,30 @@ SpiritPal : 1
 
 装完先单独测一下：启动游戏、读档，大约 2 秒后右肩旁边会出现一只发光小精灵，头顶写着“阿萤”。按 `F10` 可以显示/隐藏。
 
-### 第 3 步：装陪伴程序（Python、本地大模型一起装）
+### 第 3 步：装本地大模型 Ollama
 
-1. 国内网络建议先打开“命令提示符”执行下面两行，再关掉它（下载会快很多）：
-   ```
-   setx PIP_INDEX_URL https://mirrors.cloud.tencent.com/pypi/simple
-   setx HF_ENDPOINT https://hf-mirror.com
-   ```
-2. 双击 `companion\setup.bat`。它会：
-   - 没有 Python 就自动装 Python 3.12（装完提示你再双击一次）
-   - 装好程序需要的组件（第一次较慢）
-   - 没有 Ollama 就问你要不要自动装；有了就问你要不要下载默认大模型 `qwen3.5:4b`（约 3.4GB）
-   - 最后自动检查环境，每项都是 ✓ 就行
+1. 去 <https://ollama.com/download> 下载安装 Ollama（装完会在后台运行）
+   国内网络注意：安装包实际从 GitHub 下载，可能很慢或失败（实测 15 秒 0 字节），多试几次或换个时间；装好以后 `ollama pull` 下模型走 Ollama 自己的服务器，国内实测正常
+2. 打开“命令提示符”，下载模型（二选一）：
+
+```
+ollama pull qwen3.5:4b    ← 推荐（默认），约 3.3GB，和游戏一起跑也不卡
+ollama pull qwen3.5:9b    ← 16GB 以上显存再用，约 6.6GB，演人设更好
+```
+
+默认就是 4b，不用改。想用 9b：设置页面“灵智”里选，或在 `companion\config.local.toml` 写 `[llm]` 和 `model = "qwen3.5:9b"`。
+
+> 为什么默认 4b：实测（RTX 5070 12GB，4K）游戏自己占 5.7GB 显存；加 4b 共约 9.7GB，有余量；加 9b 共约 12.1GB，显存溢出，她说话从每秒 70 字掉到 16 字，游戏也会卡。
+也支持 LM Studio / llama.cpp 等 OpenAI 兼容接口：`provider = "openai"`，`base_url` 填它的地址（如 `http://127.0.0.1:1234/v1`）。
+
+### 第 4 步：装陪伴程序
+
+1. 安装 **Python 3.12**。最省事：直接双击 `companion\setup.bat`，没装 Python 时它会问你要不要自动装（用 Windows 自带的 winget）。
+   也可以手动装：<https://www.python.org/downloads/>（国内打不开就用 [npmmirror 镜像](https://registry.npmmirror.com/binary.html?path=python/3.12.10/)，下 `python-3.12.10-amd64.exe`），安装时勾选 **Add python.exe to PATH**。不要用 3.13 及以上，部分语音库还不支持
+   国内网络不用额外设置：setup.bat 会自动测哪个下载源快（PyPI 官方 / 腾讯云镜像），陪伴程序连不上 HuggingFace 时也会自动改用 hf-mirror.com
+2. 双击 `companion\setup.bat`，等它装完依赖（第一次较慢），最后会自动检查环境，每项都是 ✓ 就行
 3. 双击 `companion\start.bat` 启动。第一次启动会自动下载语音识别和语音合成模型（约 1.5GB），立绘下方会显示进度
 
-> 想手动装：Python 3.12（<https://www.python.org/downloads/>，勾选 Add python.exe to PATH，不要用 3.13 及以上）；Ollama（<https://ollama.com/download>），然后 `ollama pull qwen3.5:4b`。
-> 显存 16GB 以上可以换 `qwen3.5:9b`，性格演得更好（见“性能建议”）。也支持 LM Studio / llama.cpp 等 OpenAI 兼容接口：`provider = "openai"`，`base_url` 填它的地址。
 
 看到她跟你打招呼，就装好了。
 
@@ -166,7 +174,7 @@ SpiritPal : 1
    - `name`：名字（也会显示在游戏里她头顶）
    - `system_prompt`：性格和说话方式，用大白话写就行
    - `[colors]`：游戏里小精灵的身体/翅膀/点缀颜色（0~1 的 RGB）
-   - `[voice] kokoro_voice`：声音。设置页面“声音”里能直接试听；或者双击 `companion\voices.bat` 把 55 个中文女声挨个听一遍
+   - `[voice] kokoro_voice`：声音。双击 `companion\voices.bat` 可以把 55 个中文女声挨个试听（编号不连续，比如没有 `zf_020`），或者在设置页面“声音”里点“试听”
    - `[events]`：各种游戏事件下想让她吐槽什么，删掉某行就不吐槽那件事
    - `[map_names]`：地图代号对应的中文名，填了她就能叫出地名
 3. 换立绘：替换 `avatar.svg`（SVG 里用 `eyes_open/eyes_closed/mouth_closed/mouth_open/mouth_smile` 这几个分组 id 就会自动眨眼和动嘴），或者直接用一张 PNG（改 `[avatar] file = "xxx.png"`，就是没有眨眼动嘴）
@@ -180,7 +188,7 @@ SpiritPal : 1
 
 | 引擎 | 说明 |
 |---|---|
-| `kokoro`（默认） | 本地，中文自然，CPU 就能跑，55 个中文女声可选 |
+| `kokoro`（默认） | 本地，中文自然，CPU 就能跑，55 个中文女声 + 45 个中文男声可选 |
 | `qwen3tts` | 阿里 Qwen3-TTS，音质明显更好（预置少女音 Vivian），但要用显卡；先 `.venv\Scripts\pip install qwen-tts` |
 | `sapi` | Windows 自带语音（如 Huihui），零下载，音色普通 |
 | `piper` | 本地，很轻量；需要自己下载中文模型并填 `model_path` |
@@ -211,10 +219,10 @@ SpiritPal : 1
 
 | 配置 | 建议 |
 |---|---|
-| 显存 ≥ 16GB | `qwen3.5:9b`（性格演得最好）+ 可以试 `qwen3tts` |
-| 显存 12GB | `qwen3.5:4b`（默认）。实测 RTX 5070 + 4K：游戏约 6GB + 4b 约 3.8GB，还剩 2GB；9b 会把显存塞满，游戏和她都会卡 |
-| 显存 8GB | `qwen3.5:4b`，游戏开 DLSS「平衡」 |
-| 显存 ≤ 6GB | `qwen3.5:2b`（还没实测）；或者把大模型放另一台电脑，`base_url` 填那台的地址 |
+| 显存 ≥ 16GB | `qwen3.5:9b` + SenseVoice（CPU）+ 可以试 `qwen3tts` |
+| 显存 12GB | `qwen3.5:4b`（默认）+ SenseVoice（CPU）+ Kokoro（CPU）。不开游戏、只聊天时可以换 9b |
+| 显存 8GB | `qwen3.5:4b` |
+| 显存 ≤ 6GB | `qwen3.5:2b`；或者把大模型放另一台电脑，`base_url` 填那台的地址 |
 | CPU 一般 | 语音改 `sapi` |
 
 语音识别和语音合成默认放 CPU，就是为了把显存留给游戏和大模型。
@@ -225,7 +233,7 @@ SpiritPal : 1
 
 **游戏里没看到精灵**
 1. 看 `<游戏>\platform\steam\ue4ss\UE4SS.log` 里有没有 `[SpiritPal] v… 已加载`。没有 = UE4SS 没装好或 mod 没启用
-2. 有“已加载”但没有“精灵已生成” → 看 `ue4ss\Mods\SpiritPal\runtime\spiritpal.log`，把内容发给我
+2. 有“已加载”但没有“精灵已生成” → 看 `ue4ss\Mods\SpiritPal\runtime\spiritpal.log`；看不懂就把它和 `UE4SS.log` 一起发到 [GitHub Issues](https://github.com/ifai-rd/AIGamePal/issues)
 3. 在游戏里按 `Ctrl+Shift+F10`，再看 `spiritpal.log` 的“诊断”行
 
 **她不说话/没反应**
@@ -261,7 +269,7 @@ SpiritPal : 1
 
 | 环节 | 选用 | 为什么 | 备选 |
 |---|---|---|---|
-| 大模型 | Qwen3.5 4B（Ollama `qwen3.5:4b`，默认） | 实测和游戏一起跑最稳：约 3.8GB 显存、每秒约 150 个字、首字 0.14 秒；能看图（“看一眼”功能要用） | 显存 16GB 以上用 `qwen3.5:9b`，性格演得更好（C-Eval 88.2、IFEval 91.5） |
+| 大模型 | Qwen3.5 4B（Ollama `qwen3.5:4b`，默认） | 和游戏同时跑显存够：实测游戏 5.7GB + 4b 4.0GB ≈ 9.7GB（12GB 卡），每秒约 70 字，首字 0.3 秒 | 16GB 以上显存用 `qwen3.5:9b`（中文 C-Eval 88.2、IFEval 91.5，人设更稳；和游戏一起要约 12.1GB） |
 | 语音识别 | SenseVoice Small | 10 秒语音约 70ms，比 Whisper-Large 快约 15 倍；中文准；能识别开心/生气等情绪；CPU 可跑，MIT 协议 | Qwen3-ASR-0.6B（中文更准，AISHELL-2 错误率 3.15% vs Whisper-large-v3 5.06%，但要显卡） |
 | 语音合成 | Kokoro v1.1-zh | CPU 2–3 倍实时，首包约 300ms，不抢游戏显存 | Qwen3-TTS 0.6B（中文错误率 0.92%，首包 97ms，要显卡） |
 

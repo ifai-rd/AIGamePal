@@ -73,9 +73,10 @@ def cmd_voices(cfg, persona):
     base = dict(persona.get("voice", default={}) or {})
     from .tts import kokoro_voices
 
-    for i, v in enumerate(kokoro_voices(), 1):   # 只试真实存在的音色（编号不连续，填不存在的会卡住）
+    t = None
+    for v in kokoro_voices():  # 只列真实存在的女声（编号不连续）
         try:
-            t = KokoroTTS(cfg["tts"].get("kokoro", {}), {**base, "kokoro_voice": v}) if i == 1 else t
+            t = t or KokoroTTS(cfg["tts"].get("kokoro", {}), {**base, "kokoro_voice": v})
             t.voice = v
             audio, rate = t.synth(f"大侠，我是{v[-3:]}号，今天也要努力别死哦！")
         except Exception as e:
@@ -195,9 +196,32 @@ class App:
             colors = self.persona.get("colors", default=None)
             self.link.set_persona(self.persona.name, colors)
         self.was_connected = conn
+        self._session_watch(conn)
         for ev in self.link.poll_events():
             log.info("游戏事件：%s", ev)
             self.brain.game_event(ev)
+
+
+    # 进出游戏：退出时小结、玩久了提醒休息
+    def _session_watch(self, conn: bool):
+        now = time.time()
+        st = self.link.state() if conn else {}
+        in_game = bool(conn and st.get("inGame"))
+        if in_game and not getattr(self, "_in_game_since", None):
+            self._in_game_since = now
+            self._next_break = now + 60 * float(self.cfg["banter"].get("break_reminder_minutes", 120) or 0)
+        if in_game:
+            self._last_in_game = now
+            brk = float(self.cfg["banter"].get("break_reminder_minutes", 120) or 0)
+            if brk > 0 and now >= getattr(self, "_next_break", now + 1):
+                self._next_break = now + 60 * brk
+                self.brain.game_event({"type": "long_session", "minutes": int((now - self._in_game_since) / 60)})
+        elif getattr(self, "_in_game_since", None) and now - getattr(self, "_last_in_game", now) > 20:
+            # 连续 20 秒不在游戏里（退到桌面或关了游戏）才算结束，读图、切菜单不算
+            played = (self._last_in_game - self._in_game_since) / 60
+            self._in_game_since = None
+            if played >= 10 and self.cfg["banter"].get("session_recap", True):
+                self.brain.game_event({"type": "session_end", **self.brain.session_summary()})
 
 
 def run_gui(cfg, persona):
@@ -243,10 +267,6 @@ def run_gui(cfg, persona):
             app.brain.interrupt()
             app.brain.look()
 
-    def battle_report():
-        if app.ready:
-            app.brain.user_said("给我来个今日战报：这次玩了多久、死了几次、打过谁，再毒舌点评一句。")
-
     # pynput 回调在别的线程，切回界面线程
     def on_ui(fn):
         return lambda: bus.call_soon(fn)
@@ -275,7 +295,6 @@ def run_gui(cfg, persona):
         "设置…": open_settings_window,
         "打字聊天": chat.popup,
         "看一眼屏幕": look_now,
-        "今日战报": battle_report,
         "显示/隐藏立绘": toggle_overlay,
         "静音/取消静音": toggle_mute,
         "主动吐槽 开/关": toggle_banter,
@@ -355,6 +374,12 @@ def main():
     setup_logging()
     cfg = load_config(args.config)
     persona = load_persona(cfg["persona"].get("name", "ayin"))
+    if (cfg.get("tts", {}) or {}).get("engine", "kokoro") == "kokoro" or (cfg.get("stt", {}) or {}).get("engine") == "whisper":
+        from .config import ensure_hf_mirror
+        from .tts import kokoro_local_dir
+
+        if not kokoro_local_dir():  # 已经下载过就不用测网络
+            ensure_hf_mirror()
     if not args.check:
         apply_perf(cfg.get("perf", {}) or {})
     if args.check:

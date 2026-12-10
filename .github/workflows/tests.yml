@@ -25,5 +25,7 @@ jobs:
         run: |
           python tests/test_companion.py
           python tests/test_tts_local.py
+          python tests/test_boss_log.py
+          python tests/test_config_robust.py
       - name: 形象（皮肤、3D 模型转换）
         run: python tests/test_skins.py

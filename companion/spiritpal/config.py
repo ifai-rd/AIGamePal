@@ -30,8 +30,29 @@ def _deep_merge(base: dict, extra: dict) -> dict:
 
 
 def load_toml(path: Path) -> dict:
-    with open(path, "rb") as f:
-        return tomllib.load(f)
+    # utf-8-sig：老版记事本保存会在开头加 BOM，tomllib 直接读会报“Invalid statement”
+    return tomllib.loads(Path(path).read_bytes().decode("utf-8-sig"))
+
+
+def ensure_hf_mirror(timeout: float = 3.0) -> str | None:
+    """连不上 huggingface.co 时（国内网络常见）自动改用 hf-mirror.com 下载语音模型。
+    必须在导入 huggingface_hub / kokoro 之前调用。玩家自己设了 HF_ENDPOINT 就不动。"""
+    if os.environ.get("HF_ENDPOINT"):
+        return os.environ["HF_ENDPOINT"]
+    import urllib.request
+
+    try:
+        urllib.request.urlopen("https://huggingface.co/api/models/hexgrad/Kokoro-82M-v1.1-zh", timeout=timeout).close()
+        return None
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        urllib.request.urlopen("https://hf-mirror.com/api/models/hexgrad/Kokoro-82M-v1.1-zh", timeout=timeout).close()
+    except Exception:  # noqa: BLE001
+        return None
+    os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
+    logging.getLogger(__name__).info("连不上 huggingface.co，语音模型改从 hf-mirror.com 下载")
+    return os.environ["HF_ENDPOINT"]
 
 
 def steam_libraries() -> list[Path]:

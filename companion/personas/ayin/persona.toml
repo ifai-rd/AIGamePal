@@ -65,3 +65,5 @@ boss_gone = "Boss「{boss}」的血条消失了，估计是被打败了：{likel
 map_changed = "大侠来到了新地方（地图代号 {map}）。"
 idle_long = "大侠已经站着不动 {seconds} 秒了，可能在发呆、看风景或者去倒水了。随便找个话题跟他聊。"
 combat_end = "一场战斗结束了。"
+session_end = "大侠刚退出游戏。这次玩了 {minutes} 分钟，死了 {deaths} 次，打过的 Boss：{beaten}，遇到的 Boss：{met}。用一两句话给他做个今日小结，可以顺带道别。"
+long_session = "大侠已经连续玩了 {minutes} 分钟了。用你的风格提醒他起来活动一下、喝口水，别说教。"

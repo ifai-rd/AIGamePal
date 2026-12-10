@@ -30,9 +30,6 @@ STRAY_TAG_RE = re.compile(r"【[^】]{1,8}】|\[[^\]]{1,8}\]")
 FULL_SENTENCE_CHARS = 6
 MAX_SENTENCES = {"chat": 2, "guide": 4, "event": 1}
 
-REPORT_WORDS = re.compile(r"战报|复盘|今天打得|打得怎么样|总结一下|今天战绩|战绩")
-REPORT_EXTRA = ("【今日战报】按【游戏实时状态】和【长期记忆】里的真实数字说：玩了多久、死了几次、打赢了谁，最后用你的风格点评一句。"
-                "数字只能用上面给的，没有的就别提。三到四句。")
 LOOK_EXTRA = ("【看画面】玩家给你看了一张游戏截图（附在这句话里）。只说你在图里真的看到的东西：血量、敌人、地形、菜单上的字等。"
               "看不清或不确定就直说看不清，别编图里没有的内容。和玩家的问题有关的先说。")
 
@@ -75,13 +72,15 @@ EVENT_RULES = {
     "combat_start": (1, 0.15, 90),
     "combat_end": (2, 0.3, 60),
     "session_start": (10, 1.0, 0),
+    "session_end": (10, 1.0, 0),
+    "long_session": (6, 1.0, 0),
 }
 
 
 class Memory:
     def __init__(self, path: Path):
         self.path = path
-        self.data = {"facts": [], "total_deaths": 0, "bosses": {}, "sessions": 0}
+        self.data = {"facts": [], "total_deaths": 0, "bosses": {}, "sessions": 0, "boss_log": {}}
         try:
             self.data.update(json.loads(path.read_text(encoding="utf-8")))
         except (OSError, ValueError):
@@ -115,8 +114,7 @@ class Brain:
         self._last_spoke = 0.0
         self._last_event: dict[str, float] = {}
         self._user_last = time.time()
-        self.session_bosses: list[str] = []      # 这次打赢的 Boss（今日战报用）
-        self.session_start = time.time()
+        self.session = {"start": time.time(), "deaths": 0, "beaten": [], "met": []}
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
 
     # ------------------------------------------------------------ 外部调用
@@ -133,12 +131,13 @@ class Brain:
         kind = ev.get("type", "")
         if kind in ("player_died",):
             self.memory.data["total_deaths"] = self.memory.data.get("total_deaths", 0) + 1
+            self.session["deaths"] += 1
             self.memory.save()
         if kind == "boss_gone" and ev.get("likelyDefeated"):
             b = self.memory.data.setdefault("bosses", {})
             b[ev.get("boss", "?")] = b.get(ev.get("boss", "?"), 0) + 1
             self.memory.save()
-            self.session_bosses.append(ev.get("boss", "?"))
+        self._boss_log(kind, ev)
         rule = EVENT_RULES.get(kind)
         if not rule or not self.banter_on:
             return
@@ -155,6 +154,61 @@ class Brain:
                 return
         self._last_event[kind] = now
         self._push(10 - prio, ("event", ev))
+
+    # ------------------------------------------------------------ Boss 挑战档案
+    def _boss_log(self, kind: str, ev: dict):
+        """每个 Boss 记：挑战几次、死几次、最好一次把它打到剩多少血、第几次打过。吐槽时带上，问她也答得出来。"""
+        boss = ev.get("boss")
+        if not boss or kind not in ("boss_appeared", "player_died", "boss_gone"):
+            return
+        log_ = self.memory.data.setdefault("boss_log", {})
+        rec = log_.setdefault(boss, {"attempts": 0, "deaths": 0, "best": None, "beaten_at": None, "first": time.strftime("%Y-%m-%d")})
+        now = time.time()
+        if kind == "boss_appeared":
+            if now - rec.get("_last_seen", 0) > 20:  # 血条闪一下不算新挑战
+                rec["attempts"] += 1
+            rec["_last_seen"] = now
+            if boss not in self.session["met"]:
+                self.session["met"].append(boss)
+        elif kind == "player_died":
+            rec["deaths"] += 1
+            r = ev.get("bossHpRatio")
+            if isinstance(r, (int, float)):
+                ev["_newBest"] = rec["best"] is None or r < rec["best"] - 0.02
+                ev["_prevBest"] = rec["best"]
+                rec["best"] = r if rec["best"] is None else min(rec["best"], r)
+        elif kind == "boss_gone" and ev.get("likelyDefeated") and not rec.get("beaten_at"):
+            rec["beaten_at"] = max(1, rec["attempts"])
+            self.session["beaten"].append(boss)
+        ev["_rec"] = {k: v for k, v in rec.items() if not k.startswith("_")}
+        self.memory.save()
+
+    @staticmethod
+    def boss_note(kind: str, ev: dict) -> str:
+        rec = ev.get("_rec")
+        if not rec:
+            return ""
+        pct = lambda x: f"{100 * x:.0f}%"  # noqa: E731
+        if kind == "boss_appeared":
+            if rec["attempts"] <= 1:
+                return "（第一次挑战这个 Boss）"
+            s = f"（这是第 {rec['attempts']} 次挑战它，之前死在它手里 {rec['deaths']} 次"
+            if rec.get("best") is not None:
+                s += f"，最好一次把它打到只剩 {pct(rec['best'])} 血"
+            return s + ("；其实早就打过了，这是重打）" if rec.get("beaten_at") else "）")
+        if kind == "player_died":
+            s = f"（在这个 Boss 手里第 {rec['deaths']} 次死"
+            if ev.get("_newBest") and ev.get("_prevBest") is not None:
+                s += f"，但这次把它打到 {pct(ev['bossHpRatio'])}，比之前最好的 {pct(ev['_prevBest'])} 有进步，可以夸一句"
+            return s + "）"
+        if kind == "boss_gone" and rec.get("beaten_at"):
+            return f"（一共挑战了 {rec['beaten_at']} 次、死了 {rec['deaths']} 次才打过）"
+        return ""
+
+    def session_summary(self) -> dict:
+        s = self.session
+        return {"minutes": int((time.time() - s["start"]) / 60), "deaths": s["deaths"],
+                "beaten": "、".join(s["beaten"]) or "没有", "met": "、".join(s["met"]) or "没有"}
 
     def interrupt(self):
         self._cancel += 1
@@ -208,8 +262,6 @@ class Brain:
         elif s.get("combat"):
             bits.append("正在战斗")
         bits.append(f"本次游戏已玩 {s.get('sessionMinutes', 0)} 分钟，本次死亡 {s.get('deaths', 0)} 次")
-        if self.session_bosses:
-            bits.append("这次打赢了：" + "、".join(self.session_bosses[-8:]))
         return "；".join(bits) + "。"
 
     def _system(self, extra: str = "") -> str:
@@ -217,6 +269,12 @@ class Brain:
         mem = self.memory.data
         facts = "；".join(mem.get("facts", [])[-12:]) or "暂无"
         bosses = "、".join(f"{k}×{v}" for k, v in list(mem.get("bosses", {}).items())[-10:]) or "暂无"
+        blog = mem.get("boss_log", {}) or {}
+        boss_lines = "；".join(
+            f"{k}：挑战 {r.get('attempts', 0)} 次、死 {r.get('deaths', 0)} 次"
+            + (f"、最好打到剩 {100 * r['best']:.0f}%" if r.get("best") is not None else "")
+            + (f"、第 {r['beaten_at']} 次打过" if r.get("beaten_at") else "、还没打过")
+            for k, r in list(blog.items())[-8:]) or "暂无"
         maps = p.get("map_names", default={}) or {}
         map_hint = ("地图代号对照：" + "，".join(f"{k}={v}" for k, v in maps.items()) + "。") if maps else ""
         return (
@@ -229,6 +287,7 @@ class Brain:
             f"不知道的游戏细节不要编，可以调用 search_guide 去查，查不到就老实说。\n"
             f"【游戏实时状态】{self._game_context()}\n{map_hint}"
             f"【长期记忆】玩家累计死亡 {mem.get('total_deaths', 0)} 次；打过的 Boss：{bosses}；关于玩家：{facts}\n"
+            f"【Boss 挑战档案】{boss_lines}\n"
             f"{extra}"
         )
 
@@ -348,12 +407,7 @@ class Brain:
         tools = TOOLS if self.llm.tools_supported else None
         mode = "chat"
         # 听起来像在问攻略：不指望模型自己去查（实测 4 个本地模型 24 次里 0 次主动调用），程序先查
-        report = bool(REPORT_WORDS.search(text)) and not img
-        if report:
-            # 今日战报：用游戏状态和记忆里的数字说，可以多说两句
-            mode, tools = "guide", None
-            msgs[0]["content"] = self._system(REPORT_EXTRA)
-        elif GUIDE_WORDS.search(text) and not img:
+        if GUIDE_WORDS.search(text) and not img:
             mode = "guide"
             tools = None
             ref, confident = self._lookup_scored(text)
@@ -437,6 +491,7 @@ class Brain:
             desc = tmpl
         if kind == "player_died" and ev.get("boss") and ev.get("bossHpRatio") is not None:
             desc += f"（死在 Boss {ev['boss']} 手里，Boss 还剩 {100 * ev['bossHpRatio']:.0f}% 血）"
+        desc += self.boss_note(kind, ev)
         msgs = [{"role": "system", "content": self._system()},
                 *list(self.history)[-4:],
                 {"role": "user", "content": f"[游戏事件，不是玩家说的话] {desc}\n用你的风格说一句（二十五字以内）。"}]

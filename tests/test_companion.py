@@ -33,8 +33,6 @@ class Fake(http.server.BaseHTTPRequestHandler):
             chunks = [{"message": {"content": "", "tool_calls": [{"function": {"name": "remember", "arguments": {"fact": "玩家喜欢用双刀"}}}]}, "done": True}]
         elif req["messages"][-1].get("images"):
             chunks = [{"message": {"content": "【惊讶】我看到你只剩三成血了！快喝药。"}, "done": True}]
-        elif "【今日战报】" in system:
-            chunks = [{"message": {"content": "【得意】今天玩了十五分钟。死了两次。还没打赢谁。本萤给你打个及格分！"}, "done": True}]
         elif "【没查到资料】" in system:
             chunks = [{"message": {"content": "【难过】本萤的小本本上没记这个呢。去 B 站搜搜吧！影刹会幻影连招，在断魂崖枯树下有宝箱。"}, "done": True}]
         elif "【攻略资料" in system:
@@ -162,13 +160,6 @@ def main():
     print("看不见:", spoken)
     assert any("看不见" in s for s in spoken) and len(spoken) == 1, spoken
     assert all(not r["messages"][-1].get("images") for r in REQUESTS[n0:])
-    # 今日战报：用真实数字，允许三四句
-    spoken.clear()
-    brain.user_said("来个今日战报")
-    wait(3)
-    time.sleep(0.3)
-    print("战报:", spoken)
-    assert "【今日战报】" in REQUESTS[-1]["messages"][0]["content"] and len(spoken) >= 3
 
     # 截图编码：缩小并压成 JPEG
     import base64

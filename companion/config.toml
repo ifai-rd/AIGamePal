@@ -103,6 +103,10 @@ enabled = true
 chattiness = 0.6
 # 两次主动发言之间至少间隔（秒）
 min_gap_seconds = 18
+# 连续玩多久提醒一次起来活动（分钟），0 = 不提醒
+break_reminder_minutes = 120
+# 退出游戏时给一句今日小结（这次玩了多久、死几次、过了哪些 Boss）
+session_recap = true
 
 [overlay]
 # 桌面立绘悬浮窗（游戏用“无边框窗口”模式才能盖在游戏上面）

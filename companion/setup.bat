@@ -1,51 +1,40 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-echo ==== 灵伴 SpiritPal 陪伴程序：安装 ====
-echo.
-
-rem ---- 1. Python 3.12：没有就用 Windows 自带的 winget 装
+echo ==== 灵伴 SpiritPal 陪伴程序：安装依赖 ====
 where py >nul 2>nul
 if errorlevel 1 (
-  echo 没找到 Python，正在用 winget 自动安装 Python 3.12（约 30MB）……
+  echo 没找到 Python 3.12。
   where winget >nul 2>nul
-  if errorlevel 1 (
-    echo 这台电脑没有 winget。请手动安装 Python 3.12：https://www.python.org/downloads/ （安装时勾选 Add python.exe to PATH）
-    pause & exit /b 1
-  )
+  if errorlevel 1 goto :nopython
+  choice /c YN /m "要我用 Windows 自带的 winget 自动安装 Python 3.12 吗（约 30MB）"
+  if errorlevel 2 goto :nopython
   winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+  if errorlevel 1 goto :nopython
   echo.
-  echo Python 装好了。请关掉这个窗口，再双击一次 setup.bat（新装的 Python 要重新打开窗口才认得到）。
+  echo Python 装好了。请关掉这个窗口，再双击一次 setup.bat 继续。
   pause & exit /b 0
 )
-
-rem ---- 2. 依赖
 if not exist .venv (
   py -3.12 -m venv .venv 2>nul || py -3.11 -m venv .venv 2>nul || py -3 -m venv .venv
 )
 call .venv\Scripts\activate.bat
+
+rem 挑下载快的源：国内网络 PyPI 官方经常超时，腾讯云镜像快很多。玩家自己设了 PIP_INDEX_URL 就用他的。
+if not defined PIP_INDEX_URL (
+  for /f %%i in ('powershell -NoProfile -NonInteractive -InputFormat None -Command "$u=@('https://pypi.org/simple/','https://mirrors.cloud.tencent.com/pypi/simple/'); $best=$u[0]; $t=99; foreach($x in $u){ $s=[Diagnostics.Stopwatch]::StartNew(); try { Invoke-WebRequest ($x+'pip/') -UseBasicParsing -TimeoutSec 6 | Out-Null; if($s.Elapsed.TotalSeconds -lt $t){$t=$s.Elapsed.TotalSeconds; $best=$x} } catch {} }; $best"') do set "PIP_INDEX_URL=%%i"
+)
+echo 下载源：%PIP_INDEX_URL%
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 if errorlevel 1 (
   echo.
-  echo 有依赖装失败了。国内网络可以先执行：setx PIP_INDEX_URL https://mirrors.cloud.tencent.com/pypi/simple
-  echo 然后关掉窗口重新双击 setup.bat。实在不行，把 config.toml 里 [tts] engine 改成 "sapi"，用 Windows 自带语音。
+  echo 有依赖装失败了。可以先把 config.toml 里 [tts] engine 改成 "sapi"，用 Windows 自带语音。
   pause & exit /b 1
 )
-
-rem ---- 3. Ollama（本地大模型）：没有就问一下要不要自动装
+rem 有 Ollama 但还没下载默认大模型：问一下要不要下（Ollama 的模型仓库国内能直接连）
 where ollama >nul 2>nul
-if errorlevel 1 (
-  echo.
-  echo 没找到 Ollama（跑本地大模型用的）。
-  choice /c YN /m "现在用 winget 自动安装吗"
-  if not errorlevel 2 (
-    winget install -e --id Ollama.Ollama --accept-package-agreements --accept-source-agreements
-    echo Ollama 装好后会在后台运行。请关掉这个窗口，再双击一次 setup.bat，继续下载模型。
-    pause & exit /b 0
-  )
-) else (
-  rem 默认模型没下载就问一下（约 3.4GB）
+if not errorlevel 1 (
   ollama list 2>nul | findstr /i /c:"qwen3.5:4b" >nul
   if errorlevel 1 (
     echo.
@@ -54,10 +43,16 @@ if errorlevel 1 (
     if not errorlevel 2 ollama pull qwen3.5:4b
   )
 )
-
 echo.
 echo ==== 检查环境 ====
 python -m spiritpal --check
 echo.
 echo 装好了！双击 start.bat 启动；想换形象、声音、性格，双击 settings.bat。
 pause
+exit /b 0
+
+:nopython
+echo 请先手动安装 Python 3.12：https://www.python.org/downloads/
+echo 国内打不开就用镜像：https://registry.npmmirror.com/binary.html?path=python/3.12.10/ 下载 python-3.12.10-amd64.exe
+echo 安装时一定要勾选 Add python.exe to PATH，装完再双击 setup.bat。
+pause & exit /b 1
