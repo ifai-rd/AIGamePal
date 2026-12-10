@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCol
                                QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget,
                                QVBoxLayout, QWidget)
 
+from .brain import BANTER_GROUPS
 from .config import APP_DIR
 from .tts import kokoro_voices
 from .settings_store import GAME_DEFAULTS, PERSONA_DIR, SettingsStore
@@ -1109,10 +1110,7 @@ class SettingsWindow(QWidget):
         c2.lay.addWidget(row("毒舌程度", self.s_roast, "低 = 温柔陪伴、多鼓励；高 = 嘴毒梗多（只损操作不损人）"))
         self.t_urgent = Toggle(True)
         self.t_urgent.toggled.connect(lambda _: self._dirty_if_user())
-        c2.lay.addWidget(row("残血喊喝药", self.t_urgent, "残血、该喝药、体力见底时马上喊一声，不等 AI 想"))
-        self.t_antics = Toggle(True)
-        self.t_antics.toggled.connect(lambda _: self._dirty_if_user())
-        c2.lay.addWidget(row("走路吐槽", self.t_antics, "摔下悬崖、对着墙跑、原地绕圈（像迷路）时吐槽一句"))
+        c2.lay.addWidget(row("急事秒喊", self.t_urgent, "血快空、该喝药、体力见底时直接喊写好的短句，不等 AI 想（关掉就交给 AI 现编，慢一两秒）"))
         self.t_tips = Toggle(True)
         self.t_tips.toggled.connect(lambda _: self._dirty_if_user())
         c2.lay.addWidget(row("卡关递攻略", self.t_tips, "在同一个 Boss 手里死到第 3、6、10 次，自动查打法告诉你一个关键技巧"))
@@ -1120,6 +1118,15 @@ class SettingsWindow(QWidget):
         self.t_web.toggled.connect(lambda _: self._dirty_if_user())
         c2.lay.addWidget(row("联网查攻略", self.t_web, "只把搜索关键词发给搜索引擎，AI 仍在本地运行"))
         pg.add(c2)
+
+        c3 = Card("提醒与吐槽", "remind")
+        self.t_events = {}
+        for key, (label, hint, _events) in BANTER_GROUPS.items():
+            t = Toggle(True)
+            t.toggled.connect(lambda _: self._dirty_if_user())
+            self.t_events[key] = t
+            c3.lay.addWidget(row(label, t, hint))
+        pg.add(c3)
         pg.finish()
         return pg
 
@@ -1293,7 +1300,9 @@ class SettingsWindow(QWidget):
         self.s_gap.set_value(st.get("banter.min_gap_seconds", 18))
         self.s_roast.set_value(st.get("banter.roast", 0.7))
         self.t_urgent.setChecked(bool(st.get("banter.quick_urgent", True)))
-        self.t_antics.setChecked(bool(st.get("banter.antics", True)))
+        off = set(st.get("banter.off", []) or [])
+        for key, t in self.t_events.items():
+            t.setChecked(not (set(BANTER_GROUPS[key][2]) & off))
         self.t_tips.setChecked(bool(st.get("banter.auto_tips", True)))
         self.t_web.setChecked(bool(st.get("guides.web_search", True)))
 
@@ -1331,7 +1340,7 @@ class SettingsWindow(QWidget):
         st.set("banter.min_gap_seconds", int(self.s_gap.value()))
         st.set("banter.roast", round(self.s_roast.value(), 2))
         st.set("banter.quick_urgent", self.t_urgent.isChecked())
-        st.set("banter.antics", self.t_antics.isChecked())
+        st.set("banter.off", sorted(e for key, t in self.t_events.items() if not t.isChecked() for e in BANTER_GROUPS[key][2]))
         st.set("banter.auto_tips", self.t_tips.isChecked())
         st.set("guides.web_search", self.t_web.isChecked())
         st.set("hotkeys.push_to_talk", self.k_ptt.value)

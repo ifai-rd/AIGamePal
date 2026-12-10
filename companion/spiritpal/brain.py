@@ -43,7 +43,8 @@ GUIDE_EXTRA = (
 TOOLS = [
     {"type": "function", "function": {
         "name": "search_guide",
-        "description": "查《影之刃零》的攻略资料：Boss打法、地图路线、收集品位置、配装、机制等。玩家问游戏相关的具体问题时调用。",
+        "description": "查《影之刃零》的攻略资料：Boss打法、地图路线、收集品位置、配装、机制等。玩家问游戏相关的具体问题时调用。"
+                       "玩家说“这关”“这个Boss”“这里”时，用【游戏实时状态】里的 Boss 名或地名当关键词。",
         "parameters": {"type": "object", "properties": {
             "query": {"type": "string", "description": "搜索关键词，中文，例如“魔渊 打法”"}},
             "required": ["query"]}}},
@@ -63,6 +64,7 @@ EVENT_RULES = {
     "player_respawned": (3, 0.35, 60),
     "big_hit": (6, 0.45, 25),
     "low_hp": (8, 0.8, 40),
+    "critical_hp": (9, 1.0, 25),
     "need_heal": (9, 1.0, 20),
     "healed": (3, 0.45, 60),
     "fell": (7, 0.85, 45),
@@ -81,8 +83,20 @@ EVENT_RULES = {
 
 
 # 紧急提醒：不等 AI 想，直接念人设里写好的短句（[quick_lines]），零延迟
-URGENT_EVENTS = {"need_heal", "low_hp", "low_stamina"}
-ANTICS_EVENTS = {"fell", "stuck", "wander"}
+URGENT_EVENTS = {"critical_hp", "need_heal", "low_hp", "low_stamina"}
+# 设置页“提醒与吐槽”的七类开关 → 对应的事件。关掉的写进 [banter] off，事件照常记账，只是不说
+BANTER_GROUPS = {
+    "danger": ("危险提醒", "血快没了喊你快跑、快喝药；体力见底提醒",
+               ["low_hp", "critical_hp", "need_heal", "low_stamina"]),
+    "potion": ("喝药点评", "喝药时机好就夸，满血还喝就吐槽浪费", ["healed"]),
+    "clumsy": ("摔落 / 撞墙 / 迷路", "掉下高台、对着墙跑、原地打转时损你两句，迷路时问要不要查路",
+               ["fell", "stuck", "wander"]),
+    "boss": ("死亡与 Boss", "死了、被打懵、遇到和打过 Boss 时说话",
+             ["player_died", "big_hit", "boss_appeared", "boss_gone", "player_respawned"]),
+    "idle": ("发呆闲聊", "站着不动一会儿就找话题聊", ["idle_long"]),
+    "rest": ("休息提醒", "连续玩太久提醒起来活动", ["long_session"]),
+    "recap": ("今日小结", "退出游戏时总结这次玩了多久、死了几次", ["session_end"]),
+}
 # 在同一个 Boss 手里死到这几次时，自动查一下打法、递一句关键技巧
 AUTO_TIP_DEATHS = (3, 6, 10)
 
@@ -132,7 +146,7 @@ class Brain:
         self.roast = float(cfg["banter"].get("roast", 0.7))
         self.quick_urgent = bool(cfg["banter"].get("quick_urgent", True))
         self.auto_tips = bool(cfg["banter"].get("auto_tips", True))
-        self.antics_on = bool(cfg["banter"].get("antics", True))
+        self.off = set(cfg["banter"].get("off", []) or [])
         self._urgent_last = 0.0
         self._jobs: queue.PriorityQueue = queue.PriorityQueue()
         self._counter = 0
@@ -162,8 +176,10 @@ class Brain:
         rule = EVENT_RULES.get(kind)
         if not rule or not self.banter_on:
             return
-        if kind in ANTICS_EVENTS and not self.antics_on:
+        if kind in self.off:
             return
+        if kind == "healed" and ev.get("wasted"):
+            rule = (6, 0.9, rule[2])  # 满血还喝药，必须吐槽
         if kind in URGENT_EVENTS and self._quick_line(ev):
             return
         prio, prob, cooldown = rule

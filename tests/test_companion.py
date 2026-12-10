@@ -127,20 +127,37 @@ def main():
     # 不在打架时残血不急：交给 AI 说
     brain._urgent_last = 0
     spoken.clear()
-    brain.game_event({"type": "low_hp", "ratio": 0.2, "combat": False})
+    brain.game_event({"type": "low_hp", "ratio": 0.2, "percent": 20, "combat": False})
     wait(1)
-    assert len(REQUESTS) == n_req + 1 and "血量很低" in REQUESTS[-1]["messages"][-1]["content"]
+    assert len(REQUESTS) == n_req + 1 and "血量只剩" in REQUESTS[-1]["messages"][-1]["content"]
 
-    # 走路吐槽：关掉就不说；打开时摔下去会说
-    brain.antics_on = False
+    # 走路吐槽：设置页关掉“摔落 / 撞墙 / 迷路”就不说；打开时摔下去会说
+    from spiritpal.brain import BANTER_GROUPS
+    brain.off = set(BANTER_GROUPS["clumsy"][2])
     n_req = len(REQUESTS)
     brain.game_event({"type": "fell", "meters": 20})
     time.sleep(0.3)
     assert len(REQUESTS) == n_req
-    brain.antics_on = True
+    brain.off = set()
     brain.game_event({"type": "fell", "meters": 20})
     wait(1); time.sleep(0.3)
     assert "20 米" in REQUESTS[-1]["messages"][-1]["content"]
+
+    # 满血还喝药：一定吐槽（先等上一句说完）
+    time.sleep(1.0)
+    while sp.busy or not brain._jobs.empty(): time.sleep(0.05)
+    brain._last_event.clear(); brain._last_spoke = 0
+    n_req = len(REQUESTS)
+    brain.game_event({"type": "healed", "from": 85, "to": 100, "wasLow": False, "wasted": True})
+    t0 = time.time()
+    while len(REQUESTS) == n_req and time.time() - t0 < 10: time.sleep(0.05)
+    assert "八成血以上还喝药：是" in REQUESTS[-1]["messages"][-1]["content"], (len(REQUESTS) - n_req, REQUESTS[-1]["messages"][-1]["content"])
+    # 血快空：秒喊
+    brain._urgent_last = 0; brain._last_event.clear()
+    spoken.clear(); n_req = len(REQUESTS)
+    brain.game_event({"type": "critical_hp", "percent": 8, "combat": True})
+    wait(1)
+    assert len(spoken) == 1 and len(REQUESTS) == n_req, spoken
 
     # 毒舌程度进提示词
     brain.roast = 0.1

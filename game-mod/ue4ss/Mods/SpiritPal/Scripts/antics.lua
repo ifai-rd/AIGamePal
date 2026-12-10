@@ -1,4 +1,4 @@
--- “整活”检测：摔下去、撞墙卡住、原地绕圈（像迷路）、残血该喝药、喝药回血、体力见底。
+-- “整活”检测：摔下去、撞墙卡住、原地绕圈（像迷路）、血快空、残血该喝药、喝药回血（满血还喝）、体力见底。
 -- 这里只做计算，不调用任何引擎函数：位置、血量、移动输入都由 gamestate 每 0.25 秒传进来，
 -- 所以不增加每帧开销。所有阈值都在 config.lua 里，可以按游戏手感调。
 local A = {}
@@ -19,7 +19,7 @@ function A.new(cfg, emit)
         trail = {},            -- 每秒一个点，用来判断“绕圈”
         nextTrailAt = 0,
         lastCombatAt = -1e9,
-        lowSince = nil, healNagged = false,
+        lowSince = nil, healNagged = false, critical = false,
         prevHp = nil, prevDead = false,
         staminaLow = false,
         fired = {},
@@ -34,10 +34,13 @@ function A:_fire(kind, data, now, gap)
     return true
 end
 
--- 现在是不是正在往下掉（给 gamestate 判断“摔死”用）
-function A:fallingDrop(z)
-    if self.fall and z then return self.fall.top - z end
-    return 0
+-- 刚才是不是正在往下掉、掉了多高（给 gamestate 判断“摔死”用）
+function A:fallingDrop(z, now)
+    if not z then return 0 end
+    local d = 0
+    if self.fall then d = self.fall.top - z end
+    if self.last and now and now - self.last.t < 1.5 then d = math.max(d, self.last.z - z) end
+    return d
 end
 
 local function dist2(a, b)
@@ -55,6 +58,14 @@ function A:update(s)
     if hp and mx and mx > 0 then
         local r = hp / mx
         local lowR = get(cfg, "LowHpRatio", 0.25)
+        local critR = get(cfg, "CriticalHpRatio", 0.10)
+        if not s.dead and hp > 0 and r <= critR and not self.critical then
+            self.critical = true
+            self:_fire("critical_hp", { percent = math.floor(100 * r + 0.5), boss = s.boss,
+                combat = s.combat and true or false }, now, 25)
+        elseif s.dead or r > critR + 0.1 then
+            self.critical = false
+        end
         if not s.dead and hp > 0 and r <= lowR then
             self.lowSince = self.lowSince or now
             if not self.healNagged and now - self.lowSince >= get(cfg, "HealNagSeconds", 5) then
@@ -69,8 +80,9 @@ function A:update(s)
         if self.prevHp and not s.dead and not self.prevDead and self.prevHp > 0 then
             local gain = (hp - self.prevHp) / mx
             if gain >= get(cfg, "HealJumpRatio", 0.15) then
-                self:_fire("healed", { from = math.floor(100 * self.prevHp / mx), to = math.floor(100 * r),
-                    wasLow = self.prevHp / mx <= lowR + 0.05 }, now, 25)
+                local pr = self.prevHp / mx
+                self:_fire("healed", { from = math.floor(100 * pr), to = math.floor(100 * r),
+                    wasLow = pr <= lowR + 0.05, wasted = pr >= 0.8 }, now, 25)
             end
         end
         self.prevHp, self.prevDead = hp, s.dead and true or false
@@ -112,8 +124,9 @@ function A:update(s)
     local vz = dz / dt
     if vz < -500 then
         self.fall = self.fall or { top = prev.z, startT = prev.t }
+        self.fall.low = cur.z
     elseif self.fall then
-        local drop = self.fall.top - cur.z
+        local drop = self.fall.top - math.min(self.fall.low or cur.z, cur.z)
         self.fall = nil
         if drop >= get(cfg, "FallHeight", 1200) then
             self:_fire("fell", { meters = math.floor(drop / 100 + 0.5) }, now, 30)
