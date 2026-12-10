@@ -206,6 +206,8 @@ class GuideFinder:
         parts = []
         hits = self.local.search(query, k=3)
         local = [(sc, p) for sc, p in hits if sc >= hits[0][0] * 0.5] if hits else []
+        # 第二、三段只在也提到了问的东西时才给：实测小模型会把不相干的段落混进回答（#21）
+        local = local[:1] + [(sc, p) for sc, p in local[1:] if self._mentions(query, p)]
         for score, p in local:
             parts.append(f"【本地攻略·{p.title}】\n{p.text[:600]}")
         confident = bool(local) and self._mentions(query, local[0][1])

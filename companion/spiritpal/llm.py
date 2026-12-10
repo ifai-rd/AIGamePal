@@ -24,6 +24,9 @@ class LLM:
         self.base = cfg.get("base_url", "http://127.0.0.1:11434").rstrip("/")
         self.model = cfg.get("model", "qwen3:8b")
         self.temperature = float(cfg.get("temperature", 0.8))
+        # 模型在显存里留多久（Ollama）。留久了第一句不用等重新加载，但这段时间显卡被占着，
+        # 电脑上还有别的程序要用显卡时别调太长
+        self.keep_alive = str(cfg.get("keep_alive", "30m"))
         self.think = bool(cfg.get("think", False))
         self.api_key = cfg.get("api_key", "")
         self.num_ctx = int(cfg.get("num_ctx", 8192))
@@ -80,33 +83,35 @@ class LLM:
         return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
 
     def stream(self, messages: list[dict], tools: list[dict] | None = None,
-               max_tokens: int = 400) -> Iterator[Chunk]:
+               max_tokens: int = 400, temperature: float | None = None) -> Iterator[Chunk]:
         if tools and not self.tools_supported:
             tools = None
+        temp = self.temperature if temperature is None else float(temperature)
         try:
             if self.provider == "ollama":
-                yield from self._ollama(messages, tools, max_tokens)
+                yield from self._ollama(messages, tools, max_tokens, temp)
             else:
-                yield from self._openai(messages, tools, max_tokens)
+                yield from self._openai(messages, tools, max_tokens, temp)
         except httpx.HTTPStatusError as e:
             body = e.response.text[:300] if e.response is not None else ""
             if tools and ("tool" in body.lower() or e.response.status_code == 400):
                 # 模型不支持工具调用：关掉工具重试
                 log.info("模型不支持工具调用，改用关键词触发攻略搜索")
                 self.tools_supported = False
-                yield from self.stream(messages, None, max_tokens)
+                yield from self.stream(messages, None, max_tokens, temperature)
                 return
             raise
 
-    def complete(self, messages: list[dict], max_tokens: int = 400) -> str:
-        return "".join(c.text for c in self.stream(messages, None, max_tokens))
+    def complete(self, messages: list[dict], max_tokens: int = 400, temperature: float | None = None) -> str:
+        return "".join(c.text for c in self.stream(messages, None, max_tokens, temperature))
 
     # ---------------------------------------------------------------- Ollama
-    def _ollama(self, messages, tools, max_tokens):
+    def _ollama(self, messages, tools, max_tokens, temp=None):
         body = {
             "model": self.model, "messages": messages, "stream": True,
-            "options": {"temperature": self.temperature, "num_predict": max_tokens, "num_ctx": self.num_ctx},
-            "keep_alive": "30m",
+            "options": {"temperature": self.temperature if temp is None else temp, "num_predict": max_tokens,
+                        "num_ctx": self.num_ctx},
+            "keep_alive": self.keep_alive,
         }
         if not self.think:
             body["think"] = False
@@ -118,7 +123,7 @@ class LLM:
                 if not self.think and "think" in r.text.lower():
                     # 老版本 Ollama 不认识 think 参数
                     self.think = True
-                    yield from self._ollama(messages, tools, max_tokens)
+                    yield from self._ollama(messages, tools, max_tokens, temp)
                     return
                 r.raise_for_status()
             for line in r.iter_lines():
@@ -139,9 +144,9 @@ class LLM:
                 yield Chunk(text=msg.get("content", "") or "", tool_calls=calls, done=d.get("done", False))
 
     # ---------------------------------------------------------------- OpenAI 兼容
-    def _openai(self, messages, tools, max_tokens):
+    def _openai(self, messages, tools, max_tokens, temp=None):
         body = {"model": self.model, "messages": messages, "stream": True,
-                "temperature": self.temperature, "max_tokens": max_tokens}
+                "temperature": self.temperature if temp is None else temp, "max_tokens": max_tokens}
         if tools:
             body["tools"] = tools
         pending: dict[int, dict] = {}

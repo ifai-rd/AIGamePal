@@ -14,7 +14,9 @@ from pathlib import Path
 
 from .feats import Feats
 from .persona_kit import fill, personalize
-from .llm import LLM
+from .llm import LLM, Chunk
+from .lines import (POOL_DESC, POOL_SIZE, allowed_numbers, bad_numbers, event_facts, is_repeat,
+                    numbers_in, pool_key)
 
 log = logging.getLogger("spiritpal.brain")
 
@@ -32,6 +34,23 @@ STRAY_TAG_RE = re.compile(r"【[^】]{1,8}】|\[[^\]]{1,8}\]")
 # 一句“完整的话”至少这么多字；“哎哟喂？”这种短感叹不算数
 FULL_SENTENCE_CHARS = 6
 MAX_SENTENCES = {"chat": 2, "guide": 4, "event": 1}
+EVENT_TEMPERATURE = 0.9   # 实机试过：0.9 比默认的 0.8 少重复，又不至于胡说
+THINK_RE = re.compile(r"<think>.*?(</think>|$)", re.S)
+
+
+def _bare(text: str) -> str:
+    """去掉情绪标签，只留要念的字。"""
+    return STRAY_TAG_RE.sub("", TAG_RE.sub("", text or "")).strip()
+
+
+def _duration(minutes) -> str:
+    m = int(minutes)
+    if m < 60:
+        return f"{m} 分钟"
+    h, rest = divmod(m, 60)
+    cn = "零一两三四五六七八九十"
+    hs = cn[h] if h <= 10 else str(h)
+    return f"{hs}个" + ("" if rest < 15 else ("半" if rest < 45 else "多")) + "小时"
 
 LOOK_EXTRA = ("【看画面】玩家给你看了一张游戏截图（附在这句话里）。只说你在图里真的看到的东西：血量、敌人、地形、菜单上的字等。"
               "看不清或不确定就直说看不清，别编图里没有的内容。和玩家的问题有关的先说。")
@@ -171,6 +190,9 @@ class Brain:
         self._last_event: dict[str, float] = {}
         self._user_last = time.time()
         self.session = {"start": time.time(), "deaths": 0, "beaten": [], "met": []}
+        self.recent: deque = deque(maxlen=30)      # 最近说过的事件台词，防撞车
+        self.pool: dict[str, list[str]] = {}       # 空闲时备好的台词，键见 lines.POOL_DESC
+        self.line_pool = bool(cfg["banter"].get("line_pool", True))
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
 
     # ------------------------------------------------------------ 角色
@@ -198,6 +220,8 @@ class Brain:
         self.quick_urgent = bool(b.get("quick_urgent", True))
         self.auto_tips = bool(b.get("auto_tips", True))
         self.off = set(b.get("off", []) or [])
+        self.line_pool = bool(b.get("line_pool", True))
+        self.pool.clear()  # 换了角色或性格，旧的备用台词味道不对了
 
     def greeting_text(self) -> str:
         n = self.persona.names
@@ -377,7 +401,14 @@ class Brain:
 
     def _worker(self):
         while True:
-            _, _, (kind, payload) = self._jobs.get()
+            try:
+                _, _, (kind, payload) = self._jobs.get(timeout=3)
+            except queue.Empty:
+                try:
+                    self._fill_pool()
+                except Exception as e:  # noqa: BLE001
+                    log.debug("备台词失败：%s", e)
+                continue
             try:
                 if kind == "user":
                     self._reply(payload)
@@ -428,9 +459,11 @@ class Brain:
             f"{self._p(p.system_prompt)}\n\n"
             f"【说话规则】你说的话会被直接念出来并显示成游戏字幕：只用口语中文，不要表情符号、不要 markdown、不要括号动作描写。"
             f"平时一到两句、四十字以内；讲攻略时也控制在一百二十字以内，挑最关键的说。"
-            f"示范——玩家：我又死了。你：【得意】记下了，第七次！这回死得挺有创意啊。"
+            f"示范——玩家：我又死了。你：【得意】又躺了？这回死得挺有创意啊。"
             f"玩家：今天好累。你：【平静】那就慢慢打，{self.persona.names['me']}陪着你。\n"
             f"每次回答开头加一个情绪标签，只能是【开心】【得意】【惊讶】【生气】【难过】【平静】【激动】之一。"
+            f"数字（第几次、几分钟、百分之几）只能照抄给你的资料，资料里没有的数字一个都不要说，也不要说“时辰”。"
+            f"口头禅偶尔用一次就够，别每句开头都用。\n"
             f"不知道的游戏细节不要编，可以调用 search_guide 去查，查不到就老实说。\n"
             f"【游戏实时状态】{self._game_context()}\n{map_hint}"
             f"【长期记忆】玩家累计死亡 {mem.get('total_deaths', 0)} 次；打过的 Boss：{bosses}；关于玩家：{facts}\n"
@@ -445,8 +478,8 @@ class Brain:
         sent = STRAY_TAG_RE.sub("", sent).strip()
         if not sent:
             return True
-        if state["count"] >= state["limit"]:
-            return False
+        if state["count"] >= state["limit"] or len(state["said"]) >= state["limit"] + 2:
+            return False  # 短句不算整句，但总句数也得有个头（实测讲攻略能说到六句）
         self.speaker.say(sent, emote)
         state["said"].append(sent)
         if len(re.sub(r"[^\w]", "", sent)) >= FULL_SENTENCE_CHARS:
@@ -652,10 +685,23 @@ class Brain:
             desc += f"（距离{self.persona.names['call']}上次来玩已经 {ev['days_away']} 天了，可以抱怨一下他这么久不来）"
         elif kind == "session_start" and ev.get("days_away", -1) < 0:
             desc += "（这是你们第一次见面，先简单介绍一下自己）"
+        if kind == "long_session" and ev.get("minutes"):
+            desc += f"（也就是大约{_duration(ev['minutes'])}）"
+        facts = event_facts(kind, ev)
+        if facts:
+            desc += facts
         if greet:
             desc += f"（参考开场白，可以照着这个味道改说法：{greet}）"
         extra = ""
         rec = ev.get("_rec") or {}
+        # 备好的台词：零延迟，打架时一闪而过的事最需要
+        key = pool_key(kind, ev)
+        if key and not greet and not (rec.get("deaths") in AUTO_TIP_DEATHS):
+            line = self._take_pool(key)
+            if line:
+                self._speak_stream(iter([Chunk(line)]), cancel_id, "event")
+                self._remember_line(line)
+                return
         if (kind == "player_died" and self.auto_tips and ev.get("boss")
                 and rec.get("deaths") in AUTO_TIP_DEATHS and not rec.get("beaten_at")):
             ref, ok = self._lookup_scored(f"{ev['boss']} 打法 技巧")
@@ -665,10 +711,18 @@ class Brain:
         msgs = [{"role": "system", "content": self._system(extra)},
                 *list(self.history)[-4:],
                 {"role": "user", "content": f"[游戏事件，不是玩家说的话] {desc}\n" +
-                 ("用你的风格说两三句（八十字以内）。" if extra else "用你的风格说一句（二十五字以内）。")}]
+                 ("用你的风格说两三句（八十字以内）。" if extra else "用你的风格说一句（二十五字以内）。") +
+                 self._style_rules()}]
         try:
-            answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=260 if extra else 120), cancel_id,
-                                        "guide" if extra else "event")
+            if extra:
+                answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=260), cancel_id, "guide")
+            else:
+                ok = allowed_numbers(ev, rec, self.memory.data.get("total_deaths", 0), self.session.get("deaths", 0),
+                                     numbers_in(desc), desc)
+                line = self._gen_line(msgs, ok)
+                if cancel_id != self._cancel:
+                    return
+                answer = self._speak_stream(iter([Chunk(line)]), cancel_id, "event") if line else ""
         except Exception:
             if not greet:
                 raise
@@ -686,3 +740,73 @@ class Brain:
                     log.warning("画战报图失败：%s", e)
         if answer:
             self.history.append({"role": "assistant", "content": answer})
+            self._remember_line(answer)
+
+    # ------------------------------------------------------------ 台词质检和备用台词
+    def _style_rules(self) -> str:
+        """不要老用同一个开头：口头禅和最近几句的开头都列出来。"""
+        heads = []
+        cp = (self.persona.get("catchphrase", default="") or "").strip()
+        if cp:
+            heads.append(cp[:6])
+        for r in list(self.recent)[-4:]:
+            c = _bare(r)[:4]
+            if len(c) >= 2 and c not in heads:
+                heads.append(c)
+        return ("开头不要用：" + "、".join(f"“{h}”" for h in heads) + "。") if heads else ""
+
+    def _remember_line(self, text: str):
+        t = _bare(text)
+        if t:
+            self.recent.append(t)
+
+    def _gen_line(self, msgs: list[dict], ok: set[int], tries: int = 2) -> str:
+        """先整句想好，过了质检再说：乱报数字、和最近说过的撞车就重来一次，还不行就不说。"""
+        for i in range(tries):
+            text = "".join(c.text for c in self.llm.stream(msgs, None, max_tokens=120, temperature=EVENT_TEMPERATURE))
+            text = THINK_RE.sub("", text).strip()
+            if not text:
+                return ""
+            plain = _bare(text)
+            bad = bad_numbers(plain, ok)
+            why = f"说了资料里没有的数字 {bad[0]}" if bad else is_repeat(plain, list(self.recent))
+            if not why:
+                return text
+            log.info("台词没过质检（%s）：%s", why, text)
+            msgs = msgs + [{"role": "assistant", "content": text},
+                           {"role": "user", "content": f"这句不行：{why}。换个说法重说一句，不要带数字。"}]
+        return ""
+
+    def _take_pool(self, key: str) -> str:
+        lines = self.pool.get(key) or []
+        while lines:
+            line = lines.pop(0)
+            if not is_repeat(_bare(line), list(self.recent)):
+                return line
+        return ""
+
+    def _fill_pool(self):
+        """空闲时（没事件、没在说话）先替打架时一闪而过的事备好台词，到时候零延迟。"""
+        if not (self.line_pool and self.banter_on) or self.speaker.busy or time.time() - self._last_spoke < 5:
+            return
+        s = self.link.state() if self.link else {}
+        if not s or not s.get("inGame"):
+            return
+        need = [k for k in POOL_DESC if k.split(":")[0] not in self.off and len(self.pool.get(k, [])) < POOL_SIZE]
+        if not need:
+            return
+        key = min(need, key=lambda k: len(self.pool.get(k, [])))
+        n = self.persona.names
+        desc = POOL_DESC[key].format(call=n["call"])
+        msgs = [{"role": "system", "content": self._system()},
+                {"role": "user", "content": f"[游戏事件，不是玩家说的话] {desc}\n用你的风格说一句（二十五字以内），"
+                                            f"不要带任何数字，也不要提 Boss 名字和地名。" + self._style_rules()}]
+        recent_backup = list(self.recent)
+        self.recent.extend(_bare(x) for x in self.pool.get(key, []))  # 同一格里的几句也别撞
+        try:
+            line = self._gen_line(msgs, {0, 1}, tries=1)
+        finally:
+            self.recent.clear()
+            self.recent.extend(recent_backup)
+        if line:
+            self.pool.setdefault(key, []).append(line)

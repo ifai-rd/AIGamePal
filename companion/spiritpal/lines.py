@@ -1,0 +1,148 @@
+"""事件台词的质检：数字不许乱报、不许和最近说过的撞车、布尔字段由程序先下结论。
+
+实机实测（#21）发现 4B 小模型的三个毛病：
+1. 乱报数字：真实死 3 次，她说“第七次”；站着发呆，她说“第九次死亡记录”。
+2. 读不懂“是/否”字段：残血及时喝药，她吐槽“浪费”。
+3. 同一个事件两次输出一字不差，几乎每句都用同一个口头禅开头。
+这里的函数都是纯计算，方便单独测试。
+"""
+from __future__ import annotations
+
+import re
+
+CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+CN_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000}
+NUM = r"[0-9零〇一二两三四五六七八九十百千万]+(?:\.[0-9]+)?"
+# 只抓“像在报数”的地方：第 N、N 次 / 回 / 米 / 分钟……；“一起”“一下子”“万一”这种不算
+COUNT_RE = re.compile(rf"第\s*({NUM})|({NUM})\s*(?:次|回|米|分钟|分|小时|个小时|天|%|％|成|条|层|秒|个|只|下|刀|瓶|级|年)")
+
+
+def cn2int(s: str) -> int | None:
+    s = s.strip()
+    if not s:
+        return None
+    if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", s):
+        return int(float(s))
+    total, section, num = 0, 0, 0
+    for ch in s:
+        if ch in CN_DIGITS:
+            num = CN_DIGITS[ch]
+        elif ch in CN_UNITS:
+            unit = CN_UNITS[ch]
+            if unit == 10000:
+                total += (section + num) * unit
+                section, num = 0, 0
+            else:
+                section += (num or 1) * unit
+                num = 0
+        else:
+            return None
+    return total + section + num
+
+
+def numbers_in(text: str) -> list[int]:
+    out = []
+    for m in COUNT_RE.finditer(text):
+        v = cn2int(m.group(1) or m.group(2) or "")
+        if v is not None:
+            out.append(v)
+    return out
+
+
+def allowed_numbers(*sources) -> set[int]:
+    """从事件数据、记忆里收集“允许说出口”的数字。0、1 总是允许（“一下”“一口药”“第一次”）。"""
+    ok = {0, 1}
+
+    def add(v):
+        if isinstance(v, bool):
+            return
+        if isinstance(v, (int, float)):
+            ok.add(int(round(v)))
+            ok.add(int(v))
+            if 0 < v <= 1:            # 比例 → 百分数、几成
+                ok.add(int(round(v * 100)))
+                ok.add(int(round(v * 10)))
+        elif isinstance(v, str):
+            for m in re.finditer(r"[0-9]+(?:\.[0-9]+)?", v):
+                ok.add(int(float(m.group())))
+        elif isinstance(v, dict):
+            for x in v.values():
+                add(x)
+        elif isinstance(v, (list, tuple, set)):
+            for x in v:
+                add(x)
+
+    for s in sources:
+        add(s)
+    return ok
+
+
+def bad_numbers(text: str, ok: set[int]) -> list[int]:
+    return [n for n in numbers_in(text) if n not in ok]
+
+
+def _core(text: str) -> str:
+    return re.sub(r"[\W_]+", "", re.sub(r"^\s*[【\[][^】\]]{1,4}[】\]]", "", text or ""))
+
+
+def is_repeat(text: str, recent: list[str]) -> str:
+    """和最近说过的撞车就返回原因，否则返回空字符串。"""
+    c = _core(text)
+    if not c:
+        return "空的"
+    for r in recent[-20:]:
+        if _core(r) == c:
+            return "和之前说过的一字不差"
+    head = c[:3]
+    if len(head) == 3 and any(_core(r)[:3] == head for r in recent[-5:]):
+        return f"开头“{head}”最近刚用过"
+    return ""
+
+
+def event_facts(kind: str, ev: dict) -> str:
+    """把小模型容易读反的“是/否”字段，先由程序下结论，写成一句不容商量的话。"""
+    if kind == "healed":
+        if ev.get("wasted"):
+            return "【结论】他血本来就是满的（八成以上）还喝药：吐槽他浪费药。"
+        if ev.get("wasLow"):
+            return "【结论】他是残血时喝的药，喝得很及时：夸他一句。千万别说浪费。"
+        return "【结论】他中途补了一口血：随口点评一句，别说浪费，也别夸成救命。"
+    if kind == "boss_gone":
+        if ev.get("playerDead"):
+            return "【结论】他死了，Boss 没打过。别说打赢了。"
+        if ev.get("likelyDefeated"):
+            return "【结论】Boss 被他打败了：祝贺他。"
+        return "【结论】Boss 的血条不见了，不确定打没打过：别说打赢了，也别说输了。"
+    if kind == "boss_appeared":
+        return "【结论】这是第一次遇到这个 Boss。" if ev.get("firstTime") else ""
+    if kind == "idle_long":
+        return "【结论】他只是站着没动，没有死。别提死亡次数。"
+    if kind == "session_start" and not ev.get("total_deaths_known", True):
+        return ""
+    return ""
+
+
+# 空闲时先备好的台词（零延迟）：这些事件发生得快、画面一闪而过，等 AI 想好就晚了。
+# 键 → 给 AI 的通用描述（不带任何具体数字，所以备好的台词什么时候念都对）
+POOL_DESC = {
+    "big_hit": "{call}刚被敌人一下打掉一大截血。",
+    "fell": "{call}刚从高处掉下去了（没摔死）。",
+    "stuck": "{call}推着往前走，人却卡在原地，八成在对着墙跑。",
+    "combat_end": "一场战斗刚结束，{call}活下来了。",
+    "player_respawned": "{call}刚复活，准备再上。",
+    "healed:wasted": "{call}血本来是满的还喝药。吐槽他浪费药。",
+    "healed:timely": "{call}残血时喝了药，喝得很及时。夸他一句，别说浪费。",
+}
+POOL_SIZE = 3
+
+
+def pool_key(kind: str, ev: dict) -> str | None:
+    if kind == "healed":
+        if ev.get("wasted"):
+            return "healed:wasted"
+        if ev.get("wasLow"):
+            return "healed:timely"
+        return None
+    if kind == "big_hit" and ev.get("boss"):
+        return None  # Boss 战里被打懵，带上 Boss 名字更有戏，现想
+    return kind if kind in POOL_DESC else None

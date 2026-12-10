@@ -74,6 +74,7 @@ def main():
     llm = LLM(cfg["llm"]); assert llm.check() is None
     sp = Speaker(NoTTS(), FakePlayer(), link, UI())
     brain = Brain(cfg, persona, llm, GuideFinder(cfg["guides"], ROOT / "companion"), link, sp, pathlib.Path(tempfile.mkdtemp()), UI())
+    brain.line_pool = False  # 备台词会在空闲时偷偷发请求，这里要数请求数，关掉（test_lines 单独测）
 
     def wait(n, timeout=15):
         t = time.time()
@@ -138,7 +139,10 @@ def main():
     spoken.clear()
     brain.game_event({"type": "low_hp", "ratio": 0.2, "percent": 20, "combat": False})
     wait(1)
-    assert len(REQUESTS) == n_req + 1 and "血量只剩" in REQUESTS[-1]["messages"][-1]["content"]
+    # 假模型对事件总回“第三次”：数字不对、又和上一句撞车 → 带着原因重来一次，重来的那句没问题就说
+    assert len(REQUESTS) == n_req + 2 and "血量只剩" in REQUESTS[n_req]["messages"][-1]["content"], len(REQUESTS) - n_req
+    assert "这句不行" in REQUESTS[-1]["messages"][-1]["content"], REQUESTS[-1]["messages"][-1]
+    assert spoken == ["哎哟喂，大侠你终于理我啦！"], spoken
 
     # 走路吐槽：设置页关掉“摔落 / 撞墙 / 迷路”就不说；打开时摔下去会说
     from spiritpal.brain import BANTER_GROUPS
@@ -150,7 +154,7 @@ def main():
     brain.off = set()
     brain.game_event({"type": "fell", "meters": 20})
     wait(1); time.sleep(0.3)
-    assert "20 米" in REQUESTS[-1]["messages"][-1]["content"]
+    assert "20 米" in REQUESTS[n_req]["messages"][-1]["content"]
 
     # 满血还喝药：一定吐槽（先等上一句说完）
     time.sleep(1.0)
@@ -160,7 +164,8 @@ def main():
     brain.game_event({"type": "healed", "from": 85, "to": 100, "wasLow": False, "wasted": True})
     t0 = time.time()
     while len(REQUESTS) == n_req and time.time() - t0 < 10: time.sleep(0.05)
-    assert "八成血以上还喝药：是" in REQUESTS[-1]["messages"][-1]["content"], (len(REQUESTS) - n_req, REQUESTS[-1]["messages"][-1]["content"])
+    assert "八成血以上还喝药：是" in REQUESTS[n_req]["messages"][-1]["content"], (len(REQUESTS) - n_req, REQUESTS[n_req]["messages"][-1]["content"])
+    assert "吐槽他浪费药" in REQUESTS[n_req]["messages"][-1]["content"]  # 程序先下结论，不让小模型自己读“是/否”
     # 血快空：秒喊
     brain._urgent_last = 0; brain._last_event.clear()
     spoken.clear(); n_req = len(REQUESTS)

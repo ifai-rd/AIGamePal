@@ -43,6 +43,8 @@ input_device = ""
 # ollama（默认）或 openai（兼容 OpenAI 接口的本地服务：LM Studio、llama.cpp server、vLLM 等）
 provider = "ollama"
 base_url = "http://127.0.0.1:11434"
+# 模型在显存里留多久（Ollama）。留久了第一句不用等加载，但这段时间显卡一直被占着
+keep_alive = "30m"
 # 默认 qwen3.5:4b：和游戏（4K 下约占 5.7GB 显存）一起跑最稳。显存 16GB 以上或开了 DLSS 可换 qwen3.5:9b（人设效果更好）
 model = "qwen3.5:4b"
 # 上下文长度，越大越占显存。陪聊 8192 足够
@@ -99,6 +101,8 @@ query_prefix = "影之刃零"
 [banter]
 # 主动吐槽/闲聊
 enabled = true
+# 空闲时先备好几句常用台词（被打、摔下去、撞墙、复活、喝药），到时候零延迟。会在你站着不动时偶尔用一下模型
+line_pool = true
 # 话痨程度 0~1。0 = 只在你说话时回答；1 = 一有事就叨叨
 chattiness = 0.6
 # 两次主动发言之间至少间隔（秒）
