@@ -43,6 +43,8 @@
 
 ## 安装（大约 20 分钟，大部分时间在下载模型）
 
+> **不想自己折腾？** 如果你电脑上有 AI 编程助手（Claude Code、Codex、Cursor 等），在这个文件夹里打开它，说一句“帮我装好灵伴”就行。它会按 [skills/aigamepal-setup/SKILL.md](skills/aigamepal-setup/SKILL.md) 先检查你的电脑，再按你的显卡挑合适的模型、一步步装好。以后想换声音、换性格、精灵不出来，也可以直接问它。
+
 ### 需要什么
 
 - Windows 10/11，Steam 版《影之刃零》
@@ -192,7 +194,7 @@ ollama pull qwen3.5:4b    ← 显存紧张或游戏卡顿时用，约 3.3GB
 ## 常见问题
 
 **游戏里没看到精灵**
-1. 看 `<游戏>\platform\steam\ue4ss\UE4SS.log` 里有没有 `[SpiritPal] v1.1.1 已加载`。没有 = UE4SS 没装好或 mod 没启用
+1. 看 `<游戏>\platform\steam\ue4ss\UE4SS.log` 里有没有 `[SpiritPal] v… 已加载`。没有 = UE4SS 没装好或 mod 没启用
 2. 有“已加载”但没有“精灵已生成” → 看 `ue4ss\Mods\SpiritPal\runtime\spiritpal.log`，把内容发给我
 3. 在游戏里按 `Ctrl+Shift+F10`，再看 `spiritpal.log` 的“诊断”行
 
@@ -239,3 +241,7 @@ ollama pull qwen3.5:4b    ← 显存紧张或游戏卡顿时用，约 3.3GB
 - [PhantomGladiator](https://github.com/LingYi-Liang/PhantomGladiator)（MIT）和 [PBZ Item Beacon](https://github.com/han088693-debug/phantom-blade-zero-mods)（MIT）：从它们的开源代码里学习了影之刃零上 UE4SS 的接口用法（生成 Actor、屏幕 UI、中文字体、血量字段、文件桥思路）。
 - [PBZModLoader](https://github.com/zoneoflkf/PBZModLoader) 的 SDK 用于查阅游戏反射类型。
 - [ModCraft](https://www.modcraft.games/editor)：可以用它的桌面端一键安装 UE4SS。
+
+## 许可证
+
+[MIT](LICENSE)。默认角色“阿萤”为原创角色，可随意使用和修改。
