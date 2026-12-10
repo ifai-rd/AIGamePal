@@ -179,6 +179,8 @@ ollama pull qwen3.5:4b    ← 显存紧张或游戏卡顿时用，约 3.3GB
 - 导进来发现背对你、侧着飞：设置页“朝向修正”改 90°/180°/270° 再导一次。太大太小：改“模型大小”。
 - 自己玩随意；要公开分享截图或视频，请用有授权的模型，不要用别家游戏、动漫的角色。
 
+想自己做一个：照着 `tools/make_model_example.py` 改（几何体拼的小精灵，输出 .obj），或者让你的 AI 助手读 `skills/aigamepal-model/SKILL.md` 帮你找、做、导入、检查。
+
 命令行也能导：`companion\.venv\Scripts\python -m spiritpal --import-model 模型.glb`，换回默认：`--reset-model`。
 
 ![游戏内造型预览](docs/ingame_preview.png)

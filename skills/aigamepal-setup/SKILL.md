@@ -89,7 +89,7 @@ cd companion
 | 角色名字、称呼、性格 | `companion\personas\<角色>\persona.local.toml` | `name`、`player_call`、`system_prompt` | 重启 |
 | 角色音色、语速 | 同上 | `[voice] kokoro_voice`（中文女声，编号**不连续**，比如没有 `zf_020`；只能用 `companion\spiritpal\tts.py` 里 `KOKORO_ZH_FEMALE` 列出的，或设置页下拉框里的）、`speed`、`qwen_speaker` | 重启 |
 | 精灵颜色 | 同上 `[colors]` 和下面的 settings.txt | `body` / `wing` / `accent`，0~1 的 RGB 数组 | 游戏内 2 秒 |
-| 精灵换成别的 3D 模型 | 设置页“形象 → 换模型”，或 `companion\.venv\Scripts\python -m spiritpal --import-model <文件>`（`.glb`/`.gltf`/`.obj`；`.fbx` 等先用 Blender 导出成 `.glb`）；`--model-size 30`（厘米）、`--model-yaw 90`（朝向）；换回：`--reset-model` | 游戏内 2 秒 |
+| 精灵换成别的 3D 模型（详细见 `skills/aigamepal-model/SKILL.md`） | 设置页“形象 → 换模型”，或 `companion\.venv\Scripts\python -m spiritpal --import-model <文件>`（`.glb`/`.gltf`/`.obj`；`.fbx` 等先用 Blender 导出成 `.glb`）；`--model-size 30`（厘米）、`--model-yaw 90`（朝向）；换回：`--reset-model` | 游戏内 2 秒 |
 | 精灵大小、位置、扇翅幅度、灯光、战斗时躲开还是隐身、气泡字号 | `<游戏>\platform\steam\ue4ss\Mods\SpiritPal\runtime\settings.txt` | 每行 `键<Tab>值`，见下 | 游戏内 2 秒，不用重进 |
 
 `settings.txt` 可用的键（其它键会被忽略，数值会被限制在安全范围内）：
