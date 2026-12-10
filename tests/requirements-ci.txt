@@ -1,0 +1,5 @@
+# CI 跑测试要装的包（一行一个，按字母排；新测试缺包时自己跳过，不要动 CI 配置）
+httpx
+lupa
+numpy
+pillow
