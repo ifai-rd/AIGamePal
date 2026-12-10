@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import re
 import tempfile
 import wave
@@ -49,11 +50,45 @@ class NoTTS(TTS):
         return np.zeros(0, dtype=np.float32), 24000
 
 
+# Kokoro-82M-v1.1-zh 自带的中文女声（zf_）。编号和男声（zm_）交错，并不连续：
+# 比如没有 zf_020（那是 zm_020）。填了不存在的音色，程序会去联网下载然后卡住。
+KOKORO_ZH_FEMALE = [
+    "zf_001", "zf_002", "zf_003", "zf_004", "zf_005", "zf_006", "zf_007", "zf_008", "zf_017", "zf_018",
+    "zf_019", "zf_021", "zf_022", "zf_023", "zf_024", "zf_026", "zf_027", "zf_028", "zf_032", "zf_036",
+    "zf_038", "zf_039", "zf_040", "zf_042", "zf_043", "zf_044", "zf_046", "zf_047", "zf_048", "zf_049",
+    "zf_051", "zf_059", "zf_060", "zf_067", "zf_070", "zf_071", "zf_072", "zf_073", "zf_074", "zf_075",
+    "zf_076", "zf_077", "zf_078", "zf_079", "zf_083", "zf_084", "zf_085", "zf_086", "zf_087", "zf_088",
+    "zf_090", "zf_092", "zf_093", "zf_094", "zf_099",
+]
+KOKORO_REPO = "hexgrad/Kokoro-82M-v1.1-zh"
+
+
+def kokoro_local_dir(repo: str = KOKORO_REPO) -> Path | None:
+    """本机 HuggingFace 缓存里的 Kokoro 快照目录（有 config.json 和 .pth 才算）。"""
+    roots = [Path(os.environ["HF_HOME"]) / "hub"] if os.environ.get("HF_HOME") else []
+    roots.append(Path.home() / ".cache" / "huggingface" / "hub")
+    for r in roots:
+        for snap in sorted((r / f"models--{repo.replace('/', '--')}" / "snapshots").glob("*")):
+            if (snap / "config.json").exists() and list(snap.glob("*.pth")):
+                return snap
+    return None
+
+
+def kokoro_voices(repo: str = KOKORO_REPO) -> list[str]:
+    """可选的女声：本机已下载就列本机有的，否则列官方清单。"""
+    snap = kokoro_local_dir(repo)
+    if snap:
+        local = sorted(p.stem for p in (snap / "voices").glob("zf_*.pt"))
+        if local:
+            return local
+    return list(KOKORO_ZH_FEMALE)
+
+
 class KokoroTTS(TTS):
     def __init__(self, cfg: dict, voice: dict):
         from kokoro import KModel, KPipeline
 
-        repo = cfg.get("repo_id", "hexgrad/Kokoro-82M-v1.1-zh")
+        repo = cfg.get("repo_id", KOKORO_REPO)
         device = cfg.get("device", "cpu")
         if device == "auto":
             try:
@@ -62,8 +97,17 @@ class KokoroTTS(TTS):
                 device = "cuda" if torch.cuda.is_available() else "cpu"
             except Exception:
                 device = "cpu"
-        log.info("加载 Kokoro 语音模型 %s（%s）…首次会自动下载", repo, device)
-        self.model = KModel(repo_id=repo).to(device).eval()
+        # 实测（2026-12-10，国内网络）：只传 repo_id 时，加载模型和每个音色第一次用都会先联网查更新，
+        # 连不上要干等约 10 秒（启动 29 秒 → 改后 7 秒，试听第一句 10.7 秒 → 0.4~0.8 秒）。
+        # 本机缓存里已经有，就直接用本地文件。
+        self.local = kokoro_local_dir(repo)
+        if self.local:
+            pth = sorted(self.local.glob("*.pth"))[0]
+            log.info("加载 Kokoro 语音模型（本地 %s，%s）", self.local, device)
+            self.model = KModel(repo_id=repo, config=str(self.local / "config.json"), model=str(pth)).to(device).eval()
+        else:
+            log.info("加载 Kokoro 语音模型 %s（%s）…首次会自动下载", repo, device)
+            self.model = KModel(repo_id=repo).to(device).eval()
         en = KPipeline(lang_code="a", repo_id=repo, model=False)
 
         def en_callable(t):
@@ -74,6 +118,9 @@ class KokoroTTS(TTS):
 
         self.pipe = KPipeline(lang_code="z", repo_id=repo, model=self.model, en_callable=en_callable)
         self.voice = voice.get("kokoro_voice", "zf_001")
+        if self.voice not in KOKORO_ZH_FEMALE and not self.voice.startswith(("zm_", "af_", "bf_")):
+            log.warning("音色 %s 不存在，改用 zf_001（可选：%s…）", self.voice, ", ".join(KOKORO_ZH_FEMALE[:6]))
+            self.voice = "zf_001"
         self.speed = float(voice.get("speed", 1.1))
 
     def synth(self, text):
@@ -83,7 +130,10 @@ class KokoroTTS(TTS):
             s = 1.0 if len_ps <= 83 else (1 - (len_ps - 83) / 500 if len_ps < 183 else 0.8)
             return s * base
 
-        parts = [r.audio for r in self.pipe(text, voice=self.voice, speed=speed)]
+        voice = self.voice
+        if self.local and (self.local / "voices" / f"{voice}.pt").exists():
+            voice = str(self.local / "voices" / f"{voice}.pt")
+        parts = [r.audio for r in self.pipe(text, voice=voice, speed=speed)]
         if not parts:
             return np.zeros(0, dtype=np.float32), 24000
         audio = np.concatenate([p.cpu().numpy() if hasattr(p, "cpu") else np.asarray(p) for p in parts])

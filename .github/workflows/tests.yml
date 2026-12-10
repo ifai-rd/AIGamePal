@@ -22,4 +22,6 @@ jobs:
       - name: 游戏 ↔ 陪伴程序 通信
         run: python tests/test_cross.py
       - name: 陪伴程序端到端（模拟大模型）
-        run: python tests/test_companion.py
+        run: |
+          python tests/test_companion.py
+          python tests/test_tts_local.py

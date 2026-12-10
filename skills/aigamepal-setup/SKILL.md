@@ -33,8 +33,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File skills\aigamepal-setup\scrip
 | ≥ 16GB | `qwen3.5:9b` | 人设效果最好 |
 | 12GB | `qwen3.5:4b`（默认） | 实测游戏 5.7GB + 4b 3.8GB，有余量。开了 DLSS 可以试 9b，但 9b 合计约 12.1GB，几乎塞满 |
 | 8GB | `qwen3.5:4b`，并建议游戏开 DLSS「平衡」 | |
-| ≤ 6GB | `qwen3.5:2b`，或把大模型放到另一台电脑（`base_url` 填那台的地址） | |
-| 没有 N 卡 | `qwen3.5:2b`（CPU 跑，会慢） | |
+| ≤ 6GB | `qwen3.5:2b`（**还没实测过**，人设和攻略效果未知），或把大模型放到另一台电脑（`base_url` 填那台的地址） | |
+| 没有 N 卡 | `qwen3.5:2b`（CPU 跑，会慢；未实测） | |
 
 语音识别（SenseVoice）和语音合成（Kokoro）默认都在 CPU 上跑，不占显卡，一般不用动。
 
@@ -56,6 +56,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File skills\aigamepal-setup\scrip
 - 没有 Python 3.12：`winget install -e --id Python.Python.3.12`（不要装 3.13 及以上，部分语音库不支持）。
 - 国内网络装依赖慢：先 `setx PIP_INDEX_URL https://mirrors.cloud.tencent.com/pypi/simple`（实测比阿里云镜像快很多），新开一个终端再继续。
 - 下载语音模型慢或失败：`setx HF_ENDPOINT https://hf-mirror.com`；SenseVoice 走 ModelScope，国内一般能直接下。
+- Kokoro 只在第一次需要联网下载；下载完以后程序直接读本机缓存（`%USERPROFILE%\.cache\huggingface\hub\models--hexgrad--Kokoro-82M-v1.1-zh`），不再联网。
 - 运行 `companion\setup.bat`，最后的环境检查每项都是 ✓ 就行。
 
 ### 2.4 Ollama 和大模型
@@ -86,7 +87,7 @@ cd companion
 | 游戏目录找不到 | 同上 | `[game] game_dir = "D:/SteamLibrary/steamapps/common/PBZ"` | 重启 |
 | 当前用哪个角色 | 同上 | `[persona] name`（`companion\personas\` 下的文件夹名） | 重启 |
 | 角色名字、称呼、性格 | `companion\personas\<角色>\persona.local.toml` | `name`、`player_call`、`system_prompt` | 重启 |
-| 角色音色、语速 | 同上 | `[voice] kokoro_voice`（`zf_001`~`zf_099`）、`speed`、`qwen_speaker` | 重启 |
+| 角色音色、语速 | 同上 | `[voice] kokoro_voice`（中文女声，编号**不连续**，比如没有 `zf_020`；只能用 `companion\spiritpal\tts.py` 里 `KOKORO_ZH_FEMALE` 列出的，或设置页下拉框里的）、`speed`、`qwen_speaker` | 重启 |
 | 精灵颜色 | 同上 `[colors]` 和下面的 settings.txt | `body` / `wing` / `accent`，0~1 的 RGB 数组 | 游戏内 2 秒 |
 | 精灵大小、位置、扇翅幅度、灯光、战斗时躲开还是隐身、气泡字号 | `<游戏>\platform\steam\ue4ss\Mods\SpiritPal\runtime\settings.txt` | 每行 `键<Tab>值`，见下 | 游戏内 2 秒，不用重进 |
 
@@ -124,6 +125,7 @@ engine = "sapi"
 | 按 `` ` `` 没反应 | 输入法 | 切英文输入，或把 `push_to_talk` 改成 `"f9"`、`"caps_lock"`、`"mouse_x1"` |
 | 游戏变卡 | 任务管理器 → 性能 → GPU 专用显存 | 显存快满：换小一号模型；游戏开 DLSS「质量/平衡」；帧率上限设 60 |
 | 她回话很慢 | 同上 | 模型被挤到内存了，换小模型 |
+| 她开口前、或设置页试听时干等十来秒 | `companion\spiritpal.log` 里“加载 Kokoro 语音模型”那行有没有“本地” | 没有“本地”：Kokoro 还没下载完整，设好 `HF_ENDPOINT` 后重启陪伴程序让它下完。音色填了列表里没有的（比如 `zf_020`）也会这样，改回列表里的 |
 | 说她编攻略 | `companion\guides\` | 本地攻略包没有这段内容就会说不知道；可以把攻略写成 `.md` 放进去，用 `#` 标题分段 |
 | 游戏更新后失效 | UE4SS.log | 等 UE4SS 更新；精灵最多不出现，不会影响存档 |
 
