@@ -120,6 +120,58 @@ def test_gamestate():
     for e in ["big_hit", "combat_start", "low_hp", "player_died", "player_respawned", "map_changed"]:
         assert e in events, e
 
+def test_antics():
+    L = new_lua()
+    out = L.execute(r'''
+    local cfg = require("config")
+    local A = require("antics")
+    local ev, data = {}, {}
+    local a = A.new(cfg, function(n, d) ev[#ev+1] = n; data[n] = d end)
+    local t = 0
+    local function s(x, y, z, o)
+        o = o or {}
+        t = t + 0.25
+        a:update({ now = t, pos = {X=x, Y=y, Z=z}, accel = o.accel, hp = o.hp or 1000, hpMax = 1000,
+                   dead = o.dead or false, combat = o.combat or false, stamina = o.st, staminaMax = o.st and 100 })
+    end
+    -- 残血 6 秒没回血 → 催喝药；然后一口回 40% → 喝药了
+    for i = 1, 26 do s(0, 0, 0, {hp = 200, combat = true}) end
+    s(0, 0, 0, {hp = 600})
+    -- 从 20 米高处掉下来
+    for i = 0, 8 do s(0, 0, 2000 - i * 250) end
+    s(0, 0, 0); s(0, 0, 0)
+    -- 推着摇杆原地不动 5 秒
+    for i = 1, 22 do s(0, 0, 0, {accel = {X=500, Y=0, Z=0}}) end
+    -- 体力见底
+    s(0, 0, 0, {st = 5})
+    -- 一直绕着半径 8 米的圈跑 3 分钟（不打架）
+    for i = 1, 720 do local ang = i * 0.08; s(800 * math.cos(ang), 800 * math.sin(ang), 0) end
+    -- 传送不算摔
+    s(0, 0, 90000); s(0, 0, 0)
+    return table.concat(ev, ",") .. "|" .. tostring(data.fell and data.fell.meters) .. "|" .. tostring(data.healed and data.healed.wasLow)
+    ''')
+    print("antics:", out)
+    evs, meters, was_low = out.split("|")
+    evs = evs.split(",")
+    for e in ["need_heal", "healed", "fell", "stuck", "low_stamina", "wander"]:
+        assert e in evs, e
+    assert evs.count("fell") == 1, evs
+    assert evs.count("need_heal") == 1, evs
+    assert int(meters) == 20, meters
+    assert was_low == "true"
+
+    # 正常赶路不该被当成绕圈或卡墙
+    quiet = L.execute(r'''
+    local cfg = require("config")
+    local A = require("antics")
+    local ev = {}
+    local a = A.new(cfg, function(n) ev[#ev+1] = n end)
+    for i = 1, 1200 do a:update({ now = i * 0.25, pos = {X = i * 100, Y = 0, Z = 0}, accel = {X=500,Y=0,Z=0}, hp = 1000, hpMax = 1000 }) end
+    return table.concat(ev, ",")
+    ''')
+    assert quiet == "", quiet
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

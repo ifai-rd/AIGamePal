@@ -105,6 +105,14 @@ min_gap_seconds = 18
 break_reminder_minutes = 120
 # 退出游戏时给一句今日小结（这次玩了多久、死几次、过了哪些 Boss）
 session_recap = true
+# 毒舌程度 0~1。0 = 温柔陪伴几乎不损人；1 = 嘴很毒（只损操作不损人）
+roast = 0.7
+# 残血、该喝药、体力见底时，直接喊人设里写好的短句（不等 AI 想，零延迟）
+quick_urgent = true
+# 摔下悬崖、对着墙跑、原地绕圈（像迷路）时吐槽
+antics = true
+# 在同一个 Boss 手里死到第 3、6、10 次时，自动查打法，递一句关键技巧
+auto_tips = true
 
 [overlay]
 # 桌面立绘悬浮窗（游戏用“无边框窗口”模式才能盖在游戏上面）

@@ -1,7 +1,9 @@
 -- 读取游戏状态并识别“值得吐槽”的事件。全部只读，不修改游戏数据。
 -- 事件：map_changed / player_died / player_respawned / big_hit / low_hp / recovered /
---       boss_appeared / boss_gone / combat_start / combat_end / idle_long / kill_streak(预留)
+--       boss_appeared / boss_gone / combat_start / combat_end / idle_long
+--       以及 antics.lua 里的 need_heal / healed / fell / stuck / wander / low_stamina
 local U = require("util")
+local Antics = require("antics")
 
 local GS = {}
 GS.__index = GS
@@ -14,6 +16,7 @@ function GS.new(cfg, emit)
         idleSince = os.clock(), idleFired = false, lastPos = nil,
         deaths = 0, bossesSeen = {}, sessionStart = os.time(),
         nextBossScan = 0, lastSnapshot = {},
+        antics = Antics.new(cfg, emit), attrFails = 0,
     }, GS)
 end
 
@@ -30,6 +33,30 @@ local function readHealth(pawn)
     return hp, mx
 end
 GS.readHealth = readHealth
+
+-- 读任意一个属性（比如体力）。属性名要实机确认（Ctrl+Shift+F10 诊断会把属性名列进日志）。
+local function readAttr(pawn, name)
+    if not name or name == "" then return nil end
+    local v
+    pcall(function()
+        local a = pawn.AttributeSetBase
+        if U.valid(a) then v = U.num(a[name].CurrentValue) end
+    end)
+    return v
+end
+GS.readAttr = readAttr
+
+-- 列出属性集里所有属性的名字（诊断用）
+function GS.listAttrs(pawn)
+    local names = {}
+    pcall(function()
+        local a = pawn.AttributeSetBase
+        a:GetClass():ForEachProperty(function(prop)
+            names[#names + 1] = prop:GetFName():ToString()
+        end)
+    end)
+    return names
+end
 
 local function prettyName(actor)
     local name
@@ -98,7 +125,10 @@ function GS:update(ctx)
             if hp <= 0 and not self.dead then
                 self.dead = true
                 self.deaths = self.deaths + 1
+                local p = U.vec(pawn:K2_GetActorLocation())
+                local fellCm = p and self.antics:fallingDrop(p.Z) or 0
                 self.emit("player_died", { deaths = self.deaths, boss = self.boss and self.boss.name or nil,
+                    cause = fellCm >= (cfg.FallHeight or 1200) * 0.5 and "fall" or nil,
                     bossHpRatio = (self.boss and self.boss.hp and self.boss.max and self.boss.max > 0) and (self.boss.hp / self.boss.max) or nil })
             elseif hp > 0 and self.dead then
                 self.dead = false
@@ -109,7 +139,8 @@ function GS:update(ctx)
                 local r = hp / maxv
                 if r <= cfg.LowHpRatio and not self.lowWarned then
                     self.lowWarned = true
-                    self.emit("low_hp", { ratio = r })
+                    self.emit("low_hp", { ratio = r, boss = self.boss and self.boss.name or nil,
+                        combat = self.combat and true or false })
                 elseif r >= 0.9 and self.lowWarned then
                     self.lowWarned = false
                     self.emit("recovered", { ratio = r })
@@ -167,11 +198,31 @@ function GS:update(ctx)
         self.emit("idle_long", { seconds = math.floor(now - self.idleSince) })
     end
 
+    -- 整活检测（摔、卡墙、绕圈、喝药、体力）。移动输入每 0.25 秒读一次，不是每帧。
+    local accel, stam, stamMax
+    if cfg.AnticsEnabled ~= false then
+        if not combat then
+            pcall(function() accel = U.vec(pawn.CharacterMovement:GetCurrentAcceleration()) end)
+        end
+        if self.attrFails < 20 and (cfg.StaminaAttr or "") ~= "" then
+            stam = readAttr(pawn, cfg.StaminaAttr)
+            stamMax = readAttr(pawn, cfg.MaxStaminaAttr)
+            if not stam then
+                self.attrFails = self.attrFails + 1
+                if self.attrFails == 20 then U.log("读不到体力属性 " .. tostring(cfg.StaminaAttr) .. "，体力提醒先关掉（属性名可能不对）") end
+            end
+        end
+        self.antics:update({ now = now, pos = pos, accel = accel, hp = self.hp, hpMax = self.hpMax,
+            dead = self.dead, combat = combat, boss = self.boss and self.boss.name or nil,
+            stamina = stam, staminaMax = stamMax })
+    end
+
     return {
         map = self.map, hp = self.hp, hpMax = self.hpMax, dead = self.dead, combat = self.combat,
         boss = self.boss and self.boss.name or nil,
         bossHp = self.boss and self.boss.hp or nil, bossHpMax = self.boss and self.boss.max or nil,
         deaths = self.deaths, pos = pos,
+        stamina = stam, staminaMax = stamMax,
         idleSeconds = math.floor(now - self.idleSince),
         sessionMinutes = math.floor((os.time() - self.sessionStart) / 60),
     }

@@ -62,7 +62,13 @@ EVENT_RULES = {
     "boss_gone": (8, 0.9, 30),
     "player_respawned": (3, 0.35, 60),
     "big_hit": (6, 0.45, 25),
-    "low_hp": (7, 0.7, 40),
+    "low_hp": (8, 0.8, 40),
+    "need_heal": (9, 1.0, 20),
+    "healed": (3, 0.45, 60),
+    "fell": (7, 0.85, 45),
+    "stuck": (5, 0.8, 150),
+    "wander": (6, 0.9, 420),
+    "low_stamina": (6, 0.6, 60),
     "recovered": (2, 0.25, 90),
     "map_changed": (5, 0.8, 60),
     "idle_long": (4, 0.9, 180),
@@ -72,6 +78,24 @@ EVENT_RULES = {
     "session_end": (10, 1.0, 0),
     "long_session": (6, 1.0, 0),
 }
+
+
+# 紧急提醒：不等 AI 想，直接念人设里写好的短句（[quick_lines]），零延迟
+URGENT_EVENTS = {"need_heal", "low_hp", "low_stamina"}
+ANTICS_EVENTS = {"fell", "stuck", "wander"}
+# 在同一个 Boss 手里死到这几次时，自动查一下打法、递一句关键技巧
+AUTO_TIP_DEATHS = (3, 6, 10)
+
+
+def roast_rule(level: float) -> str:
+    """毒舌程度 0~1 → 给 AI 的一句话说明"""
+    if level < 0.25:
+        return "【吐槽力度】温柔模式：以鼓励和陪伴为主，几乎不损人，玩家失误时先安慰。\n"
+    if level < 0.55:
+        return "【吐槽力度】适中：轻轻调侃一下就收，多夸少损。\n"
+    if level < 0.8:
+        return ""
+    return "【吐槽力度】毒舌模式：吐槽更狠更夸张、梗更多，但只损操作不损人，玩家连死很多次时仍要转为打气。\n"
 
 
 class Memory:
@@ -105,6 +129,11 @@ class Brain:
         self.banter_on = bool(cfg["banter"].get("enabled", True))
         self.chattiness = float(cfg["banter"].get("chattiness", 0.6))
         self.min_gap = float(cfg["banter"].get("min_gap_seconds", 18))
+        self.roast = float(cfg["banter"].get("roast", 0.7))
+        self.quick_urgent = bool(cfg["banter"].get("quick_urgent", True))
+        self.auto_tips = bool(cfg["banter"].get("auto_tips", True))
+        self.antics_on = bool(cfg["banter"].get("antics", True))
+        self._urgent_last = 0.0
         self._jobs: queue.PriorityQueue = queue.PriorityQueue()
         self._counter = 0
         self._cancel = 0
@@ -133,6 +162,10 @@ class Brain:
         rule = EVENT_RULES.get(kind)
         if not rule or not self.banter_on:
             return
+        if kind in ANTICS_EVENTS and not self.antics_on:
+            return
+        if kind in URGENT_EVENTS and self._quick_line(ev):
+            return
         prio, prob, cooldown = rule
         now = time.time()
         if now - self._last_event.get(kind, 0) < cooldown:
@@ -146,6 +179,31 @@ class Brain:
                 return
         self._last_event[kind] = now
         self._push(10 - prio, ("event", ev))
+
+    def _quick_line(self, ev: dict) -> bool:
+        """残血、该喝药这种事，等 AI 想好一两秒就晚了：直接念人设里写好的短句。"""
+        kind = ev.get("type", "")
+        if not self.quick_urgent:
+            return False
+        if kind == "low_hp" and not ev.get("combat") and not ev.get("boss"):
+            return False  # 不在打架时残血不急，交给 AI 慢慢说
+        lines = self.persona.get("quick_lines", kind, default=None) or []
+        if not lines:
+            return False
+        now = time.time()
+        if now - self._last_event.get(kind, 0) < EVENT_RULES[kind][2] or now - self._urgent_last < 6:
+            return True  # 刚喊过，别连着喊
+        self._last_event[kind] = self._urgent_last = now
+        line = random.choice(lines)
+        m = TAG_RE.match(line)
+        emote = EMOTE_TAGS[m.group(1)] if m else "excited"
+        line = line[m.end():] if m else line
+        if self.speaker.busy:
+            self.interrupt()  # 正在闲聊就打断，先喊救命
+        self.speaker.say(line, emote)
+        self._last_spoke = now
+        self.history.append({"role": "assistant", "content": line})
+        return True
 
     # ------------------------------------------------------------ Boss 挑战档案
     def _boss_log(self, kind: str, ev: dict):
@@ -278,6 +336,7 @@ class Brain:
             f"【游戏实时状态】{self._game_context()}\n{map_hint}"
             f"【长期记忆】玩家累计死亡 {mem.get('total_deaths', 0)} 次；打过的 Boss：{bosses}；关于玩家：{facts}\n"
             f"【Boss 挑战档案】{boss_lines}\n"
+            f"{roast_rule(self.roast)}"
             f"{extra}"
         )
 
@@ -442,10 +501,22 @@ class Brain:
             desc = tmpl
         if kind == "player_died" and ev.get("boss") and ev.get("bossHpRatio") is not None:
             desc += f"（死在 Boss {ev['boss']} 手里，Boss 还剩 {100 * ev['bossHpRatio']:.0f}% 血）"
+        if kind == "player_died" and ev.get("cause") == "fall":
+            desc += "（是从高处摔死的，不是被打死的）"
         desc += self.boss_note(kind, ev)
-        msgs = [{"role": "system", "content": self._system()},
+        extra = ""
+        rec = ev.get("_rec") or {}
+        if (kind == "player_died" and self.auto_tips and ev.get("boss")
+                and rec.get("deaths") in AUTO_TIP_DEATHS and not rec.get("beaten_at")):
+            ref, ok = self._lookup_scored(f"{ev['boss']} 打法 技巧")
+            if ok:
+                extra = ("【攻略资料，只能用这里的内容】\n" + ref[:1200] +
+                         "\n大侠在这个 Boss 手里死了好几次了：先用一句话安慰或调侃，再从资料里挑一个最关键的技巧告诉他。不准编资料里没有的。\n")
+        msgs = [{"role": "system", "content": self._system(extra)},
                 *list(self.history)[-4:],
-                {"role": "user", "content": f"[游戏事件，不是玩家说的话] {desc}\n用你的风格说一句（二十五字以内）。"}]
-        answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=120), cancel_id, "event")
+                {"role": "user", "content": f"[游戏事件，不是玩家说的话] {desc}\n" +
+                 ("用你的风格说两三句（八十字以内）。" if extra else "用你的风格说一句（二十五字以内）。")}]
+        answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=260 if extra else 120), cancel_id,
+                                    "guide" if extra else "event")
         if answer:
             self.history.append({"role": "assistant", "content": answer})

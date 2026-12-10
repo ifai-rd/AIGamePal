@@ -90,6 +90,22 @@ return {
     BigHitRatio = 0.22,         -- 单次掉血超过最大血量的这个比例 = “被打懵了”
     IdleChatSeconds = 75,       -- 发呆多久触发闲聊事件
 
+    ---------------------------------------------------------------- 整活提醒（摔、卡墙、绕圈、喝药、体力）
+    AnticsEnabled = true,
+    HealNagSeconds = 5,         -- 残血超过这么多秒还没回血 → 催你喝药
+    HealJumpRatio = 0.15,       -- 一下子回了这么多血 = 喝药了
+    FallHeight = 1200,          -- 掉下去超过 12 米算“摔了”（单位厘米）
+    StuckSeconds = 4,           -- 推着摇杆却原地不动这么久 = 撞墙了
+    StuckGapSeconds = 150,
+    WanderWindowSeconds = 150,  -- 这么长时间里（不打架）……
+    WanderPathCm = 6000,        -- ……跑了 60 米以上……
+    WanderNetCm = 1500,         -- ……结果离起点不到 15 米 = 在绕圈，像迷路
+    WanderGapSeconds = 420,
+    -- 体力属性名：游戏里没确认过，读不到会自动关掉。Ctrl+Shift+F10 诊断会把属性名列进日志，照着填。
+    StaminaAttr = "Stamina",
+    MaxStaminaAttr = "MaxStamina",
+    LowStaminaRatio = 0.12,
+
     ---------------------------------------------------------------- 快捷键（UE4SS 键名）
     KeyToggle = "F10",          -- 显示/隐藏
     KeyCycleMode = "F10",       -- 配合 Ctrl：切换右肩/左肩/头顶
