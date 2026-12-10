@@ -12,19 +12,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: 安装依赖
-        run: pip install lupa numpy httpx
-      - name: 游戏内 mod（Lua）
-        run: |
-          python tests/test_lua.py
-          python tests/test_main_mock.py
-          python tests/test_livecfg.py
-          cd tests && python test_gaits.py
-      - name: 游戏 ↔ 陪伴程序 通信
-        run: python tests/test_cross.py
-      - name: 陪伴程序端到端（模拟大模型）
-        run: |
-          python tests/test_companion.py
-          python tests/test_tts_local.py
-          python tests/test_boss_log.py
-          python tests/test_config_robust.py
-          python tests/test_fun_events.py
+        run: pip install -r tests/requirements-ci.txt
+      - name: 全部测试（tests/test_*.py 自动发现）
+        run: python tests/run_all.py
