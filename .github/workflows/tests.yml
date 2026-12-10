@@ -1,0 +1,24 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安装依赖
+        run: pip install lupa numpy httpx
+      - name: 游戏内 mod（Lua）
+        run: |
+          python tests/test_lua.py
+          python tests/test_main_mock.py
+          python tests/test_livecfg.py
+      - name: 游戏 ↔ 陪伴程序 通信
+        run: python tests/test_cross.py
+      - name: 陪伴程序端到端（模拟大模型）
+        run: python tests/test_companion.py

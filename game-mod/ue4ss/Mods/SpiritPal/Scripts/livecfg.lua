@@ -1,0 +1,94 @@
+-- 实时设置：每 2 秒读一次 runtime/settings.txt（由“灵伴设置”页面写入），内容变了就立即生效，不用重进游戏。
+-- 文件格式：每行 "键\t值"，# 开头为注释。只接受下面白名单里的键，其它一律忽略。
+-- 没有这个文件时完全使用 config.lua 的默认值。
+local U = require("util")
+
+local M = {}
+
+local NUM = {
+    Scale = { 0.4, 2.5 }, SideOffset = { 20, 200 }, HeightOffset = { 20, 220 }, BackOffset = { -60, 120 },
+    LightIntensity = { 0, 5000 }, LightRadius = { 50, 800 }, BubbleFontSize = { 12, 40 },
+    WingAmplitude = { 0.3, 1.8 }, IdleOrbitRadius = { 40, 250 },
+}
+local BOOL = { ShowBubble = true, ShowNameTag = true, HideInCombat = true }
+local COLOR = { BodyColor = "body", WingColor = "wing", AccentColor = "accent", HairColor = "hair" }
+local STR = { Mode = true, NameTag = true, CombatBehavior = true }
+
+local function parseColor(s)
+    local r, g, b = (s or ""):match("^%s*([%d%.]+)%s*,%s*([%d%.]+)%s*,%s*([%d%.]+)")
+    r, g, b = tonumber(r), tonumber(g), tonumber(b)
+    if not (r and g and b) then return nil end
+    local function c(x) return math.max(0, math.min(1, x)) end
+    return { R = c(r), G = c(g), B = c(b) }
+end
+
+local function readFile(path)
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local s = f:read("*a")
+    f:close()
+    return s
+end
+
+-- 把一份设置应用到 cfg 和正在运行的精灵上。返回实际生效的键数。
+function M.apply(text, cfg, S)
+    local n, colors = 0, {}
+    for line in (text or ""):gmatch("[^\r\n]+") do
+        local k, v = line:match("^%s*([%w_]+)%s*\t%s*(.-)%s*$")
+        if k and not line:match("^%s*#") then
+            if NUM[k] then
+                local x = tonumber(v)
+                if x then
+                    x = math.max(NUM[k][1], math.min(NUM[k][2], x))
+                    if cfg[k] ~= x then
+                        cfg[k] = x
+                        if k == "Scale" then S.scaleSet = false end
+                    end
+                    n = n + 1
+                end
+            elseif BOOL[k] then
+                cfg[k] = (v == "1" or v == "true")
+                n = n + 1
+            elseif COLOR[k] then
+                local c = parseColor(v)
+                if c then cfg[k] = c; colors[COLOR[k]] = c; n = n + 1 end
+            elseif k == "LightColor" then
+                local c = parseColor(v)
+                if c then
+                    cfg.LightColor = { R = c.R * 255, G = c.G * 255, B = c.B * 255 }
+                    if S.body and U.valid(S.body.light) then
+                        U.ok(S.body.light, "SetLightColor", { R = c.R, G = c.G, B = c.B, A = 1 }, true)
+                    end
+                    n = n + 1
+                end
+            elseif STR[k] and v ~= "" then
+                cfg[k] = v
+                if k == "Mode" and S.follow then S.follow:setMode(v) end
+                if k == "CombatBehavior" then cfg.HideInCombat = (v == "hide") end
+                n = n + 1
+            end
+        end
+    end
+    if next(colors) and S.body and S.body.setColors and S.body:alive() then
+        S.body:setColors(colors)
+    end
+    -- 颜色要在精灵重新生成时也用上
+    if next(colors) and S.body then
+        S.body.colors = S.body.colors or {}
+        for key, c in pairs(colors) do S.body.colors[key] = c end
+    end
+    return n
+end
+
+-- 每帧调用，内部限流到每 2 秒读一次文件
+function M.poll(S, cfg, runtime, now)
+    if now < (S.nextLiveCfg or 0) then return end
+    S.nextLiveCfg = now + 2
+    local text = readFile(runtime .. "/settings.txt")
+    if text == nil or text == S.liveCfgText then return end
+    S.liveCfgText = text
+    local ok, n = pcall(M.apply, text, cfg, S)
+    if ok then U.log("实时设置已更新（" .. tostring(n) .. " 项）") else U.warn("livecfg", n) end
+end
+
+return M

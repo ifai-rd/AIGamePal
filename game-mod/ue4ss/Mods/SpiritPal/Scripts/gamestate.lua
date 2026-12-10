@@ -1,0 +1,180 @@
+-- 读取游戏状态并识别“值得吐槽”的事件。全部只读，不修改游戏数据。
+-- 事件：map_changed / player_died / player_respawned / big_hit / low_hp / recovered /
+--       boss_appeared / boss_gone / combat_start / combat_end / idle_long / kill_streak(预留)
+local U = require("util")
+
+local GS = {}
+GS.__index = GS
+
+function GS.new(cfg, emit)
+    return setmetatable({
+        cfg = cfg, emit = emit,
+        map = nil, hp = nil, hpMax = nil, dead = false, lowWarned = false,
+        lastHitAt = -1e9, combat = false, boss = nil, bossHp = nil, bossHpMax = nil,
+        idleSince = os.clock(), idleFired = false, lastPos = nil,
+        deaths = 0, bossesSeen = {}, sessionStart = os.time(),
+        nextBossScan = 0, lastSnapshot = {},
+    }, GS)
+end
+
+local function readHealth(pawn)
+    local hp, mx
+    pcall(function()
+        local a = pawn.AttributeSetBase
+        if U.valid(a) then
+            hp = U.num(a.Health.CurrentValue)
+            local okm, m = pcall(function() return a.MaxHealth.CurrentValue end)
+            if okm then mx = U.num(m) end
+        end
+    end)
+    return hp, mx
+end
+GS.readHealth = readHealth
+
+local function prettyName(actor)
+    local name
+    pcall(function()
+        local s = U.find("/Script/Engine.Default__KismetSystemLibrary")
+        if s then name = s:GetDisplayName(actor) end
+    end)
+    if type(name) ~= "string" or name == "" then
+        pcall(function() name = actor:GetFName():ToString() end)
+    end
+    name = tostring(name or "?")
+    name = name:gsub("^BP_", ""):gsub("_C_%d+$", ""):gsub("_C$", ""):gsub("_%d+$", "")
+    return name
+end
+
+-- 找当前显示中的 Boss 血条（游戏自己的 WB_BossHPBar），读出 Boss 名字和血量
+function GS:_scanBoss()
+    local found
+    local ok, list = pcall(FindAllOf, "WB_BossHPBar_C")
+    if ok and list then
+        for _, w in ipairs(list) do
+            pcall(function()
+                if found or not U.valid(w) then return end
+                if w:IsInViewport() ~= true then return end
+                local vis = w:GetVisibility()
+                if vis == 1 or vis == 2 then return end   -- Collapsed / Hidden
+                local ch = w.Character
+                if not U.valid(ch) then return end
+                local hp, mx = readHealth(ch)
+                found = { actor = ch, name = prettyName(ch), hp = hp, max = mx, key = U.addr(ch) }
+            end)
+        end
+    end
+    return found
+end
+
+function GS:update(ctx)
+    local now = os.clock()
+    local pawn, world = ctx.pawn, ctx.world
+    local cfg = self.cfg
+
+    -- 地图
+    local map
+    pcall(function() map = ctx.statics:GetCurrentLevelName(world, true) end)
+    if type(map) ~= "string" then map = U.str(map) end
+    if map and map ~= self.map then
+        local old = self.map
+        self.map = map
+        if old then self.emit("map_changed", { map = map, from = old }) end
+        self.boss = nil
+    end
+
+    -- 血量 / 死亡
+    local hp, mx = readHealth(pawn)
+    if hp then
+        local maxv = mx or self.hpMax or hp
+        if mx then self.hpMax = mx end
+        if self.hp then
+            local drop = self.hp - hp
+            if drop > 0 then
+                self.lastHitAt = now
+                if maxv > 0 and drop / maxv >= cfg.BigHitRatio and hp > 0 then
+                    self.emit("big_hit", { lost = math.floor(drop), hp = math.floor(hp), max = math.floor(maxv) })
+                end
+            end
+            if hp <= 0 and not self.dead then
+                self.dead = true
+                self.deaths = self.deaths + 1
+                self.emit("player_died", { deaths = self.deaths, boss = self.boss and self.boss.name or nil,
+                    bossHpRatio = (self.boss and self.boss.hp and self.boss.max and self.boss.max > 0) and (self.boss.hp / self.boss.max) or nil })
+            elseif hp > 0 and self.dead then
+                self.dead = false
+                self.lowWarned = false
+                self.emit("player_respawned", { deaths = self.deaths })
+            end
+            if maxv > 0 and hp > 0 then
+                local r = hp / maxv
+                if r <= cfg.LowHpRatio and not self.lowWarned then
+                    self.lowWarned = true
+                    self.emit("low_hp", { ratio = r })
+                elseif r >= 0.9 and self.lowWarned then
+                    self.lowWarned = false
+                    self.emit("recovered", { ratio = r })
+                end
+            end
+        end
+        self.hp = hp
+    end
+
+    -- Boss（每 0.5 秒扫一次）
+    if now >= self.nextBossScan then
+        self.nextBossScan = now + 0.5
+        local b = self:_scanBoss()
+        if b and (not self.boss or self.boss.key ~= b.key) then
+            local first = not self.bossesSeen[b.name]
+            self.bossesSeen[b.name] = (self.bossesSeen[b.name] or 0) + 1
+            self.emit("boss_appeared", { boss = b.name, firstTime = first, hp = b.hp, max = b.max })
+        elseif not b and self.boss then
+            local last = self.boss
+            local beaten = (last.hp ~= nil and last.hp <= 0) or (not self.dead and last.max and last.hp and last.hp / last.max < 0.08)
+            self.emit("boss_gone", { boss = last.name, likelyDefeated = beaten and true or false, playerDead = self.dead })
+        end
+        if b then
+            self.boss = b
+        else
+            self.boss = nil
+        end
+    elseif self.boss and U.valid(self.boss.actor) then
+        local h, m = readHealth(self.boss.actor)
+        if h then self.boss.hp = h end
+        if m then self.boss.max = m end
+    end
+
+    -- 战斗状态：最近 8 秒挨过打，或者 Boss 血条在显示
+    local combat = (now - self.lastHitAt < 8) or self.boss ~= nil
+    if combat ~= self.combat then
+        self.combat = combat
+        self.emit(combat and "combat_start" or "combat_end", { boss = self.boss and self.boss.name or nil })
+    end
+
+    -- 发呆
+    local pos = U.vec(pawn:K2_GetActorLocation())
+    if pos and self.lastPos then
+        local d = math.abs(pos.X - self.lastPos.X) + math.abs(pos.Y - self.lastPos.Y) + math.abs(pos.Z - self.lastPos.Z)
+        if d > 30 or combat then
+            self.idleSince = now
+            self.idleFired = false
+            self.lastPos = pos
+        end
+    elseif pos then
+        self.lastPos = pos
+    end
+    if not self.idleFired and now - self.idleSince > cfg.IdleChatSeconds then
+        self.idleFired = true
+        self.emit("idle_long", { seconds = math.floor(now - self.idleSince) })
+    end
+
+    return {
+        map = self.map, hp = self.hp, hpMax = self.hpMax, dead = self.dead, combat = self.combat,
+        boss = self.boss and self.boss.name or nil,
+        bossHp = self.boss and self.boss.hp or nil, bossHpMax = self.boss and self.boss.max or nil,
+        deaths = self.deaths, pos = pos,
+        idleSeconds = math.floor(now - self.idleSince),
+        sessionMinutes = math.floor((os.time() - self.sessionStart) / 60),
+    }
+end
+
+return GS

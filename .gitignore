@@ -1,0 +1,9 @@
+__pycache__/
+.venv/
+companion/spiritpal.log
+companion/memory_*.json
+companion/config.local.toml
+game-mod/ue4ss/Mods/SpiritPal/runtime/*
+!game-mod/ue4ss/Mods/SpiritPal/runtime/.keep
+companion/personas/*/persona.local.toml
+*.tmp

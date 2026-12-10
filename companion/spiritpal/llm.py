@@ -1,0 +1,149 @@
+"""本地大模型客户端：Ollama 原生接口，或任何 OpenAI 兼容的本地服务。支持流式输出和工具调用。"""
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass, field
+from typing import Iterator
+
+import httpx
+
+log = logging.getLogger("spiritpal.llm")
+
+
+@dataclass
+class Chunk:
+    text: str = ""
+    tool_calls: list = field(default_factory=list)  # [{"name":..., "arguments": {...}}]
+    done: bool = False
+
+
+class LLM:
+    def __init__(self, cfg: dict):
+        self.provider = cfg.get("provider", "ollama")
+        self.base = cfg.get("base_url", "http://127.0.0.1:11434").rstrip("/")
+        self.model = cfg.get("model", "qwen3:8b")
+        self.temperature = float(cfg.get("temperature", 0.8))
+        self.think = bool(cfg.get("think", False))
+        self.api_key = cfg.get("api_key", "")
+        self.num_ctx = int(cfg.get("num_ctx", 8192))
+        self.client = httpx.Client(timeout=httpx.Timeout(120, connect=5))
+        self.tools_supported = True
+
+    def check(self) -> str | None:
+        """返回 None 表示正常，否则返回给人看的错误说明。"""
+        try:
+            if self.provider == "ollama":
+                r = self.client.get(f"{self.base}/api/tags")
+                r.raise_for_status()
+                names = [m.get("name", "") for m in r.json().get("models", [])]
+                if not any(n == self.model or n.split(":")[0] == self.model for n in names):
+                    return f"Ollama 里没有模型 {self.model}，请先运行：ollama pull {self.model}"
+            else:
+                self.client.get(f"{self.base}/models", headers=self._headers()).raise_for_status()
+        except httpx.HTTPError as e:
+            return f"连不上本地大模型服务 {self.base}（{e.__class__.__name__}）。请先启动 Ollama。"
+        return None
+
+    def _headers(self):
+        return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+
+    def stream(self, messages: list[dict], tools: list[dict] | None = None,
+               max_tokens: int = 400) -> Iterator[Chunk]:
+        if tools and not self.tools_supported:
+            tools = None
+        try:
+            if self.provider == "ollama":
+                yield from self._ollama(messages, tools, max_tokens)
+            else:
+                yield from self._openai(messages, tools, max_tokens)
+        except httpx.HTTPStatusError as e:
+            body = e.response.text[:300] if e.response is not None else ""
+            if tools and ("tool" in body.lower() or e.response.status_code == 400):
+                # 模型不支持工具调用：关掉工具重试
+                log.info("模型不支持工具调用，改用关键词触发攻略搜索")
+                self.tools_supported = False
+                yield from self.stream(messages, None, max_tokens)
+                return
+            raise
+
+    def complete(self, messages: list[dict], max_tokens: int = 400) -> str:
+        return "".join(c.text for c in self.stream(messages, None, max_tokens))
+
+    # ---------------------------------------------------------------- Ollama
+    def _ollama(self, messages, tools, max_tokens):
+        body = {
+            "model": self.model, "messages": messages, "stream": True,
+            "options": {"temperature": self.temperature, "num_predict": max_tokens, "num_ctx": self.num_ctx},
+            "keep_alive": "30m",
+        }
+        if not self.think:
+            body["think"] = False
+        if tools:
+            body["tools"] = tools
+        with self.client.stream("POST", f"{self.base}/api/chat", json=body) as r:
+            if r.status_code >= 400:
+                r.read()
+                if not self.think and "think" in r.text.lower():
+                    # 老版本 Ollama 不认识 think 参数
+                    self.think = True
+                    yield from self._ollama(messages, tools, max_tokens)
+                    return
+                r.raise_for_status()
+            for line in r.iter_lines():
+                if not line:
+                    continue
+                d = json.loads(line)
+                msg = d.get("message") or {}
+                calls = []
+                for tc in msg.get("tool_calls") or []:
+                    fn = tc.get("function", {})
+                    args = fn.get("arguments") or {}
+                    if isinstance(args, str):
+                        try:
+                            args = json.loads(args)
+                        except ValueError:
+                            args = {"query": args}
+                    calls.append({"name": fn.get("name"), "arguments": args})
+                yield Chunk(text=msg.get("content", "") or "", tool_calls=calls, done=d.get("done", False))
+
+    # ---------------------------------------------------------------- OpenAI 兼容
+    def _openai(self, messages, tools, max_tokens):
+        body = {"model": self.model, "messages": messages, "stream": True,
+                "temperature": self.temperature, "max_tokens": max_tokens}
+        if tools:
+            body["tools"] = tools
+        pending: dict[int, dict] = {}
+        with self.client.stream("POST", f"{self.base}/chat/completions", json=body, headers=self._headers()) as r:
+            r.raise_for_status()
+            for line in r.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                d = json.loads(data)
+                ch = (d.get("choices") or [{}])[0]
+                delta = ch.get("delta") or {}
+                for tc in delta.get("tool_calls") or []:
+                    slot = pending.setdefault(tc.get("index", 0), {"name": "", "args": ""})
+                    fn = tc.get("function") or {}
+                    slot["name"] += fn.get("name") or ""
+                    slot["args"] += fn.get("arguments") or ""
+                if delta.get("content"):
+                    yield Chunk(text=delta["content"])
+        calls = []
+        for slot in pending.values():
+            try:
+                args = json.loads(slot["args"] or "{}")
+            except ValueError:
+                args = {"query": slot["args"]}
+            calls.append({"name": slot["name"], "arguments": args})
+        yield Chunk(tool_calls=calls, done=True)
+
+
+def strip_think(text: str) -> str:
+    """去掉推理模型的 <think>…</think>。"""
+    import re
+
+    return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()

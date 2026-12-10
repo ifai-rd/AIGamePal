@@ -1,0 +1,113 @@
+# SpiritPal 灵伴 · 桌面陪伴程序配置
+# 改完重启程序生效。路径可以用正斜杠 /。
+
+[game]
+# 游戏根目录（里面有 platform/ 和 ProjectPBZ/ 的那个 PBZ 文件夹）。留空 = 自动在 Steam 库里找。
+game_dir = ""
+# 也可以直接指定 mod 的 runtime 目录（优先级最高），例如：
+# runtime_dir = "D:/SteamLibrary/steamapps/common/PBZ/platform/steam/ue4ss/Mods/SpiritPal/runtime"
+runtime_dir = ""
+
+[persona]
+# 角色文件夹名（personas/ 下）。想换角色就复制一份 personas/ayin 改改，再把这里换成新文件夹名。
+name = "ayin"
+
+[hotkeys]
+# 按住说话。可用：单个字符（如 "`"、"v"）或 pynput 键名（如 "caps_lock"、"f9"、"alt_r"），
+# 鼠标侧键写 "mouse_x1" / "mouse_x2"。
+push_to_talk = "`"
+# 打字聊天（弹出输入框）
+type_chat = "ctrl+alt+t"
+# 闭嘴/打断当前说话
+stop_talking = "ctrl+alt+s"
+# 主动吐槽开关
+toggle_banter = "ctrl+alt+b"
+
+[stt]
+# 本地语音识别引擎：
+#   sensevoice（默认）：阿里 SenseVoice Small，中文短句识别快且准（10 秒语音约 70ms），还能听出你的语气，CPU 就够
+#   whisper：faster-whisper，备用
+engine = "sensevoice"
+# Whisper 模型：tiny / base / small / medium / large-v3-turbo
+whisper_model = "small"
+# cpu / cuda。玩游戏时建议 cpu，把显卡留给游戏和大模型。
+device = "cpu"
+compute_type = "int8"
+language = "zh"
+# 麦克风设备名的一部分，留空 = 系统默认
+input_device = ""
+
+[llm]
+# ollama（默认）或 openai（兼容 OpenAI 接口的本地服务：LM Studio、llama.cpp server、vLLM 等）
+provider = "ollama"
+base_url = "http://127.0.0.1:11434"
+# 默认 qwen3.5:4b：和游戏（4K 下约占 5.7GB 显存）一起跑最稳。显存 16GB 以上或开了 DLSS 可换 qwen3.5:9b（人设效果更好）
+model = "qwen3.5:4b"
+# 上下文长度，越大越占显存。陪聊 8192 足够
+num_ctx = 8192
+temperature = 0.85
+# 对推理模型关闭思考，回答更快
+think = false
+# openai 兼容服务需要的话填
+api_key = ""
+max_history_turns = 12
+
+[tts]
+# kokoro（默认，CPU 跑，不抢显卡）/ qwen3tts（音质更好，用显卡）/ piper / sapi（Windows 自带）/ gptsovits / none
+engine = "kokoro"
+# 输出设备名的一部分，留空 = 系统默认
+output_device = ""
+volume = 1.0
+
+[tts.kokoro]
+repo_id = "hexgrad/Kokoro-82M-v1.1-zh"
+device = "cpu"
+
+[tts.qwen3tts]
+model = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+device = "cuda:0"
+
+[tts.piper]
+# 下载 Piper 中文模型（.onnx + .onnx.json）后填路径
+model_path = ""
+
+[tts.sapi]
+# 系统语音名字的一部分，例如 "Huihui"、"Xiaoxiao"
+voice = "Huihui"
+rate = 1
+
+[tts.gptsovits]
+# GPT-SoVITS api_v2 的地址。只用你有权使用的声音素材训练/参考。
+url = "http://127.0.0.1:9880/tts"
+ref_audio_path = ""
+prompt_text = ""
+prompt_lang = "zh"
+
+[guides]
+# 本地攻略库：把 .md / .txt 攻略放进 companion/guides/ 文件夹
+local_dir = "guides"
+# 联网搜攻略（只把搜索关键词发给搜索引擎，AI 仍在本地跑）。不想联网就设为 false。
+web_search = true
+web_results = 4
+# 搜索引擎（国内网络建议 bing；可写多个用逗号分隔，auto = 自动挑）
+search_backend = "bing,auto"
+# 搜索时自动加的前缀
+query_prefix = "影之刃零"
+
+[banter]
+# 主动吐槽/闲聊
+enabled = true
+# 话痨程度 0~1。0 = 只在你说话时回答；1 = 一有事就叨叨
+chattiness = 0.6
+# 两次主动发言之间至少间隔（秒）
+min_gap_seconds = 18
+
+[overlay]
+# 桌面立绘悬浮窗（游戏用“无边框窗口”模式才能盖在游戏上面）
+enabled = true
+# 位置：right_bottom / left_bottom / right_top / left_top
+anchor = "right_bottom"
+size = 220
+margin_x = 40
+margin_y = 120
+opacity = 0.96
