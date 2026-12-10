@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCol
                                QVBoxLayout, QWidget)
 
 from .config import APP_DIR
+from .tts import kokoro_voices
 from .settings_store import GAME_DEFAULTS, PERSONA_DIR, SettingsStore
 
 # ---------------------------------------------------------------- 配色
@@ -133,7 +134,6 @@ PALETTES = {
     "幽冥": dict(body=[0.80, 0.78, 0.92], wing=[0.62, 0.40, 0.95], accent=[0.30, 0.05, 0.35], hair=[0.06, 0.03, 0.10], light=[0.70, 0.45, 1.00]),
 }
 
-KOKORO_FEMALE = [f"zf_{i:03d}" for i in range(1, 100)]
 QWEN_SPEAKERS = ["Vivian", "Serena", "Uncle_Fu", "Dylan", "Eric", "Ryan", "Aiden", "Ono_Anna", "Sohee"]
 
 
@@ -998,10 +998,10 @@ class SettingsWindow(QWidget):
         self.seg_tts.changed.connect(lambda k: (self._dirty(), self._voice_vis()))
         c.lay.addWidget(row("引擎", self.seg_tts, "Kokoro：默认，CPU 就能跑。Qwen3-TTS：更自然，但要占 2~4GB 显存，显卡紧张时别开。"))
         self.cb_kokoro = QComboBox()
-        self.cb_kokoro.setEditable(True)
-        self.cb_kokoro.addItems(KOKORO_FEMALE)
+        self.cb_kokoro.setEditable(False)  # 只能选列表里有的，手填不存在的音色会卡住
+        self.cb_kokoro.addItems(kokoro_voices())
         self.cb_kokoro.currentTextChanged.connect(lambda _: self._dirty_if_user())
-        self.row_kokoro = row("Kokoro 音色", self.cb_kokoro, "zf_001 ~ zf_099 都是中文女声，挑一个最像她的")
+        self.row_kokoro = row("Kokoro 音色", self.cb_kokoro, "中文女声，编号不连续（比如没有 zf_020），只能从列表里挑")
         c.lay.addWidget(self.row_kokoro)
         self.cb_qwen = QComboBox()
         self.cb_qwen.setEditable(True)
