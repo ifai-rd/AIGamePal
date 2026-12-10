@@ -90,8 +90,7 @@ def test_rename_flows_into_prompts():
     b, spoken = make_brain(persona, llm)
     sysmsg = b._system()
     assert "阿杰" in sysmsg and "大侠" not in sysmsg, "人设里写死的“大侠”要换成新称呼"
-    b.game_event({"type": "player_died", "deaths": 3})
-    wait(llm.msgs, 1)
+    b._react({"type": "player_died", "deaths": 3})   # 直接走反应流程，不受随机概率影响
     ev = llm.msgs[-1][-1]["content"]
     assert "大侠" not in ev, ev
     print("rename OK")
@@ -121,7 +120,11 @@ def test_hot_reload():
     cfg["banter"]["roast"] = 0.1
     cfg["banter"]["off"] = ["fell"]
     cat = load_persona("maozhu")
+    b.memory.data["total_deaths"] = 37
+    b.memory.data["facts"] = ["玩家喜欢双刀"]
     b.reload(cfg, cat)
+    assert b.memory.data["total_deaths"] == 37, "换角色后死亡数要带过去"
+    assert not b.memory.data.get("facts"), "记住的事属于原来的角色"
     assert b.persona.key == "maozhu" and b.roast == 0.1 and "fell" in b.off
     assert "memory_maozhu.json" in str(b.memory.path)
     assert "本喵" in b._system()

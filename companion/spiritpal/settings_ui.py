@@ -1219,6 +1219,9 @@ class SettingsWindow(QWidget):
         self.store.save_persona_local(self.pkey, self.plocal)
         key = self.store.create_persona(self.pkey, "新角色")
         self._switch_persona(key)
+        self._loading = True
+        self.f_greet.setText("")      # 开场白从默认那句开始，别沿用上个角色的
+        self._loading = False
         if starter:
             st = STARTERS[starter]
             self._loading = True

@@ -171,8 +171,11 @@ class SettingsStore:
         # 把来源角色改过的内容也带上，并改名
         merged, _ = SettingsStore.load_persona_data(from_key)
         merged = copy.deepcopy(merged)
-        merged["name"] = name
+        # 原文件保留来源角色的名字和称呼，新名字写进 local：
+        # 这样人设、事件提示里写死的“阿萤”“本萤”会被自动换成新角色的名字和自称
+        merged.pop("prompt_from_traits", None)
         _atomic_write(dst / "persona.toml", dump_toml(merged))
+        _atomic_write(dst / "persona.local.toml", dump_toml({"name": name}))
         return key
 
     # ---- 游戏内实时设置

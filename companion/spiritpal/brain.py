@@ -1,6 +1,7 @@
 """陪伴“大脑”：管对话、记忆、游戏事件吐槽、找攻略。"""
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import queue
@@ -170,7 +171,13 @@ class Brain:
     def reload(self, cfg: dict, persona) -> None:
         """设置页保存后热更新：换角色、改性格、改称呼、改提醒开关，下一句话就生效，不用重启。"""
         if persona.key != self.persona.key:
+            old = self.memory.data
             self.memory = Memory(self.app_dir / f"memory_{persona.key}.json")
+            # 死了几次、Boss 档案是玩家自己的事，换个角色也该知道；“记住的事”属于各自的角色，不带过去
+            for k in ("total_deaths", "bosses", "boss_log"):
+                if not self.memory.data.get(k) and old.get(k):
+                    self.memory.data[k] = copy.deepcopy(old[k])
+            self.memory.save()
             self.history.clear()
         self.cfg, self.persona = cfg, persona
         b = cfg["banter"]
