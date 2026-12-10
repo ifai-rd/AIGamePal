@@ -213,14 +213,15 @@ ollama pull qwen3.5:4b    ← 显存紧张或游戏卡顿时用，约 3.3GB
 
 ## 当前状态（请先看）
 
-- 这个版本**还没有在真实游戏里跑过**：我这边没有游戏环境。游戏内 mod 是按照社区已经实测可用的 UE4SS 接口写法写的（生成 Actor、挂组件、屏幕字幕、读血量和 Boss 血条），并在模拟环境里把生成、跟随、字幕、指令、状态导出整条链路都测过了。第一次进游戏如果哪里不对，把 `spiritpal.log` 和 `UE4SS.log` 发我，我来修。
+- 已在真机上跑通（Windows 11 + 4K，游戏 UE5.7.4 + UE4SS）：阿萤能生成、跟随、四种飞行姿态、战斗时让开视野、显示字幕，语音对话和吐槽都实测可用。遇到问题请把 `spiritpal.log` 和 `UE4SS.log` 发到 Issues。
+- 实测资源占用：默认模型 qwen3.5:4b 约占 3.8GB 显存、首字约 0.35 秒；语音识别和合成都在 CPU 上，不占显卡。
 - 陪伴程序的对话、找攻略、事件吐槽、和游戏通信这几部分有自动化测试（用模拟的大模型）；真实的 SenseVoice / Kokoro / Ollama 需要在你电脑上第一次运行时下载模型。
 - 血量和 Boss 识别依赖游戏内部字段（`AttributeSetBase.Health`、`WB_BossHPBar`），游戏大版本更新后可能需要调整。
 - 地图名目前是游戏内部代号，可以在 `persona.toml` 的 `[map_names]` 里自己补中文名。
 
 ## 技术说明
 
-- 游戏内：UE4SS Lua。用 `GameplayStatics.BeginDeferredActorSpawnFromClass` 生成无碰撞的 `StaticMeshActor`，`AddComponentByClass` 挂引擎基础形状、点光源和可选 Niagara；跟随用临界阻尼弹簧（帧率无关，30 和 144 帧下轨迹基本一致）+ 镜头相对锚点 + 待机 8 字巡游；字幕用 `GameViewportSubsystem` 挂一个不接收输入的 `CanvasPanel`，字体借用游戏里正在显示中文的字体。
+- 游戏内：UE4SS Lua。用 `GameplayStatics.BeginDeferredActorSpawnFromClass` 生成无碰撞的 `StaticMeshActor`，`AddComponentByClass` 挂引擎基础形状、点光源和可选 Niagara；跟随用临界阻尼弹簧（帧率无关，30 和 144 帧下轨迹基本一致）+ 镜头相对锚点 + 待机椭圆巡游；字幕用 `GameViewportSubsystem` 挂一个不接收输入的 `CanvasPanel`，字体借用游戏里正在显示中文的字体。
 - 通信：`runtime/state.json`（状态快照）、`events.jsonl`（事件）、`inbox.txt` + `ack.txt`（指令，带 epoch 防重放）。只读写这几个固定文件。
 - 陪伴程序：SenseVoice Small（本地 STT，带情绪识别；faster-whisper 备用）→ Ollama / OpenAI 兼容接口（流式，按句子切分边生成边念）→ Kokoro v1.1-zh（本地 TTS，合成和播放双线程流水线）。攻略检索：本地中文 BM25 + 可选联网（ddgs）。
 - 测试：`tests/` 下有 Lua 模块测试、模拟 UE4SS 环境的整链路测试、Python↔Lua 通信测试、陪伴程序端到端测试。
