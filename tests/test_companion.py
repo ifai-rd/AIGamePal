@@ -114,6 +114,70 @@ def main():
     assert spoken == ["记下了记下了，第三次！"]
     assert "第 3 次死亡" in REQUESTS[-1]["messages"][-1]["content"]
 
+    # 紧急提醒：残血该喝药 → 直接喊人设里写好的短句，不问 AI
+    brain.min_gap = 0
+    n_req = len(REQUESTS)
+    spoken.clear()
+    brain.game_event({"type": "need_heal", "ratio": 0.12, "seconds": 6, "combat": True})
+    wait(1)
+    print("催喝药:", spoken)
+    quick = [l.split("】", 1)[-1] for l in persona.get("quick_lines", "need_heal")]
+    assert len(spoken) == 1 and spoken[0] in quick, spoken
+    assert len(REQUESTS) == n_req, "紧急提醒不该等 AI"
+    # 不在打架时残血不急：交给 AI 说
+    brain._urgent_last = 0
+    spoken.clear()
+    brain.game_event({"type": "low_hp", "ratio": 0.2, "percent": 20, "combat": False})
+    wait(1)
+    assert len(REQUESTS) == n_req + 1 and "血量只剩" in REQUESTS[-1]["messages"][-1]["content"]
+
+    # 走路吐槽：设置页关掉“摔落 / 撞墙 / 迷路”就不说；打开时摔下去会说
+    from spiritpal.brain import BANTER_GROUPS
+    brain.off = set(BANTER_GROUPS["clumsy"][2])
+    n_req = len(REQUESTS)
+    brain.game_event({"type": "fell", "meters": 20})
+    time.sleep(0.3)
+    assert len(REQUESTS) == n_req
+    brain.off = set()
+    brain.game_event({"type": "fell", "meters": 20})
+    wait(1); time.sleep(0.3)
+    assert "20 米" in REQUESTS[-1]["messages"][-1]["content"]
+
+    # 满血还喝药：一定吐槽（先等上一句说完）
+    time.sleep(1.0)
+    while sp.busy or not brain._jobs.empty(): time.sleep(0.05)
+    brain._last_event.clear(); brain._last_spoke = 0
+    n_req = len(REQUESTS)
+    brain.game_event({"type": "healed", "from": 85, "to": 100, "wasLow": False, "wasted": True})
+    t0 = time.time()
+    while len(REQUESTS) == n_req and time.time() - t0 < 10: time.sleep(0.05)
+    assert "八成血以上还喝药：是" in REQUESTS[-1]["messages"][-1]["content"], (len(REQUESTS) - n_req, REQUESTS[-1]["messages"][-1]["content"])
+    # 血快空：秒喊
+    brain._urgent_last = 0; brain._last_event.clear()
+    spoken.clear(); n_req = len(REQUESTS)
+    brain.game_event({"type": "critical_hp", "percent": 8, "combat": True})
+    wait(1)
+    assert len(spoken) == 1 and len(REQUESTS) == n_req, spoken
+
+    # 毒舌程度进提示词
+    brain.roast = 0.1
+    assert "温柔模式" in brain._system()
+    brain.roast = 0.95
+    assert "毒舌模式" in brain._system()
+
+    # 卡关递攻略：在同一个 Boss 手里死第 3 次，自动查打法
+    brain._last_event.clear()
+    brain.game_event({"type": "boss_appeared", "boss": "魔渊", "firstTime": True})
+    wait(1)
+    for i in range(3):
+        brain._last_event.clear(); brain._last_spoke = 0
+        spoken.clear()
+        brain.game_event({"type": "player_died", "deaths": 4 + i, "boss": "魔渊", "bossHpRatio": 0.5})
+        wait(1); time.sleep(0.3)
+    print("卡关递攻略:", spoken)
+    assert "二阶段跳劈往左闪" in REQUESTS[-1]["messages"][0]["content"]
+    assert any("左边闪" in x for x in spoken), spoken
+
     inbox = (rt / "inbox.txt").read_text(encoding="utf-8").splitlines()
     print("发给游戏的指令:", inbox[:6], "...共", len(inbox))
     assert inbox[0].startswith("#epoch") and any(l.startswith("say\t记下了") for l in inbox)
