@@ -1,0 +1,456 @@
+"""用 Blender 命令行精修 3D 模型（不用开界面），给 AI 助手一步步调用。
+
+    blender -b -P tools/blender_refine.py -- 输入 输出 [操作...]
+
+输入：.glb .gltf .obj .fbx .blend（.blend 用 `blender -b 文件.blend -P ... -- - 输出 ...`）
+输出：.glb（给“换模型”导入）/ .obj / .fbx（给 UE）；按扩展名决定。写 `-` 只看不存。
+
+操作按下面的固定顺序执行（和命令行里写的顺序无关）：
+  --up AXIS            原模型哪个轴朝上：y（默认，glTF 标准）/ z / -y / -z / x / -x。模型“躺着”就改这个
+  --yaw DEG            绕竖轴转多少度（正面朝向不对时用，90/180/270）
+  --clean              删重复点、删很小的碎块、补小洞、统一法线朝外
+  --keep-largest       只留最大的一块（AI 生成常带漂浮的碎片）
+  --smooth N           平滑 N 轮，去掉 AI 生成的坑坑洼洼（2~5 合适）
+  --faces N            减面到 N 个三角形以内
+  --cut NAME:条件       把满足条件的面拆成单独部件 NAME，可写多次。
+                       条件用归一化坐标（包围盒中心 0，边缘 ±1）：x 右 / y 前 / z 上，
+                       例：--cut "Wing_L:x<-0.45,z>-0.2"  --cut "Wing_R:x>0.45,z>-0.2"
+  --rename OLD=NEW     部件改名，可写多次（名字带 wing 和 L/R 的部件在游戏里会扇动）
+  --bake-colors        把贴图颜色烘到顶点色（运行时导入只认颜色，烘完能看到游戏里大概的样子）
+  --palette N          颜色合并成 N 种（运行时导入最多 8 种）
+  --color NAME=R,G,B   把某个部件整体改成一种颜色（0~1 或 0~255）
+  --tint R,G,B         全部颜色乘上这个颜色（整体偏暖/偏冷）
+  --size CM            最长边缩放到多少厘米（默认 30），并把底部中心放到原点
+  --info               打印部件、面数、尺寸、贴图/颜色情况（JSON，一行，以 INFO 开头）
+  --preview PNG        渲染正面、侧面、斜 45° 三张检查图：PNG_front.png / _side.png / _34.png
+
+例：AI 生成的猫，躺着、太细、带碎片，翅膀长在身体上：
+  blender -b -P tools/blender_refine.py -- cat.glb cat_fixed.glb --up z --keep-largest --smooth 2
+      --faces 20000 --cut "Wing_L:x<-0.5,z>0" --cut "Wing_R:x>0.5,z>0" --bake-colors --palette 8
+      --size 30 --info --preview check
+"""
+import json
+import math
+import sys
+from pathlib import Path
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+
+# ------------------------------------------------------------------ 参数
+argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+if len(argv) < 2:
+    sys.exit(__doc__)
+SRC, DST = argv[0], argv[1]
+OPT = {"cut": [], "rename": [], "color": []}
+i = 2
+while i < len(argv):
+    a = argv[i]
+    k = a.lstrip("-").replace("-", "_")
+    if a in ("--clean", "--keep-largest", "--bake-colors", "--info"):
+        OPT[k] = True
+        i += 1
+    elif k in ("cut", "rename", "color"):
+        OPT[k].append(argv[i + 1])
+        i += 2
+    else:
+        OPT[k] = argv[i + 1]
+        i += 2
+
+
+def say(*a):
+    print("[refine]", *a, flush=True)
+
+
+# ------------------------------------------------------------------ 导入
+if SRC != "-":
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    ext = SRC.rsplit(".", 1)[-1].lower()
+    imp = {"glb": bpy.ops.import_scene.gltf, "gltf": bpy.ops.import_scene.gltf, "obj": bpy.ops.wm.obj_import,
+           "fbx": bpy.ops.import_scene.fbx}.get(ext)
+    if not imp:
+        sys.exit(f"不认识的格式：{ext}（.pmx/.vrm 需要插件，换个模型或先转成 glb）")
+    imp(filepath=SRC)
+
+
+def meshes():
+    return [o for o in bpy.context.scene.objects if o.type == "MESH"]
+
+
+def select(objs, active=None):
+    bpy.ops.object.mode_set(mode="OBJECT") if bpy.context.object and bpy.context.object.mode != "OBJECT" else None
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = active or (objs[0] if objs else None)
+
+
+if not meshes():
+    sys.exit("模型里没有网格")
+
+# 删掉骨骼和动画：运行时导入不支持，UE 精致版另走一条路
+for o in list(bpy.context.scene.objects):
+    if o.type in ("ARMATURE", "EMPTY", "CAMERA", "LIGHT"):
+        for c in o.children:
+            c.parent = None
+for o in meshes():
+    for m in list(o.modifiers):
+        if m.type == "ARMATURE":
+            o.modifiers.remove(m)
+select(meshes())
+bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
+for o in list(bpy.context.scene.objects):
+    if o.type != "MESH":
+        bpy.data.objects.remove(o, do_unlink=True)
+select(meshes())
+bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+
+# ------------------------------------------------------------------ 朝上 / 朝向
+# Blender 里 Z 朝上；glTF 导入时已经把 Y 朝上转成了 Z 朝上。--up 说的是“原模型文件里”哪个轴朝上。
+UP_FIX = {  # 在 glTF 已转换的基础上再转多少（绕 X 轴）
+    "y": 0, "-y": 180, "z": -90, "-z": 90,
+}
+up = OPT.get("up", "y")
+if SRC.lower().endswith((".obj", ".fbx")) and up == "y":
+    pass  # obj/fbx 导入器同样按 Y 朝上转换
+rot = Matrix.Identity(4)
+if up in UP_FIX and UP_FIX[up]:
+    rot = Matrix.Rotation(math.radians(UP_FIX[up]), 4, "X")
+elif up in ("x", "-x"):
+    rot = Matrix.Rotation(math.radians(90 if up == "x" else -90), 4, "Y")
+if "yaw" in OPT:
+    rot = Matrix.Rotation(math.radians(float(OPT["yaw"])), 4, "Z") @ rot
+for o in meshes():
+    o.data.transform(rot)
+
+
+# ------------------------------------------------------------------ 合并身体（翅膀之类的命名部件保留）
+def is_named_part(name):
+    n = name.lower()
+    return "wing" in n
+
+
+body = [o for o in meshes() if not is_named_part(o.name)]
+if len(body) > 1:
+    select(body)
+    bpy.ops.object.join()
+if body:
+    bpy.context.view_layer.objects.active.name = "Body"
+
+
+def faces_total():
+    return sum(len(o.data.polygons) for o in meshes())
+
+
+# ------------------------------------------------------------------ 清理
+def bm_edit(o, fn):
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    fn(bm)
+    bm.to_mesh(o.data)
+    bm.free()
+    o.data.update()
+
+
+if OPT.get("clean") or OPT.get("keep_largest"):
+    for o in meshes():
+        def clean(bm):
+            bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+            # 找连通块
+            seen, parts = set(), []
+            for f in bm.faces:
+                if f.index in seen:
+                    continue
+                stack, comp = [f], []
+                seen.add(f.index)
+                while stack:
+                    g = stack.pop()
+                    comp.append(g)
+                    for e in g.edges:
+                        for h in e.link_faces:
+                            if h.index not in seen:
+                                seen.add(h.index)
+                                stack.append(h)
+                parts.append(comp)
+            parts.sort(key=len, reverse=True)
+            if parts:
+                drop = parts[1:] if OPT.get("keep_largest") else [p for p in parts if len(p) < 0.01 * len(bm.faces)]
+                dead = [f for p in drop for f in p]
+                if dead:
+                    bmesh.ops.delete(bm, geom=dead, context="FACES")
+                    say(f"{o.name}: 删掉 {len(drop)} 个碎块（{len(dead)} 面）")
+            if OPT.get("clean"):
+                edges = [e for e in bm.edges if e.is_boundary]
+                if edges:
+                    bmesh.ops.holes_fill(bm, edges=edges, sides=12)
+                bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm_edit(o, clean)
+
+if OPT.get("smooth"):
+    for o in meshes():
+        m = o.modifiers.new("smooth", "LAPLACIANSMOOTH")
+        m.iterations = int(OPT["smooth"])
+        m.lambda_factor = 0.4
+        m.use_volume_preserve = True
+        select([o])
+        bpy.ops.object.modifier_apply(modifier=m.name)
+
+if OPT.get("faces"):
+    target = int(OPT["faces"])
+    tri = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in meshes())
+    if tri > target:
+        for o in meshes():
+            m = o.modifiers.new("dec", "DECIMATE")
+            m.ratio = max(0.01, target / tri)
+            select([o])
+            bpy.ops.object.modifier_apply(modifier=m.name)
+        say(f"减面：{tri} → {sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in meshes())} 三角形")
+
+
+# ------------------------------------------------------------------ 拆部件
+def bbox(objs):
+    pts = np.array([o.matrix_world @ Vector(c) for o in objs for c in o.bound_box])
+    return pts.min(0), pts.max(0)
+
+
+def parse_cond(s):
+    conds = []
+    for part in s.split(","):
+        part = part.strip()
+        op = "<" if "<" in part else ">"
+        axis, val = part.split(op)
+        conds.append((axis.strip(), op, float(val)))
+    return conds
+
+
+for spec in OPT["cut"]:
+    name, cond = spec.split(":", 1)
+    conds = parse_cond(cond)
+    lo, hi = bbox(meshes())
+    c, h = (lo + hi) / 2, np.maximum((hi - lo) / 2, 1e-6)
+    src = next((o for o in meshes() if o.name.startswith("Body")), meshes()[0])
+    select([src])
+    bpy.ops.object.mode_set(mode="EDIT")
+    bm = bmesh.from_edit_mesh(src.data)
+    n = 0
+    for f in bm.faces:
+        p = np.array(f.calc_center_median())
+        q = {"x": (p[0] - c[0]) / h[0], "y": -(p[1] - c[1]) / h[1], "z": (p[2] - c[2]) / h[2]}
+        ok = all((q[a] < v) if op == "<" else (q[a] > v) for a, op, v in conds)
+        f.select_set(ok)
+        n += ok
+    bmesh.update_edit_mesh(src.data)
+    if n:
+        bpy.ops.mesh.separate(type="SELECTED")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    new = [o for o in meshes() if o.select_get() and o is not src]
+    if new:
+        new[0].name = name
+        say(f"拆出 {name}：{n} 面")
+    else:
+        say(f"拆 {name}：没有面满足 {cond}")
+
+for spec in OPT["rename"]:
+    old, new = spec.split("=", 1)
+    o = bpy.data.objects.get(old)
+    if o:
+        o.name = new
+    else:
+        say(f"改名：找不到部件 {old}")
+
+
+# ------------------------------------------------------------------ 颜色
+def base_image(o):
+    for slot in o.material_slots:
+        m = slot.material
+        if m and m.use_nodes:
+            for n in m.node_tree.nodes:
+                if n.type == "TEX_IMAGE" and n.image and n.image.size[0] > 0:
+                    return n.image
+    return None
+
+
+def base_color(o):
+    for slot in o.material_slots:
+        m = slot.material
+        if m and m.use_nodes:
+            for n in m.node_tree.nodes:
+                if n.type == "BSDF_PRINCIPLED":
+                    return list(n.inputs["Base Color"].default_value)[:3]
+    return [0.8, 0.8, 0.8]
+
+
+def color_attr(o):
+    me = o.data
+    a = me.color_attributes.get("Col") or me.color_attributes.new("Col", "BYTE_COLOR", "CORNER")
+    me.color_attributes.active_color = a
+    return a
+
+
+def get_loop_colors(o):
+    me = o.data
+    if me.color_attributes:
+        a = me.color_attributes.active_color or me.color_attributes[0]
+        if a.domain == "CORNER":
+            arr = np.zeros(len(me.loops) * 4, dtype=np.float32)
+            a.data.foreach_get("color", arr)
+            return arr.reshape(-1, 4)[:, :3]
+        arr = np.zeros(len(me.vertices) * 4, dtype=np.float32)
+        a.data.foreach_get("color", arr)
+        vi = np.zeros(len(me.loops), dtype=np.int64)
+        me.loops.foreach_get("vertex_index", vi)
+        return arr.reshape(-1, 4)[vi, :3]
+    return None
+
+
+def set_loop_colors(o, rgb):
+    a = color_attr(o)
+    arr = np.concatenate([np.clip(rgb, 0, 1), np.ones((len(rgb), 1), np.float32)], 1).astype(np.float32)
+    a.data.foreach_set("color", arr.ravel())
+    # 材质改成直接显示顶点色，导出 glb 时颜色写进 COLOR_0
+    mat = bpy.data.materials.get("VertexColor") or bpy.data.materials.new("VertexColor")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
+    vc = next((n for n in nt.nodes if n.type == "VERTEX_COLOR"), None) or nt.nodes.new("ShaderNodeVertexColor")
+    vc.layer_name = a.name
+    nt.links.new(vc.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.7
+    o.data.materials.clear()
+    o.data.materials.append(mat)
+
+
+def bake(o):
+    me = o.data
+    n = len(me.loops)
+    img = base_image(o)
+    if img is not None and me.uv_layers:
+        w, h = img.size
+        px = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, img.channels)[..., :3]
+        uv = np.zeros(n * 2, dtype=np.float32)
+        me.uv_layers.active.data.foreach_get("uv", uv)
+        uv = uv.reshape(-1, 2)
+        x = np.clip((uv[:, 0] % 1.0) * (w - 1), 0, w - 1).astype(int)
+        y = np.clip((uv[:, 1] % 1.0) * (h - 1), 0, h - 1).astype(int)
+        rgb = px[y, x]
+        if img.colorspace_settings.name == "sRGB":
+            rgb = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+        # 乘上材质底色（有的模型用底色调色）
+        return rgb * np.array(base_color(o))
+    existing = get_loop_colors(o)
+    if existing is not None:
+        return existing
+    return np.tile(np.array(base_color(o), np.float32), (n, 1))
+
+
+if OPT.get("bake_colors") or OPT.get("palette") or OPT["color"] or OPT.get("tint"):
+    cols = {o.name: bake(o) for o in meshes()}
+    for spec in OPT["color"]:
+        name, rgb = spec.split("=", 1)
+        v = np.array([float(t) for t in rgb.split(",")], np.float32)
+        v = v / 255 if v.max() > 1 else v
+        if name in cols:
+            cols[name][:] = v
+        else:
+            say(f"改色：找不到部件 {name}")
+    if OPT.get("tint"):
+        v = np.array([float(t) for t in OPT["tint"].split(",")], np.float32)
+        v = v / 255 if v.max() > 1 else v
+        for k in cols:
+            cols[k] = cols[k] * v
+    if OPT.get("palette"):
+        k = int(OPT["palette"])
+        allc = np.concatenate(list(cols.values()))
+        rng = np.random.default_rng(0)
+        cent = allc[rng.choice(len(allc), min(k, len(allc)), replace=False)]
+        for _ in range(20):
+            lab = np.argmin(((allc[:, None, :] - cent[None]) ** 2).sum(-1), 1)
+            for j in range(len(cent)):
+                if (lab == j).any():
+                    cent[j] = allc[lab == j].mean(0)
+        start = 0
+        for name in cols:
+            n = len(cols[name])
+            cols[name] = cent[lab[start:start + n]]
+            start += n
+        say(f"颜色合并成 {len(cent)} 种")
+    for o in meshes():
+        set_loop_colors(o, cols[o.name])
+
+# ------------------------------------------------------------------ 尺寸 / 原点
+size_cm = float(OPT.get("size", 30))
+lo, hi = bbox(meshes())
+longest = float(max(hi - lo))
+s = (size_cm / 100.0) / max(longest, 1e-6)
+piv = Vector(((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]))
+for o in meshes():
+    o.data.transform(Matrix.Translation(-piv))
+    o.data.transform(Matrix.Scale(s, 4))
+    o.data.update()
+
+# ------------------------------------------------------------------ 信息
+lo, hi = bbox(meshes())
+info = {
+    "parts": [{"name": o.name, "triangles": sum(len(p.vertices) - 2 for p in o.data.polygons),
+               "texture": bool(base_image(o)), "vertex_colors": bool(o.data.color_attributes)} for o in meshes()],
+    "triangles": sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in meshes()),
+    "size_cm": [round(float(v) * 100, 1) for v in (hi - lo)],
+    "wings": [o.name for o in meshes() if is_named_part(o.name)],
+}
+if OPT.get("info"):
+    print("INFO " + json.dumps(info, ensure_ascii=False), flush=True)
+
+# ------------------------------------------------------------------ 导出
+if DST != "-":
+    select(meshes())
+    ext = DST.rsplit(".", 1)[-1].lower()
+    if ext in ("glb", "gltf"):
+        bpy.ops.export_scene.gltf(filepath=DST, export_format="GLB" if ext == "glb" else "GLTF_SEPARATE",
+                                  use_selection=True, export_apply=True, export_vertex_color="ACTIVE",
+                                  export_all_vertex_colors=False)
+    elif ext == "obj":
+        bpy.ops.wm.obj_export(filepath=DST, export_selected_objects=True, export_colors=True, export_materials=True)
+    elif ext == "fbx":
+        # UE：X 朝前、Z 朝上、厘米
+        for o in meshes():
+            o.data.transform(Matrix.Rotation(math.radians(90), 4, "Z"))
+        bpy.ops.export_scene.fbx(filepath=DST, use_selection=True, apply_unit_scale=True,
+                                 apply_scale_options="FBX_SCALE_UNITS", axis_forward="X", axis_up="Z",
+                                 mesh_smooth_type="FACE", add_leaf_bones=False, path_mode="COPY",
+                                 embed_textures=True, colors_type="SRGB")
+        for o in meshes():
+            o.data.transform(Matrix.Rotation(math.radians(-90), 4, "Z"))
+    else:
+        sys.exit(f"不支持导出 {ext}")
+    say("已导出", DST)
+
+# ------------------------------------------------------------------ 检查图
+if OPT.get("preview"):
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_WORKBENCH"
+    sh = scene.display.shading
+    sh.light = "STUDIO"
+    has_vc = all(o.data.color_attributes for o in meshes())
+    sh.color_type = "VERTEX" if has_vc else ("TEXTURE" if any(base_image(o) for o in meshes()) else "MATERIAL")
+    sh.show_cavity = True
+    scene.render.resolution_x = scene.render.resolution_y = 512
+    w = bpy.data.worlds.get("pv") or bpy.data.worlds.new("pv")
+    scene.world = w
+    cam = bpy.data.objects.new("pv_cam", bpy.data.cameras.new("pv_cam"))
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    cam.data.type = "ORTHO"
+    lo, hi = bbox(meshes())
+    mid = Vector(((lo + hi) / 2).tolist())
+    cam.data.ortho_scale = float(max(hi - lo)) * 1.35
+    base = str(Path(OPT["preview"]).with_suffix(""))
+    # 模型正面是 -Y（glTF 的 +Z）
+    for tag, az in (("front", 0), ("side", 90), ("34", 35)):
+        d = Vector((math.sin(math.radians(az)), -math.cos(math.radians(az)), 0.25)).normalized()
+        cam.location = mid + d * 10
+        cam.rotation_euler = (mid - cam.location).to_track_quat("-Z", "Y").to_euler()
+        scene.render.filepath = f"{base}_{tag}.png"
+        bpy.ops.render.render(write_still=True)
+        say("检查图", scene.render.filepath)

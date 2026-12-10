@@ -9,13 +9,17 @@ description: 给 AIGamePal（影之刃零 AI 伴侣“阿萤”）换外形：�
 
 ## 先搞清楚原理（别走弯路）
 
-- 游戏 mod 不能直接读网上的模型文件。正规做法是用 UE 5.7 编辑器打包 pak，太难，**不要走这条路**。
+- 游戏 mod 不能直接读网上的模型文件。正规做法是用 UE 5.7 编辑器打包 pak：效果最好，但要装 UE（约 60GB）、登录 Epic，普通玩家**默认不走这条路**；玩家明确要“最精细、带贴图”且电脑够好时，见文末“精致版”。
 - 本项目的做法：陪伴程序把 `.glb` / `.gltf` / `.obj` 读成“顶点 + 三角形 + 颜色”，写到游戏的 `runtime/model.txt`；游戏里的 mod 用引擎自带的 ProceduralMeshComponent 当场拼出来。
 - 所以模型只保留**形状和纯色**：没有骨骼动画、没有贴图细节（贴图会按顶点取平均色）、颜色最多 8 种、三角形最多 6000（多了自动简化）。
 - 会动的只有翅膀：部件名里有 `wing` 且带 `L`/`R`（如 `Wing_L`、`wing.R`、`LeftWing`）的会绕根部扇动；其余部件跟着身体整体飞、上下浮动。
 - 默认的小精灵不是模型文件，是 `game-mod/.../Scripts/body.lua` 里 `PARTS` 表用引擎基础球体、圆锥、圆柱拼出来的；恢复默认就是清掉自定义模型。
 
-## 三条路，按这个顺序选
+## 模型从哪来
+
+玩家多半会用第三方的“图片转 3D”网站或工具（混元 3D、Tripo、Meshy 等）把一张照片或 AI 画的图变成 `.glb`，再交给你。你不用管怎么生成，你的活是**精修 + 导进游戏**（见下面“精修”）。玩家手上什么都没有时，再按下面三条路帮他找。
+
+### 三条路，按这个顺序选
 
 ### 1. 用现成的免费模型（最快，推荐）
 - 去 [Poly Pizza](https://poly.pizza)、[Quaternius](https://quaternius.com)、[Kenney](https://kenney.nl/assets) 搜（多为 CC0，可随意用）；[Sketchfab](https://sketchfab.com) 勾“Downloadable”，看清授权。
@@ -36,6 +40,39 @@ description: 给 AIGamePal（影之刃零 AI 伴侣“阿萤”）换外形：�
 - 可选：混元 3D（Hunyuan3D，开源可本地跑，也有网页版）、Tripo、Meshy 等，导出 `.glb`。
 - 网页服务要注册、有额度，**让玩家自己登录、自己点生成**，你负责拿到 `.glb` 以后的所有步骤。
 - 这类模型通常面数很高、颜色在贴图里：导入会自动简化和取色，细节会糊，属于正常。生成时选“低面数 / stylized / 卡通”风格效果好。
+
+## 精修（拿到模型后，导进游戏之前）
+
+AI 生成的模型常见毛病：躺着或背对人、表面坑坑洼洼、带漂浮碎片、几十万面、翅膀和身体长在一起、颜色全在贴图里。
+用 `tools/blender_refine.py` 一条命令修，不用开 Blender 界面。玩家电脑没有 Blender：下载免安装版（国内用阿里云镜像 `mirrors.aliyun.com/blender/release/`，解压即用）。
+
+### 第 1 步：体检
+```
+blender -b -P tools\blender_refine.py -- 输入.glb - --info --preview check
+```
+- `INFO` 那一行是 JSON：部件名、三角形数、尺寸、有没有贴图/顶点色、哪些部件会被当成翅膀。
+- 打开 `check_front.png`、`check_side.png`、`check_34.png` 三张图**自己看**（正面、侧面、斜 45°），判断下面表里的问题。
+
+### 第 2 步：对症下药（可以一次写多个操作）
+| 看到的问题 | 加这个 |
+|---|---|
+| 躺着、头朝前或朝后 | `--up z`（不对再试 `-z`、`x`、`-x`） |
+| 正面图里看到的是屁股或侧面 | `--yaw 180` / `--yaw 90` / `--yaw 270` |
+| 周围飘着小碎块 | `--keep-largest`（只留最大一块）或 `--clean`（删小碎块、补洞、修法线） |
+| 表面坑坑洼洼、像融化的蜡 | `--smooth 2`（最多 5，越大越圆、细节越少） |
+| 面数几万以上 | `--faces 20000`（运行时导入还会再简化到 6000） |
+| 有翅膀但和身体连成一块 | `--cut "Wing_L:x<-0.5,z>0" --cut "Wing_R:x>0.5,z>0"`：坐标是归一化的（包围盒中心 0，边缘 ±1；x 右、y 前、z 上）。按检查图估翅膀在哪，拆完再出图看拆得对不对 |
+| 翅膀是单独部件但名字不对 | `--rename Object_3=Wing_L` |
+| 颜色在贴图里 | `--bake-colors --palette 8`：烘成顶点色并合并成 8 种，检查图就是游戏里大概的样子 |
+| 某块颜色不好看 | `--color Wing_L=0.6,0.9,1 --color Wing_R=0.6,0.9,1`；整体偏色用 `--tint 1,0.95,0.9` |
+| 大小 | `--size 30`（最长边厘米；巴掌大 25~35，大型宠物 50~70） |
+
+### 第 3 步：出成品
+```
+blender -b -P tools\blender_refine.py -- 输入.glb 成品.glb --up z --keep-largest --smooth 2 --faces 20000 ^
+    --cut "Wing_L:x<-0.5,z>0" --cut "Wing_R:x>0.5,z>0" --bake-colors --palette 8 --size 30 --info --preview check
+```
+再看一遍三张检查图，**把正面图给玩家看一眼**，他点头再导入。改不满意就调参数重跑：每次都从原始文件开始，不要在成品上反复修。
 
 ## 导入
 
@@ -63,6 +100,29 @@ cd <安装目录>\companion
 | 颜色全白/全灰 | 模型颜色在外部贴图里而贴图没一起下载：把贴图放到模型旁边再导，或在 `.mtl` / 材质里设纯色 |
 | 翅膀不动 | 部件名不含 wing+L/R；在 Blender 里改名，或在 `.obj` 的 `o` 行改名 |
 | 糊成一团 | 原模型太精细，被简化到 6000 三角形；换 low-poly 模型 |
+
+## 游戏里精修（导入以后）
+
+模型进游戏后，下面这些都能实时调，改完 2 秒内生效，不用重启：
+| 想调 | 在哪 |
+|---|---|
+| 大小 | 设置页“形象”的整体大小（`Scale`，0.4~2.5）；要改模型本身的尺寸，用“换模型 → 模型大小”重新导入 |
+| 朝向 | “换模型 → 朝向修正”0/90/180/270 后重新导入 |
+| 离你多远、多高 | 设置页“形象”：横向距离 `SideOffset`、高度 `HeightOffset`；`Ctrl+F10` 切右肩/左肩/头顶 |
+| 翅膀扇多大 | 设置页“形象”：`WingAmplitude`（0.3~1.8） |
+| 灯光亮度 | 设置页“形象”：`LightIntensity` |
+| 前后位置、停肩位置、灯光范围 | 设置页没有，直接写进 settings.txt：`BackOffset`（-60~120）、`PerchSide`（0~80）、`PerchHeight`（20~140）、`LightRadius`（50~800） |
+| 战斗时躲开还是隐身 | 设置页“战斗” |
+
+settings.txt 在游戏目录 `ue4ss\Mods\SpiritPal\runtime\` 下，一行一个“键<Tab>值”。让玩家进游戏看着说“再大一点”“往左一点”，你改对应的值就行。
+
+## 精致版（UE 5.7 打包，给有好电脑、要最好效果的人）
+
+运行时导入只有形状和最多 8 种颜色。要贴图、自己的材质、游戏同档次的质感，就把模型打成 pak：
+1. 玩家装 Epic 启动器、登录、装 UE 5.7（只勾 Windows 平台）——这一步只能他自己做。
+2. `blender_refine.py` 出 `.fbx`：`... 成品.fbx --clean --faces 40000 --size 30 --preview check`（不要 `--palette`，保留贴图）。
+3. `powershell -File tools\ue\build_pet_pak.ps1 -UnrealRoot "D:\Epic Games\UE_5.7" -Fbx 成品.fbx -Name Cat`：导入 UE、做材质、烹饪、打成 `~mods` 三件套。详细见 `tools/ue/README.md`。
+4. 三件套复制到 `<游戏>\ProjectPBZ\Content\Paks\~mods\`，`config.lua` 的 `BodyMeshOverride` 填脚本最后打印的路径，大小用 `BodyOverrideScale`（这两项改完要重启游戏）。
 
 ## 游戏里没变 / 变回默认小精灵
 看 `<游戏目录>\...\Mods\SpiritPal\runtime\spiritpal.log` 里“模型”相关的行：
