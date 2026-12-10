@@ -1482,6 +1482,9 @@ class SettingsWindow(QWidget):
         mw = QWidget()
         mw.setLayout(mr)
         c.lay.addWidget(row("模型", mw, "列表来自本机 Ollama。12GB 显卡边玩边聊：qwen3.5:4b 最稳；开了 DLSS 可以用 qwen3.5:9b，人设效果更好。"))
+        self.t_nogpu = Toggle(False)
+        self.t_nogpu.toggled.connect(lambda on: (self._dirty_if_user(), mw.setEnabled(not on)))
+        c.lay.addWidget(row("省显卡模式", self.t_nogpu, "打开后完全不用大模型：死了、喝药、遇到 Boss 时念写好的台词，零延迟、不占显卡；代价是不能聊天、不会查攻略"))
         pg.add(c)
 
         c2 = Card("性子", "temper")
@@ -1506,6 +1509,9 @@ class SettingsWindow(QWidget):
         self.t_card = Toggle(True)
         self.t_card.toggled.connect(lambda _: self._dirty_if_user())
         c2.lay.addWidget(row("战报图", self.t_card, "退出游戏时自动存一张战报图（图片\\灵伴战报），能直接发动态；托盘菜单也能手动生成"))
+        self.t_director = Toggle(False)
+        self.t_director.toggled.connect(lambda _: self._dirty_if_user())
+        c2.lay.addWidget(row("导演模式", self.t_director, "拍视频用：话最多、间隔最短、所有提醒全开；每句话带时间记进“台词记录”文件夹，剪辑时按时间找镜头"))
         self.t_web = Toggle(True)
         self.t_web.toggled.connect(lambda _: self._dirty_if_user())
         c2.lay.addWidget(row("联网查攻略", self.t_web, "只把搜索关键词发给搜索引擎，AI 仍在本地运行"))
@@ -1604,6 +1610,9 @@ class SettingsWindow(QWidget):
         self.f_look = QLineEdit()
         self.f_look.textEdited.connect(lambda _: self._dirty())
         c.lay.addWidget(row("看一眼屏幕", self.f_look, "截一张图给她看（图片不出你的电脑）。也可以直接说“你看这个”"))
+        self.f_saynow = QLineEdit()
+        self.f_saynow.textEdited.connect(lambda _: self._dirty())
+        c.lay.addWidget(row("现在说一句", self.f_saynow, "不管冷却，马上看一眼游戏状态说一句。拍视频时想要她在这个镜头开口就按它"))
         pg.add(c)
         c2 = Card("游戏内", "in game")
         for k, d in (("F10", "显示 / 隐藏精灵"), ("Ctrl + F10", "切换位置（右肩 / 左肩 / 头顶）"), ("Ctrl + Shift + F10", "写诊断日志")):
@@ -1719,6 +1728,8 @@ class SettingsWindow(QWidget):
             t.setChecked(not (set(BANTER_GROUPS[key][2]) & off))
         self.t_tips.setChecked(bool(st.get("banter.auto_tips", True)))
         self.t_card.setChecked(bool(st.get("banter.report_card", True)))
+        self.t_nogpu.setChecked(not bool(st.get("llm.enabled", True)))
+        self.t_director.setChecked(bool(st.get("banter.director", False)))
         self.t_web.setChecked(bool(st.get("guides.web_search", True)))
 
         hk = st.get("hotkeys", {}) or {}
@@ -1728,6 +1739,7 @@ class SettingsWindow(QWidget):
         self.f_stop.setText(hk.get("stop_talking", ""))
         self.f_banter.setText(hk.get("toggle_banter", ""))
         self.f_look.setText(hk.get("look", "ctrl+alt+v"))
+        self.f_saynow.setText(hk.get("say_now", "ctrl+alt+n"))
         self._loading = False
         self._refresh_live()
         self._load_models()
@@ -1765,9 +1777,12 @@ class SettingsWindow(QWidget):
         st.set("banter.off", sorted(e for key, t in self.t_events.items() if not t.isChecked() for e in BANTER_GROUPS[key][2]))
         st.set("banter.auto_tips", self.t_tips.isChecked())
         st.set("banter.report_card", self.t_card.isChecked())
+        st.set("llm.enabled", not self.t_nogpu.isChecked())
+        st.set("banter.director", self.t_director.isChecked())
         st.set("guides.web_search", self.t_web.isChecked())
         st.set("hotkeys.push_to_talk", self.k_ptt.value)
-        for k, f in (("type_chat", self.f_type), ("stop_talking", self.f_stop), ("toggle_banter", self.f_banter), ("look", self.f_look)):
+        for k, f in (("type_chat", self.f_type), ("stop_talking", self.f_stop), ("toggle_banter", self.f_banter), ("look", self.f_look),
+                     ("say_now", self.f_saynow)):
             st.set(f"hotkeys.{k}", f.text().strip())
 
     # ---------------------------------------------------------- 游戏实时设置

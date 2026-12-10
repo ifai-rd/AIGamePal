@@ -49,9 +49,12 @@ def cmd_check(cfg, persona):
     else:
         ok = False
         print(f"[✗] 没找到游戏 mod 的 runtime 目录（{rt}）。先装游戏内 mod，或在 config.toml 填 game_dir / runtime_dir。")
-    err = LLM(cfg["llm"]).check()
-    print("[✓] 本地大模型可用" if not err else f"[✗] {err}")
-    ok &= not err
+    if not cfg["llm"].get("enabled", True):
+        print("[✓] 省显卡模式：不用大模型，念写好的台词")
+    else:
+        err = LLM(cfg["llm"]).check()
+        print("[✓] 本地大模型可用" if not err else f"[✗] {err}")
+        ok &= not err
     try:
         import sounddevice as sd
 
@@ -132,19 +135,23 @@ class App:
             tts = build_tts(self.cfg["tts"], self.persona.get("voice", default={}) or {})
             self.speaker = Speaker(tts, self.player, self.link, ui)
             llm = LLM(self.cfg["llm"])
-            err = llm.check()
+            llm_on = bool(self.cfg["llm"].get("enabled", True))
+            err = llm.check() if llm_on else None
             if err:
-                log.error(err)
+                log.error(err + "（先念写好的台词顶着）")
                 if ui: ui.status(err[:40])
             guides = GuideFinder(self.cfg["guides"], APP_DIR)
             self.brain = Brain(self.cfg, self.persona, llm, guides, self.link, self.speaker, APP_DIR, ui)
             if self.cfg["banter"].get("report_card", True):
                 self.brain.on_recap = self.make_report
-            if ui: ui.status("预热大模型…")
-            try:
-                llm.complete([{"role": "user", "content": "你好"}], max_tokens=1)
-            except Exception:
-                pass
+            if llm_on and not err:
+                if ui: ui.status("预热大模型…")
+                try:
+                    llm.complete([{"role": "user", "content": "你好"}], max_tokens=1)
+                except Exception:
+                    pass
+            elif not llm_on:
+                log.info("省显卡模式：不用大模型")
             self.ready = True
             if ui: ui.status("")
             self.brain.memory.data["sessions"] = self.brain.memory.data.get("sessions", 0) + 1
@@ -378,6 +385,10 @@ def run_gui(cfg, persona):
             app.brain.interrupt()
             app.brain.look()
 
+    def say_now():
+        if app.ready:
+            app.brain.say_now()
+
     # pynput 回调在别的线程，切回界面线程
     def on_ui(fn):
         return lambda: bus.call_soon(fn)
@@ -388,6 +399,7 @@ def run_gui(cfg, persona):
         hk.get("stop_talking", ""): stop_talking,
         hk.get("toggle_banter", ""): on_ui(toggle_banter),
         hk.get("look", ""): look_now,
+        hk.get("say_now", ""): say_now,
     })
     keys.start()
 

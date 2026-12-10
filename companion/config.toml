@@ -24,6 +24,8 @@ stop_talking = "ctrl+alt+s"
 toggle_banter = "ctrl+alt+b"
 # 看一眼：截一张屏幕给她看（需要能看图的模型，qwen3.5 系列可以）
 look = "ctrl+alt+v"
+# 现在说一句：不管冷却，马上看一眼游戏状态说一句（拍视频补镜头用）
+say_now = "ctrl+alt+n"
 
 [stt]
 # 本地语音识别引擎：
@@ -40,6 +42,8 @@ language = "zh"
 input_device = ""
 
 [llm]
+# false = 省显卡模式：完全不用大模型，事件来了念写好的台词（零延迟、不占显卡，但不能聊天）
+enabled = true
 # ollama（默认）或 openai（兼容 OpenAI 接口的本地服务：LM Studio、llama.cpp server、vLLM 等）
 provider = "ollama"
 base_url = "http://127.0.0.1:11434"
@@ -103,6 +107,10 @@ query_prefix = "影之刃零"
 enabled = true
 # 空闲时先备好几句常用台词（被打、摔下去、撞墙、复活、喝药），到时候零延迟。会在你站着不动时偶尔用一下模型
 line_pool = true
+# 导演模式（拍视频用）：话最多、间隔最短、所有提醒全开，每句话带时间记进“台词记录”文件夹
+director = false
+# 不开导演模式也想记台词，就打开这个
+line_log = false
 # 话痨程度 0~1。0 = 只在你说话时回答；1 = 一有事就叨叨
 chattiness = 0.6
 # 两次主动发言之间至少间隔（秒）

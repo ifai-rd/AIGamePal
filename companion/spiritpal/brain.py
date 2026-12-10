@@ -15,6 +15,7 @@ from pathlib import Path
 from .feats import Feats
 from .persona_kit import fill, personalize
 from .llm import LLM, Chunk
+from . import offline_lines
 from .lines import (POOL_DESC, POOL_SIZE, allowed_numbers, bad_numbers, event_facts, is_repeat,
                     numbers_in, pool_key)
 
@@ -105,10 +106,21 @@ EVENT_RULES = {
     "session_end": (10, 1.0, 0),
     "long_session": (6, 1.0, 0),
     "title_earned": (9, 1.0, 0),
+    "poke": (10, 1.0, 0),          # 按“现在说一句”键
+}
+# 台词记录里写的事件名（给剪视频的人看）
+EVENT_NAMES = {
+    "player_died": "死亡", "boss_appeared": "遇到Boss", "boss_gone": "Boss血条消失", "player_respawned": "复活",
+    "big_hit": "挨了重击", "low_hp": "残血", "critical_hp": "血快空", "need_heal": "催喝药", "healed": "喝药",
+    "fell": "摔落", "stuck": "撞墙", "wander": "迷路", "low_stamina": "体力见底", "recovered": "回血",
+    "map_changed": "换地图", "idle_long": "发呆", "combat_start": "开打", "combat_end": "打完",
+    "session_start": "打招呼", "session_end": "今日小结", "long_session": "休息提醒", "title_earned": "封称号",
+    "poke": "快捷键", "user": "聊天", "look": "看一眼",
 }
 
 # 人设文件里没写的事件用这里的默认提示（{call} 换成对玩家的称呼）
 DEFAULT_EVENTS = {
+    "poke": "{call}按了快捷键，要你现在马上说一句：看看【游戏实时状态】，挑眼下最有意思的一点吐槽或者夸一句。",
     "title_earned": "你刚给{call}封了个江湖称号「{title}」，因为{why}。用你的风格郑重其事地宣布，一两句话，要好笑。",
 }
 
@@ -193,6 +205,9 @@ class Brain:
         self.recent: deque = deque(maxlen=30)      # 最近说过的事件台词，防撞车
         self.pool: dict[str, list[str]] = {}       # 空闲时备好的台词，键见 lines.POOL_DESC
         self.line_pool = bool(cfg["banter"].get("line_pool", True))
+        self.llm_on = bool(cfg["llm"].get("enabled", True))   # False = 省显卡模式：不用大模型，念写好的台词
+        self._cur_kind = ""
+        self._apply_director(cfg["banter"])
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
 
     # ------------------------------------------------------------ 角色
@@ -221,6 +236,8 @@ class Brain:
         self.auto_tips = bool(b.get("auto_tips", True))
         self.off = set(b.get("off", []) or [])
         self.line_pool = bool(b.get("line_pool", True))
+        self.llm_on = bool(cfg["llm"].get("enabled", True))
+        self._apply_director(b)
         self.pool.clear()  # 换了角色或性格，旧的备用台词味道不对了
 
     def greeting_text(self) -> str:
@@ -238,6 +255,32 @@ class Brain:
     def look(self, text: str = ""):
         """按“看一眼”键：截图让她看看现在的画面。"""
         self.user_said(text or "你看看我现在这个画面，说说你的看法。", look=True)
+
+    def _apply_director(self, b: dict):
+        """导演模式（拍视频用）：话最多、间隔最短、所有提醒都开，每句话带时间记进“台词记录”，剪辑时好找。"""
+        self.director = bool(b.get("director", False))
+        self.line_log = self.director or bool(b.get("line_log", False))
+        if self.director:
+            self.chattiness = 1.0
+            self.min_gap = min(self.min_gap, 6.0)
+            self.off = set()
+            self.banter_on = True
+
+    def _log_line(self, text: str):
+        if not self.line_log or not text:
+            return
+        try:
+            d = self.app_dir / "台词记录"
+            d.mkdir(exist_ok=True)
+            with open(d / time.strftime("%Y-%m-%d.txt"), "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%H:%M:%S')}\t{EVENT_NAMES.get(self._cur_kind, self._cur_kind or '聊天')}\t{_bare(text)}\n")
+        except OSError as e:
+            log.warning("写台词记录失败：%s", e)
+
+    def say_now(self):
+        """按“现在说一句”键：不管冷却和话痨程度，马上看一眼游戏状态说一句（拍视频补镜头用）。"""
+        self.interrupt()
+        self._push(0, ("event", {"type": "poke"}))
 
     def game_event(self, ev: dict):
         kind = ev.get("type", "")
@@ -273,7 +316,7 @@ class Brain:
         now = time.time()
         if now - self._last_event.get(kind, 0) < cooldown:
             return
-        if kind != "session_start":
+        if kind not in ("session_start", "poke"):
             if now - self._last_spoke < self.min_gap * (1.4 - self.chattiness) and prio < 9:
                 return
             if random.random() > prob * (0.35 + 0.9 * self.chattiness):
@@ -291,6 +334,7 @@ class Brain:
         self.speaker.say(line, emote)
         self._last_spoke = time.time()
         self.history.append({"role": "assistant", "content": line})
+        self._log_line(line)
 
     def _quick_line(self, ev: dict) -> bool:
         """残血、该喝药这种事，等 AI 想好一两秒就晚了：直接念人设里写好的短句。"""
@@ -313,6 +357,8 @@ class Brain:
         if self.speaker.busy:
             self.interrupt()  # 正在闲聊就打断，先喊救命
         self.speaker.say(line, emote)
+        self._cur_kind = kind
+        self._log_line(line)
         self._last_spoke = now
         self.history.append({"role": "assistant", "content": line})
         return True
@@ -409,6 +455,7 @@ class Brain:
                 except Exception as e:  # noqa: BLE001
                     log.debug("备台词失败：%s", e)
                 continue
+            self._cur_kind = payload.get("type", "") if kind == "event" else ""
             try:
                 if kind == "user":
                     self._reply(payload)
@@ -542,7 +589,9 @@ class Brain:
                 emote, buf = EMOTE_TAGS[m.group(1)], buf[m.end():]
             self._say_limited(buf, emote, state)
         self._last_spoke = time.time()
-        return "".join(state["said"]).strip()
+        said = "".join(state["said"]).strip()
+        self._log_line(said)
+        return said
 
     def _screenshot(self, forced: bool) -> str | None:
         """需要的话截一张图。forced=按了“看一眼”键；否则只在玩家说“你看/这是什么”之类的话时截。"""
@@ -567,6 +616,11 @@ class Brain:
         from .vision import LOOK_WORDS
 
         cancel_id = self._cancel
+        if not self.llm_on:
+            if self.ui:
+                self.ui.user_text(text)
+            self._say_plain(self._p(offline_lines.CHAT_REPLY[0].format(me=self.persona.names["me"])))
+            return
         if self.ui:
             self.ui.status("思考中…")
             self.ui.user_text(text)
@@ -666,8 +720,11 @@ class Brain:
         tmpl = self._p(prompts.get(kind) or DEFAULT_EVENTS.get(kind, ""))
         greet = self.greeting_text() if kind == "session_start" else ""
         mode = (self.persona.get("greeting", "mode", default="ai") or "ai")
-        if greet and (mode == "fixed" or not tmpl):
+        if greet and (mode == "fixed" or not tmpl or not self.llm_on):
             self._say_plain(greet)
+            return
+        if not self.llm_on:
+            self._say_offline(kind, ev)
             return
         if not tmpl:
             return
@@ -723,9 +780,11 @@ class Brain:
                 if cancel_id != self._cancel:
                     return
                 answer = self._speak_stream(iter([Chunk(line)]), cancel_id, "event") if line else ""
-        except Exception:
+        except Exception as e:  # noqa: BLE001
             if not greet:
-                raise
+                log.warning("大模型没响应（%s），改念写好的台词", e)
+                self._say_offline(kind, ev)
+                return
             log.warning("大模型没响应，开场白改念固定那句")
             answer = None
         if greet and not answer:
@@ -777,6 +836,24 @@ class Brain:
                            {"role": "user", "content": f"这句不行：{why}。换个说法重说一句，不要带数字。"}]
         return ""
 
+    def _say_offline(self, kind: str, ev: dict):
+        """省显卡模式 / 大模型没响应：念写好的台词（人设里的 [offline_lines] 优先）。"""
+        line = offline_lines.pick(kind, ev, self.persona.names, recent=list(self.recent),
+                                  persona_lines=self.persona.get("offline_lines", default={}) or {},
+                                  duration=_duration(ev["minutes"]) if ev.get("minutes") else "")
+        if not line:
+            return
+        line = self._p(line)
+        self._say_plain(line)
+        self._remember_line(line)
+        if kind == "session_end":
+            self.last_recap = _bare(line)
+            if self.on_recap:
+                try:
+                    self.on_recap(self.last_recap)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("画战报图失败：%s", e)
+
     def _take_pool(self, key: str) -> str:
         lines = self.pool.get(key) or []
         while lines:
@@ -787,7 +864,7 @@ class Brain:
 
     def _fill_pool(self):
         """空闲时（没事件、没在说话）先替打架时一闪而过的事备好台词，到时候零延迟。"""
-        if not (self.line_pool and self.banter_on) or self.speaker.busy or time.time() - self._last_spoke < 5:
+        if not (self.line_pool and self.banter_on and self.llm_on) or self.speaker.busy or time.time() - self._last_spoke < 5:
             return
         s = self.link.state() if self.link else {}
         if not s or not s.get("inGame"):
