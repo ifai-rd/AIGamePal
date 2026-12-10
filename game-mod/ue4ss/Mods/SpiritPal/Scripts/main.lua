@@ -393,6 +393,7 @@ RegisterKeyBind(key(cfg.KeyDiagnostics), { ModifierKey.CONTROL, ModifierKey.SHIF
             U.log("诊断 pawn=" .. tostring(ctx.pawn:GetFullName()))
             local hp, mx = GameState.readHealth(ctx.pawn)
             U.log("诊断 hp=" .. tostring(hp) .. "/" .. tostring(mx))
+            U.log("诊断 属性名=" .. table.concat(GameState.listAttrs(ctx.pawn), ","))
         end
         S.bubble:say("诊断信息写好啦，在 runtime/spiritpal.log 里～", 3)
     end)
