@@ -194,9 +194,32 @@ class App:
             colors = self.persona.get("colors", default=None)
             self.link.set_persona(self.persona.name, colors)
         self.was_connected = conn
+        self._session_watch(conn)
         for ev in self.link.poll_events():
             log.info("游戏事件：%s", ev)
             self.brain.game_event(ev)
+
+
+    # 进出游戏：退出时小结、玩久了提醒休息
+    def _session_watch(self, conn: bool):
+        now = time.time()
+        st = self.link.state() if conn else {}
+        in_game = bool(conn and st.get("inGame"))
+        if in_game and not getattr(self, "_in_game_since", None):
+            self._in_game_since = now
+            self._next_break = now + 60 * float(self.cfg["banter"].get("break_reminder_minutes", 120) or 0)
+        if in_game:
+            self._last_in_game = now
+            brk = float(self.cfg["banter"].get("break_reminder_minutes", 120) or 0)
+            if brk > 0 and now >= getattr(self, "_next_break", now + 1):
+                self._next_break = now + 60 * brk
+                self.brain.game_event({"type": "long_session", "minutes": int((now - self._in_game_since) / 60)})
+        elif getattr(self, "_in_game_since", None) and now - getattr(self, "_last_in_game", now) > 20:
+            # 连续 20 秒不在游戏里（退到桌面或关了游戏）才算结束，读图、切菜单不算
+            played = (self._last_in_game - self._in_game_since) / 60
+            self._in_game_since = None
+            if played >= 10 and self.cfg["banter"].get("session_recap", True):
+                self.brain.game_event({"type": "session_end", **self.brain.session_summary()})
 
 
 def run_gui(cfg, persona):
