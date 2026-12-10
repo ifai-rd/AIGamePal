@@ -146,6 +146,27 @@ def rgb_of(c: QColor) -> list[float]:
 
 
 # ================================================================ 小部件
+
+# 设置页“提醒与吐槽”里的开关 → 对应的游戏事件
+BANTER_GROUPS = {
+    "danger": ("危险提醒", "血快没了喊你快跑、快喝药；体力耗空提醒"),
+    "potion": ("喝药点评", "喝药时机好就夸，满血还喝就吐槽浪费"),
+    "clumsy": ("摔落 / 迷路吐槽", "掉下高台、原地打转时损你两句，顺便问要不要查路"),
+    "boss": ("死亡与 Boss", "死了、被打懵、遇到和打过 Boss 时说话"),
+    "idle": ("发呆闲聊", "站着不动一会儿就找话题聊"),
+    "rest": ("休息提醒", "连续玩太久提醒起来活动"),
+    "recap": ("今日小结", "退出游戏时总结这次玩了多久、死了几次"),
+}
+BANTER_EVENTS = {
+    "danger": ["low_hp", "critical_hp", "stamina_out"],
+    "potion": ["healed"],
+    "clumsy": ["fell", "wandering"],
+    "boss": ["player_died", "big_hit", "boss_appeared", "boss_gone", "player_respawned"],
+    "idle": ["idle_long"],
+    "rest": ["long_session"],
+    "recap": ["session_end"],
+}
+
 class Toggle(QAbstractButton):
     """拨动开关。"""
 
@@ -1108,6 +1129,15 @@ class SettingsWindow(QWidget):
         self.t_web.toggled.connect(lambda _: self._dirty_if_user())
         c2.lay.addWidget(row("联网查攻略", self.t_web, "只把搜索关键词发给搜索引擎，AI 仍在本地运行"))
         pg.add(c2)
+
+        c3 = Card("提醒与吐槽", "remind")
+        self.t_events = {}
+        for key, (label, hint) in BANTER_GROUPS.items():
+            t = Toggle(True)
+            t.toggled.connect(lambda _: self._dirty_if_user())
+            self.t_events[key] = t
+            c3.lay.addWidget(row(label, t, hint))
+        pg.add(c3)
         pg.finish()
         return pg
 
@@ -1280,6 +1310,9 @@ class SettingsWindow(QWidget):
         self.s_chat.set_value(st.get("banter.chattiness", 0.6))
         self.s_gap.set_value(st.get("banter.min_gap_seconds", 18))
         self.t_web.setChecked(bool(st.get("guides.web_search", True)))
+        off = set(st.get("banter.off", []) or [])
+        for key, t in self.t_events.items():
+            t.setChecked(not (set(BANTER_EVENTS[key]) & off))
 
         hk = st.get("hotkeys", {}) or {}
         self.k_ptt.value = hk.get("push_to_talk", "`")
@@ -1313,6 +1346,7 @@ class SettingsWindow(QWidget):
         st.set("banter.enabled", self.t_banter.isChecked())
         st.set("banter.chattiness", round(self.s_chat.value(), 2))
         st.set("banter.min_gap_seconds", int(self.s_gap.value()))
+        st.set("banter.off", sorted(e for key, t in self.t_events.items() if not t.isChecked() for e in BANTER_EVENTS[key]))
         st.set("guides.web_search", self.t_web.isChecked())
         st.set("hotkeys.push_to_talk", self.k_ptt.value)
         for k, f in (("type_chat", self.f_type), ("stop_talking", self.f_stop), ("toggle_banter", self.f_banter)):

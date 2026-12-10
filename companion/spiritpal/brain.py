@@ -111,6 +111,8 @@ class Brain:
         self.banter_on = bool(cfg["banter"].get("enabled", True))
         self.chattiness = float(cfg["banter"].get("chattiness", 0.6))
         self.min_gap = float(cfg["banter"].get("min_gap_seconds", 18))
+        # 单独关掉的提醒/吐槽（设置页“提醒与吐槽”）：事件照常记账，只是不说
+        self.off = set(cfg["banter"].get("off", []) or [])
         self._jobs: queue.PriorityQueue = queue.PriorityQueue()
         self._counter = 0
         self._cancel = 0
@@ -137,7 +139,7 @@ class Brain:
             self.memory.save()
         self._boss_log(kind, ev)
         rule = EVENT_RULES.get(kind)
-        if not rule or not self.banter_on:
+        if not rule or not self.banter_on or kind in self.off:
             return
         prio, prob, cooldown = rule
         if kind == "healed" and ev.get("wasted"):
