@@ -276,6 +276,13 @@ def render(s: Skin, size: int = 320, azim: float = 30.0, elev: float = 12.0, col
 
 
 def save_png(arr: np.ndarray, path: Path) -> None:
+    try:
+        from PIL import Image
+
+        Image.fromarray(np.ascontiguousarray(arr)).save(str(path))
+        return
+    except ImportError:
+        pass
     from PySide6.QtGui import QImage
 
     h, w, _ = arr.shape

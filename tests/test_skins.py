@@ -106,3 +106,15 @@ img = skins.render(skins.parse(txt), 120)
 assert img.shape == (120, 120, 3) and img.std() > 5
 print(f"体素：{s.voxel_count} 个方块，边长 {s.voxel_size}cm，{len(s.colors)} 种颜色")
 print("PASS skins")
+
+# 6) 命令行工具：预览和转换（给 AI 助手用）
+import subprocess  # noqa: E402
+env = dict(__import__("os").environ, QT_QPA_PLATFORM="offscreen")
+out = tmp / "p.png"
+r = subprocess.run([sys.executable, "-m", "spiritpal", "--preview-skin", "sparrow", str(out)],
+                   cwd=ROOT / "companion", env=env, capture_output=True, text=True, timeout=120)
+assert r.returncode == 0 and out.exists() and out.stat().st_size > 5000, r.stdout + r.stderr
+r = subprocess.run([sys.executable, "-m", "spiritpal", "--voxelize", str(glb), str(tmp / "b.skin")],
+                   cwd=ROOT / "companion", env=env, capture_output=True, text=True, timeout=120)
+assert r.returncode == 0 and (tmp / "b.skin").exists(), r.stdout + r.stderr
+print("PASS skin tools")

@@ -165,7 +165,7 @@ ollama pull qwen3.5:9b    ← 16GB 以上显存再用，约 6.6GB，演人设更
 - **去哪找模型**：[Sketchfab](https://sketchfab.com/)（筛选“可下载”和 CC 许可）、[Poly Pizza](https://poly.pizza/)（低多边形，大多 CC0）、[VRoid Hub](https://hub.vroid.com/)（看作者允许的用途）。小巧、颜色分明的低多边形模型转出来最好看；几十万面的写实模型会糊成一团。
 - **版权**：自己玩随意，但只用你有权使用的模型。要把形象分享给别人，请选 CC0 / CC-BY 这类允许再分发的模型并注明原作者；不要分享从其他游戏里扒出来的角色模型。
 - 形象文件（`.skin`）是纯文本数据，不含任何程序代码，在 `<游戏>\platform\steam\ue4ss\Mods\SpiritPal\runtime\skins\`。想分享就把这个文件发给朋友，让对方放进同一个文件夹。
-- 也可以自己写形象：照着 `Scripts\skins\` 里自带的几个改，文件开头有格式说明（用球、圆锥、圆柱、方块拼，能指定哪些部件会扇动）。
+- **让 AI 助手给你做新形象**：把 [skills/aigamepal-skin/SKILL.md](skills/aigamepal-skin/SKILL.md) 交给你电脑上的 AI 助手（Claude Code、Codex、Cursor 等），说一句“给我做一只会飞的小橘猫”。它会用球、圆锥、圆柱、方块拼出形象，自己渲染预览图检查，满意了放进游戏。
 
 ### 换角色（名字/性格/立绘/声音/颜色）
 
