@@ -62,6 +62,10 @@ return {
     -- 想换成游戏里现成的模型（或你自己打包的模型），把 BodyMeshOverride 填成 StaticMesh 路径，
     -- 例如 "/Game/xxx/SM_Something.SM_Something"；留空使用默认拼装外观。
     BodyMeshOverride = "",
+    -- 换成你自己的 3D 模型：在设置页面“形 → 换模型”里选 .glb/.obj，或运行
+    --   companion\.venv\Scripts\python -m spiritpal --import-model 模型文件
+    -- 会写出 runtime/model.txt 并把这里实时改成 "custom"。"" = 默认的小精灵外观
+    Model = "",
     BodyOverrideScale = 1.0,
     -- 颜色（0~1）。陪伴程序换角色时会通过指令覆盖。
     BodyColor = { R = 1.00, G = 0.86, B = 0.55 },

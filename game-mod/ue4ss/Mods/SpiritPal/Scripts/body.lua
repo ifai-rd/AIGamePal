@@ -134,8 +134,24 @@ end
 function Body:_build()
     local material = firstMaterial()
     self.report.material = material and "ok" or "missing"
+    -- 玩家自己的模型（陪伴程序转好的 runtime/model.txt），失败就退回默认外观
+    if type(self.cfg.Model) == "string" and self.cfg.Model:find("^custom") and self.cfg.ModelFile then
+        local Model = require("model")
+        local m, err = Model.read(self.cfg.ModelFile)
+        local parts
+        if m then parts, err = Model.build(self, m, material, COLOR_PARAMS) end
+        if parts then
+            for _, p in ipairs(parts) do self.parts[#self.parts + 1] = p end
+            self.report.model = "ok"
+            self.report.override = "ok"   -- 不再拼默认外观
+            U.log("自定义模型已加载：" .. #parts .. " 个部件")
+        else
+            self.report.model = tostring(err)
+            U.log("自定义模型加载失败，改用默认外观: " .. tostring(err))
+        end
+    end
     local override = self.cfg.BodyMeshOverride
-    if type(override) == "string" and override ~= "" then
+    if self.report.model ~= "ok" and type(override) == "string" and override ~= "" then
         local mesh = U.load(override)
         local comp = mesh and self:_addComponent("/Script/Engine.StaticMeshComponent")
         if comp and U.call(comp, "SetStaticMesh", mesh) ~= false then

@@ -12,6 +12,8 @@ PySide6>=6.7
 kokoro>=0.9.4
 misaki[zh]>=0.9.4
 soundfile>=0.12
+# 导入自己的 3D 模型时读贴图取色
+pillow>=10
 # 可选：Whisper 备用识别；Qwen3-TTS 高音质语音（要显卡，装法见 README）
 faster-whisper>=1.1.0
 # qwen-tts

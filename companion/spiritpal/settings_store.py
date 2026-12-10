@@ -93,6 +93,7 @@ GAME_DEFAULTS = {
     "BubbleFontSize": 20,
     "HairColor": [0.10, 0.16, 0.26],
     "LightColor": [1.0, 0.84, 0.55],
+    "Model": "",              # "" = 默认小精灵；"custom:<时间>" = 用 runtime/model.txt（导入的模型）
 }
 
 

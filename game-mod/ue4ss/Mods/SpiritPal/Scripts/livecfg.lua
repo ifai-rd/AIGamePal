@@ -13,7 +13,7 @@ local NUM = {
 }
 local BOOL = { ShowBubble = true, ShowNameTag = true, HideInCombat = true }
 local COLOR = { BodyColor = "body", WingColor = "wing", AccentColor = "accent", HairColor = "hair" }
-local STR = { Mode = true, NameTag = true, CombatBehavior = true, IdleStyle = true }
+local STR = { Mode = true, NameTag = true, CombatBehavior = true, IdleStyle = true, Model = true }
 
 local function parseColor(s)
     local r, g, b = (s or ""):match("^%s*([%d%.]+)%s*,%s*([%d%.]+)%s*,%s*([%d%.]+)")
@@ -63,6 +63,7 @@ function M.apply(text, cfg, S)
                     n = n + 1
                 end
             elseif STR[k] and v ~= "" then
+                if k == "Model" and cfg.Model ~= v then S.respawnBody = true end
                 cfg[k] = v
                 if k == "Mode" and S.follow then S.follow:setMode(v) end
                 if k == "CombatBehavior" then cfg.HideInCombat = (v == "hide") end
