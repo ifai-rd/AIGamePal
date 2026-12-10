@@ -25,3 +25,4 @@ jobs:
         run: |
           python tests/test_companion.py
           python tests/test_tts_local.py
+          python tests/test_config_robust.py
