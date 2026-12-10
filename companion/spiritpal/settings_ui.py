@@ -967,8 +967,62 @@ class SettingsWindow(QWidget):
         self.s_light.changed.connect(lambda v: (self.preview.set(light=v), self._game_set("LightIntensity", int(v))))
         sc.lay.addWidget(row("灯光亮度", self.s_light, "0 = 不发光。暗处探索可以调亮，打 Boss 嫌晃眼就调暗"))
         pg.add(sc)
+
+        mc = Card("换模型", "model")
+        self.lb_model = QLabel("")
+        self.lb_model.setProperty("role", "hint")
+        self.lb_model.setWordWrap(True)
+        bl = QHBoxLayout()
+        b1 = QPushButton("选择模型文件…")
+        b1.clicked.connect(self._pick_model)
+        b2 = QPushButton("恢复默认小精灵")
+        b2.setProperty("kind", "ghost")
+        b2.clicked.connect(self._reset_model)
+        bl.addWidget(b1)
+        bl.addWidget(b2)
+        bl.addStretch(1)
+        bw = QWidget()
+        bw.setLayout(bl)
+        mc.lay.addWidget(row("自己的模型", bw, "支持 .glb / .gltf / .obj（低多边形风格最好看）。FBX 等格式先用免费的 Blender 导出成 .glb。"
+                                              "部件名带 wing 和 L/R 的会当翅膀扇动。只要形状和颜色，没有骨骼动画。"))
+        self.s_msize = LabeledSlider(10, 80, 30, 1, "{:.0f} cm")
+        mc.lay.addWidget(row("模型大小", self.s_msize, "导入时把模型最长的一边缩放到这么长；改完要重新选一次文件"))
+        self.s_myaw = LabeledSlider(0, 270, 0, 90, "{:.0f}°")
+        mc.lay.addWidget(row("朝向修正", self.s_myaw, "导入后发现她背对你或侧着飞，就改这里再导入一次"))
+        mc.lay.addWidget(self.lb_model)
+        pg.add(mc)
+        self._update_model_label()
         pg.finish()
         return pg
+
+    def _update_model_label(self):
+        m = str(self.game.get("Model", "") or "")
+        self.lb_model.setText("现在用的是：" + ("你导入的模型" if m.startswith("custom") else "默认小精灵"))
+
+    def _pick_model(self):
+        fn, _ = QFileDialog.getOpenFileName(self, "选择 3D 模型", str(Path.home() / "Downloads"), "3D 模型 (*.glb *.gltf *.obj)")
+        if not fn:
+            return
+        rd = self.store.runtime_dir()
+        if not rd or not rd.parent.exists():
+            self._set_status("没找到游戏 mod 目录，先装好游戏内 mod", warn=True)
+            return
+        from .model_import import ModelError, import_model
+        try:
+            stats = import_model(fn, rd / "model.txt", self.s_msize.value(), self.s_myaw.value())
+        except (ModelError, OSError, KeyError, ValueError) as e:
+            self._set_status(f"模型导入失败：{e}", warn=True)
+            return
+        self.game["Model"] = f"custom:{int(time.time())}"
+        self._queue_game()
+        self._update_model_label()
+        self._set_status(f"模型已导入（{stats['triangles']} 个三角形，{stats['colors']} 种颜色），游戏里 2 秒内换上")
+
+    def _reset_model(self):
+        self.game["Model"] = ""
+        self._queue_game()
+        self._update_model_label()
+        self._set_status("已换回默认小精灵")
 
     def _apply_palette(self, name):
         pal = PALETTES[name]

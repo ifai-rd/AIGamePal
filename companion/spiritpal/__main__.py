@@ -65,6 +65,33 @@ def cmd_check(cfg, persona):
     print("\n一切正常，可以启动了！" if ok else "\n有问题的项按提示处理后再试。")
 
 
+def cmd_model(args) -> int:
+    from .model_import import ModelError, import_model
+    from .settings_store import SettingsStore
+
+    st = SettingsStore()
+    rd = st.runtime_dir()
+    if not rd or not rd.parent.exists():
+        print("没找到游戏 mod 目录。先装好游戏内 mod，或在 config.local.toml 的 [game] 填 game_dir。")
+        return 1
+    vals = st.load_game()
+    if args.reset_model:
+        vals["Model"] = ""
+        st.save_game(vals)
+        print("已换回默认小精灵（游戏里 2 秒内生效）")
+        return 0
+    try:
+        stats = import_model(args.import_model, rd / "model.txt", args.model_size, args.model_yaw)
+    except (ModelError, OSError, KeyError, ValueError) as e:
+        print(f"导入失败：{e}")
+        return 1
+    vals["Model"] = f"custom:{int(time.time())}"
+    st.save_game(vals)
+    print(f"已导入：{stats['vertices']} 个顶点、{stats['triangles']} 个三角形、{stats['colors']} 种颜色，部件 {', '.join(stats['groups'])}")
+    print("游戏开着的话 2 秒内换上；没开就下次进游戏生效。换回默认：python -m spiritpal --reset-model")
+    return 0
+
+
 def cmd_voices(cfg, persona):
     from .audio import Player
     from .tts import KokoroTTS
@@ -338,12 +365,18 @@ def main():
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--voices", action="store_true")
     ap.add_argument("--console", action="store_true")
+    ap.add_argument("--import-model", metavar="文件", help="把 .glb/.gltf/.obj 模型换到游戏里的精灵身上")
+    ap.add_argument("--model-size", type=float, default=30.0, help="模型最长边缩放到多少厘米（默认 30）")
+    ap.add_argument("--model-yaw", type=float, default=0.0, help="朝向修正角度（0/90/180/270）")
+    ap.add_argument("--reset-model", action="store_true", help="换回默认小精灵")
     args = ap.parse_args()
     setup_logging()
     cfg = load_config(args.config)
     persona = load_persona(cfg["persona"].get("name", "ayin"))
     if not args.check:
         apply_perf(cfg.get("perf", {}) or {})
+    if args.import_model or args.reset_model:
+        raise SystemExit(cmd_model(args))
     if args.check:
         cmd_check(cfg, persona)
     elif args.voices:

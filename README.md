@@ -162,7 +162,24 @@ ollama pull qwen3.5:4b    ← 显存紧张或游戏卡顿时用，约 3.3GB
 改 `<游戏>\platform\steam\ue4ss\Mods\SpiritPal\Scripts\config.lua`（重启游戏生效）：位置、跟随松紧、巡游半径、扇翅速度、大小 `Scale`、发光亮度、战斗中是否隐藏、字幕字号等，每项都有中文注释。
 
 **换游戏内模型**：默认外形是用引擎自带的基础形状拼出来的小精灵（球形脑袋+发型、裙摆、扇动的翅膀、触角、发光尾灯，见下图），不依赖任何第三方模型，所以游戏更新也不容易坏。
-想换成更精致的模型，把 `BodyMeshOverride` 填成一个 StaticMesh 的资源路径：可以是游戏里已有的物件，也可以是你用 UE 5.7 编辑器自己做好、打包成 pak 的模型。
+
+想换成别的样子，有三种办法，从简单到难：
+
+| 办法 | 要会什么 | 效果 |
+|---|---|---|
+| **导入自己的模型**（推荐） | 会下载文件就行 | 设置页面“形象 → 换模型 → 选择模型文件…”，选一个 `.glb` / `.gltf` / `.obj`，游戏里 2 秒内换上。只要形状和颜色，没有骨骼动画；部件名带 `wing` 和 `L`/`R` 的会当翅膀扇动 |
+| 用游戏里现成的模型 | 知道资源路径 | `config.lua` 的 `BodyMeshOverride` 填 StaticMesh 路径 |
+| 自己做、打包成 pak | UE 5.7 编辑器 + Blender | 什么都能做（骨骼动画、特效），但要按游戏版本打包，门槛高 |
+
+**模型去哪找、哪些能用**：
+- 找“低多边形（low-poly）”风格的小动物、小精灵、灯笼之类，几百到几千个三角形最合适，太精细的会被自动简化。
+- 免费又能放心用的：[Poly Pizza](https://poly.pizza)、[Quaternius](https://quaternius.com)、[Kenney](https://kenney.nl/assets)（大多是 CC0，随便用）；[Sketchfab](https://sketchfab.com) 上筛“可下载”，注意看每个模型的授权。
+- 网上下到的是 `.fbx` / `.blend` / `.pmx` / `.vrm`：用免费的 [Blender](https://www.blender.org) 打开，`文件 → 导出 → glTF 2.0 (.glb)`，再导入。
+- 带贴图的模型会按顶点取色，细花纹会糊；纯色块风格的模型几乎不失真。
+- 导进来发现背对你、侧着飞：设置页“朝向修正”改 90°/180°/270° 再导一次。太大太小：改“模型大小”。
+- 自己玩随意；要公开分享截图或视频，请用有授权的模型，不要用别家游戏、动漫的角色。
+
+命令行也能导：`companion\.venv\Scripts\python -m spiritpal --import-model 模型.glb`，换回默认：`--reset-model`。
 
 ![游戏内造型预览](docs/ingame_preview.png)
 

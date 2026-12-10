@@ -18,6 +18,7 @@ U.setLogFile(RUNTIME .. "/spiritpal.log")
 do local f = io.open(RUNTIME .. "/spiritpal.log", "wb"); if f then f:close() end end
 
 local cfg = require("config")
+cfg.ModelFile = cfg.ModelFile or (RUNTIME .. "/model.txt")
 local Follow = require("follow")
 local Body = require("body")
 local Bubble = require("bubble")
@@ -165,6 +166,9 @@ local function runCommand(c)
         S.bubble:clear()
     elseif cmd == "ping" then
         emit("pong", { version = VERSION })
+    elseif cmd == "probe" then
+        -- 开发者探测（换模型调研用），结果写 runtime/probe.txt
+        require("probe").run(S, c[2], RUNTIME)
     end
 end
 
@@ -227,6 +231,12 @@ local function frame()
     local reason = hiddenReason(ctx, cam)
 
     -- 生成身体
+    if S.respawnBody then
+        -- 换了模型：拆掉重新生成
+        S.respawnBody = false
+        if S.body:alive() then S.body:destroy() end
+        S.spawnRetryAt = now
+    end
     if not S.body:alive() and now >= S.spawnRetryAt then
         local ok, err = S.body:spawn(ctx.world, ctx.pawn)
         if ok then
