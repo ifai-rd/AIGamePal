@@ -1505,6 +1505,9 @@ class SettingsWindow(QWidget):
         self.t_tips = Toggle(True)
         self.t_tips.toggled.connect(lambda _: self._dirty_if_user())
         c2.lay.addWidget(row("卡关递攻略", self.t_tips, "在同一个 Boss 手里死到第 3、6、10 次，自动查打法告诉你一个关键技巧"))
+        self.t_card = Toggle(True)
+        self.t_card.toggled.connect(lambda _: self._dirty_if_user())
+        c2.lay.addWidget(row("战报图", self.t_card, "退出游戏时自动存一张战报图（图片\\灵伴战报），能直接发动态；托盘菜单也能手动生成"))
         self.t_web = Toggle(True)
         self.t_web.toggled.connect(lambda _: self._dirty_if_user())
         c2.lay.addWidget(row("联网查攻略", self.t_web, "只把搜索关键词发给搜索引擎，AI 仍在本地运行"))
@@ -1714,6 +1717,7 @@ class SettingsWindow(QWidget):
         for key, t in self.t_events.items():
             t.setChecked(not (set(BANTER_GROUPS[key][2]) & off))
         self.t_tips.setChecked(bool(st.get("banter.auto_tips", True)))
+        self.t_card.setChecked(bool(st.get("banter.report_card", True)))
         self.t_web.setChecked(bool(st.get("guides.web_search", True)))
 
         hk = st.get("hotkeys", {}) or {}
@@ -1759,6 +1763,7 @@ class SettingsWindow(QWidget):
         st.set("banter.quick_urgent", self.t_urgent.isChecked())
         st.set("banter.off", sorted(e for key, t in self.t_events.items() if not t.isChecked() for e in BANTER_GROUPS[key][2]))
         st.set("banter.auto_tips", self.t_tips.isChecked())
+        st.set("banter.report_card", self.t_card.isChecked())
         st.set("guides.web_search", self.t_web.isChecked())
         st.set("hotkeys.push_to_talk", self.k_ptt.value)
         for k, f in (("type_chat", self.f_type), ("stop_talking", self.f_stop), ("toggle_banter", self.f_banter), ("look", self.f_look)):

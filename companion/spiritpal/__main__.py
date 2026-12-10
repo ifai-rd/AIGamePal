@@ -138,6 +138,8 @@ class App:
                 if ui: ui.status(err[:40])
             guides = GuideFinder(self.cfg["guides"], APP_DIR)
             self.brain = Brain(self.cfg, self.persona, llm, guides, self.link, self.speaker, APP_DIR, ui)
+            if self.cfg["banter"].get("report_card", True):
+                self.brain.on_recap = self.make_report
             if ui: ui.status("预热大模型…")
             try:
                 llm.complete([{"role": "user", "content": "你好"}], max_tokens=1)
@@ -211,6 +213,28 @@ class App:
             log.info("游戏事件：%s", ev)
             self.brain.game_event(ev)
 
+
+    # 战报图：退出游戏时自动存一张，托盘菜单也能手动生成
+    def make_report(self, line: str = ""):
+        from . import skins
+        from .report_card import make_card
+        portrait = None
+        try:
+            sid = (self.persona.get("look", default={}) or {}).get("skin") or "ayin"
+            mod_dir = self.link.dir.parent if getattr(self.link, "dir", None) else None
+            sk = skins.load(sid, mod_dir)
+            if sk:
+                portrait = skins.render(sk, 380, 30, bg=(14 / 255, 14 / 255, 17 / 255))
+        except Exception as e:  # noqa: BLE001
+            log.debug("战报图画形象失败：%s", e)
+        n = self.persona.names
+        summary = self.brain.session_summary() if self.brain else {}
+        mem = self.brain.memory.data if self.brain else {}
+        path = make_card(n["name"], n["call"], summary, mem, line or (self.brain.last_recap if self.brain else ""), portrait,
+                         self.cfg["banter"].get("report_dir") or None)
+        if self.bus:
+            self.bus.status(f"战报图已保存到 {path.parent}")
+        return path
 
     # 设置页保存后热更新：不用重启陪伴程序
     def _watch_files(self):
@@ -293,6 +317,18 @@ class App:
                 self.brain.game_event({"type": "session_end", **self.brain.session_summary()})
 
 
+def _open_report(path):
+    """生成完打开图片所在文件夹，方便直接拖去发。"""
+    import subprocess
+    try:
+        if sys.platform == "win32":
+            subprocess.Popen(["explorer", "/select,", str(path)])  # noqa: S603,S607
+        else:
+            subprocess.Popen(["xdg-open", str(path.parent)])  # noqa: S603,S607
+    except OSError:
+        pass
+
+
 def run_gui(cfg, persona):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
@@ -370,6 +406,7 @@ def run_gui(cfg, persona):
         "设置…": open_settings_window,
         "打字聊天": chat.popup,
         "看一眼屏幕": look_now,
+        "生成战报图": lambda: threading.Thread(target=lambda: _open_report(app.make_report()), daemon=True).start(),
         "显示/隐藏立绘": toggle_overlay,
         "静音/取消静音": toggle_mute,
         "主动吐槽 开/关": toggle_banter,

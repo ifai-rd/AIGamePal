@@ -12,6 +12,7 @@ import time
 from collections import deque
 from pathlib import Path
 
+from .feats import Feats
 from .persona_kit import fill, personalize
 from .llm import LLM
 
@@ -84,20 +85,27 @@ EVENT_RULES = {
     "session_start": (10, 1.0, 0),
     "session_end": (10, 1.0, 0),
     "long_session": (6, 1.0, 0),
+    "title_earned": (9, 1.0, 0),
+}
+
+# 人设文件里没写的事件用这里的默认提示（{call} 换成对玩家的称呼）
+DEFAULT_EVENTS = {
+    "title_earned": "你刚给{call}封了个江湖称号「{title}」，因为{why}。用你的风格郑重其事地宣布，一两句话，要好笑。",
 }
 
 
 # 紧急提醒：不等 AI 想，直接念人设里写好的短句（[quick_lines]），零延迟
 URGENT_EVENTS = {"critical_hp", "need_heal", "low_hp", "low_stamina"}
-# 设置页“提醒与吐槽”的七类开关 → 对应的事件。关掉的写进 [banter] off，事件照常记账，只是不说
+# 设置页“提醒与吐槽”的八类开关 → 对应的事件。关掉的写进 [banter] off，事件照常记账，只是不说
 BANTER_GROUPS = {
     "danger": ("危险提醒", "血快没了喊你快跑、快喝药；体力见底提醒",
                ["low_hp", "critical_hp", "need_heal", "low_stamina"]),
     "potion": ("喝药点评", "喝药时机好就夸，满血还喝就吐槽浪费", ["healed"]),
     "clumsy": ("摔落 / 撞墙 / 迷路", "掉下高台、对着墙跑、原地打转时损你两句，迷路时问要不要查路",
                ["fell", "stuck", "wander"]),
-    "boss": ("死亡与 Boss", "死了、被打懵、遇到和打过 Boss 时说话",
+    "boss": ("死亡与 Boss", "死了、被打懵、遇到和打过 Boss 时说话；第一次遇到 Boss 会跟你打赌第几次能过",
              ["player_died", "big_hit", "boss_appeared", "boss_gone", "player_respawned"]),
+    "titles": ("江湖称号", "摔死三次封你“轻功大师”、满血喝药封“药罐子”……拿到新称号时当场宣布", ["title_earned"]),
     "idle": ("发呆闲聊", "站着不动一会儿就找话题聊", ["idle_long"]),
     "rest": ("休息提醒", "连续玩太久提醒起来活动", ["long_session"]),
     "recap": ("今日小结", "退出游戏时总结这次玩了多久、死了几次", ["session_end"]),
@@ -154,6 +162,8 @@ class Brain:
         self.auto_tips = bool(cfg["banter"].get("auto_tips", True))
         self.off = set(cfg["banter"].get("off", []) or [])
         self._urgent_last = 0.0
+        self.on_recap = None      # 退出小结说完后回调（画战报图）
+        self.last_recap = ""
         self._jobs: queue.PriorityQueue = queue.PriorityQueue()
         self._counter = 0
         self._cancel = 0
@@ -216,6 +226,16 @@ class Brain:
             b[ev.get("boss", "?")] = b.get(ev.get("boss", "?"), 0) + 1
             self.memory.save()
         self._boss_log(kind, ev)
+        for t in Feats(self.memory.data).observe(kind, ev):
+            self.memory.save()
+            log.info("新称号：%s（%s）", t["name"], t["why"])
+            if self.banter_on and "title_earned" not in self.off:
+                self._push(1, ("event", {"type": "title_earned", "title": t["name"], "why": t["why"]}))
+        if kind == "session_start":
+            last = self.memory.data.get("last_seen")
+            ev.setdefault("days_away", int((time.time() - last) / 86400) if last else -1)
+            self.memory.data["last_seen"] = time.time()
+            self.memory.save()
         rule = EVENT_RULES.get(kind)
         if not rule or not self.banter_on:
             return
@@ -285,6 +305,8 @@ class Brain:
         if kind == "boss_appeared":
             if now - rec.get("_last_seen", 0) > 20:  # 血条闪一下不算新挑战
                 rec["attempts"] += 1
+            if rec["attempts"] == 1 and not rec.get("bet"):
+                rec["bet"] = random.randint(3, 7)  # 第一次见面就打个赌：猜他第几次能过
             rec["_last_seen"] = now
             if boss not in self.session["met"]:
                 self.session["met"].append(boss)
@@ -309,7 +331,8 @@ class Brain:
         pct = lambda x: f"{100 * x:.0f}%"  # noqa: E731
         if kind == "boss_appeared":
             if rec["attempts"] <= 1:
-                return "（第一次挑战这个 Boss）"
+                bet = f"。跟玩家打个赌：你赌他第 {rec['bet']} 次才能打过，把这个数字说出来" if rec.get("bet") else ""
+                return f"（第一次挑战这个 Boss{bet}）"
             s = f"（这是第 {rec['attempts']} 次挑战它，之前死在它手里 {rec['deaths']} 次"
             if rec.get("best") is not None:
                 s += f"，最好一次把它打到只剩 {pct(rec['best'])} 血"
@@ -320,7 +343,13 @@ class Brain:
                 s += f"，但这次把它打到 {pct(ev['bossHpRatio'])}，比之前最好的 {pct(ev['_prevBest'])} 有进步，可以夸一句"
             return s + "）"
         if kind == "boss_gone" and rec.get("beaten_at"):
-            return f"（一共挑战了 {rec['beaten_at']} 次、死了 {rec['deaths']} 次才打过）"
+            s = f"（一共挑战了 {rec['beaten_at']} 次、死了 {rec['deaths']} 次才打过"
+            if rec.get("bet"):
+                b, a = rec["bet"], rec["beaten_at"]
+                s += (f"。你当初赌他第 {b} 次才能过，结果第 {a} 次就过了：你赌输了，愿赌服输夸他一句" if a < b else
+                      f"。你当初赌他第 {b} 次能过，结果正好第 {a} 次：你赌赢了，得意一下" if a == b else
+                      f"。你当初赌他第 {b} 次能过，结果拖到第 {a} 次：你赌赢了还多赢了，损他一句")
+            return s + "）"
         return ""
 
     def session_summary(self) -> dict:
@@ -406,6 +435,7 @@ class Brain:
             f"【游戏实时状态】{self._game_context()}\n{map_hint}"
             f"【长期记忆】玩家累计死亡 {mem.get('total_deaths', 0)} 次；打过的 Boss：{bosses}；关于玩家：{facts}\n"
             f"【Boss 挑战档案】{boss_lines}\n"
+            f"【你给玩家封的江湖称号】{'、'.join(Feats(mem).title_names()[-8:]) or '还没有'}\n"
             f"{roast_rule(self.roast)}"
             f"{extra}"
         )
@@ -600,7 +630,7 @@ class Brain:
         cancel_id = self._cancel
         kind = ev.get("type")
         prompts = self.persona.get("events", default={}) or {}
-        tmpl = self._p(prompts.get(kind) or "")
+        tmpl = self._p(prompts.get(kind) or DEFAULT_EVENTS.get(kind, ""))
         greet = self.greeting_text() if kind == "session_start" else ""
         mode = (self.persona.get("greeting", "mode", default="ai") or "ai")
         if greet and (mode == "fixed" or not tmpl):
@@ -618,6 +648,10 @@ class Brain:
         if kind == "player_died" and ev.get("cause") == "fall":
             desc += "（是从高处摔死的，不是被打死的）"
         desc += self.boss_note(kind, ev)
+        if kind == "session_start" and ev.get("days_away", -1) >= 2:
+            desc += f"（距离{self.persona.names['call']}上次来玩已经 {ev['days_away']} 天了，可以抱怨一下他这么久不来）"
+        elif kind == "session_start" and ev.get("days_away", -1) < 0:
+            desc += "（这是你们第一次见面，先简单介绍一下自己）"
         if greet:
             desc += f"（参考开场白，可以照着这个味道改说法：{greet}）"
         extra = ""
@@ -643,5 +677,12 @@ class Brain:
         if greet and not answer:
             self._say_plain(greet)
             return
+        if kind == "session_end":
+            self.last_recap = STRAY_TAG_RE.sub("", TAG_RE.sub("", answer or "")).strip()
+            if self.on_recap:
+                try:
+                    self.on_recap(self.last_recap)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("画战报图失败：%s", e)
         if answer:
             self.history.append({"role": "assistant", "content": answer})
