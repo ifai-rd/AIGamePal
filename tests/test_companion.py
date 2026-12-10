@@ -21,12 +21,17 @@ class Fake(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers["Content-Length"]); req = json.loads(self.rfile.read(n)); REQUESTS.append(req)
         last = req["messages"][-1]["content"]
-        if req.get("tools") and "怎么打" in last:
-            chunks = [{"message": {"content": "", "tool_calls": [{"function": {"name": "search_guide", "arguments": {"query": "魔渊 打法"}}}]}, "done": True}]
-        elif "攻略资料" in last:
+        system = req["messages"][0]["content"]
+        if req.get("tools") and "记住" in last:
+            chunks = [{"message": {"content": "", "tool_calls": [{"function": {"name": "remember", "arguments": {"fact": "玩家喜欢用双刀"}}}]}, "done": True}]
+        elif "【没查到资料】" in system:
+            chunks = [{"message": {"content": "【难过】本萤的小本本上没记这个呢。去 B 站搜搜吧！影刹会幻影连招，在断魂崖枯树下有宝箱。"}, "done": True}]
+        elif "【攻略资料" in system:
             chunks = [{"message": {"content": "【得意】"}}, {"message": {"content": "听好了大侠！魔渊二阶段会跳劈，"}}, {"message": {"content": "往他左边闪就行。"}, "done": True}]
         elif "游戏事件" in last:
             chunks = [{"message": {"content": "【得意】记下了记下了，第三次！"}, "done": True}]
+        elif "话痨测试" in last:
+            chunks = [{"message": {"content": "【叹气】哎哟喂？大侠你可算来了。本萤等得灯都快灭了。**今天**去哪儿？（叉腰）我还有好多话。再说一句。"}, "done": True}]
         else:
             chunks = [{"message": {"content": "<think></think>【开心】"}}, {"message": {"content": "哎哟喂，大侠你终于理我啦！"}}, {"message": {"content": "今天想去哪儿挨揍"}}, {"message": {"content": "？"}, "done": True}]
         self.send_response(200); self.send_header("Content-Type", "application/x-ndjson"); self.end_headers()
@@ -75,11 +80,30 @@ def main():
     assert REQUESTS[-1]["think"] is False and REQUESTS[-1]["tools"]
 
     spoken.clear()
-    brain.user_said("魔渊怎么打")
-    wait(3)
+    brain.user_said("魔渊二阶段怎么打")
+    wait(2)
     print("攻略:", spoken)
-    assert "等我翻翻攻略本！" in spoken and any("左边闪" in s for s in spoken)
-    assert "二阶段跳劈往左闪" in REQUESTS[-1]["messages"][-1]["content"]
+    assert any("左边闪" in s for s in spoken)
+    req = REQUESTS[-1]
+    assert "二阶段跳劈往左闪" in req["messages"][0]["content"] and not req.get("tools")   # 程序先查，不靠模型调工具
+
+    # 查不到：不准编，只说一两句承认没查到（模型硬编的第三句被截掉）
+    spoken.clear()
+    brain.user_said("影刹怎么打")
+    wait(1)
+    time.sleep(0.5)
+    print("查不到:", spoken)
+    assert "【没查到资料】" in REQUESTS[-1]["messages"][0]["content"]
+    assert spoken == ["本萤的小本本上没记这个呢。", "去 B 站搜搜吧！"], spoken
+
+    # 话太多：闲聊最多两句完整的话，短感叹不算；自创标签和括号动作不念
+    spoken.clear()
+    brain.user_said("话痨测试")
+    wait(2)
+    time.sleep(0.5)
+    print("话痨:", spoken)
+    assert len(spoken) == 3 and spoken[0] == "哎哟喂？", spoken
+    assert not any("叹气" in s or "再说一句" in s for s in spoken), spoken
 
     spoken.clear()
     with open(rt / "events.jsonl", "a", encoding="utf-8") as f:

@@ -22,7 +22,23 @@ EMOTE_TAGS = {
 TAG_RE = re.compile(r"^\s*[【\[]\s*(" + "|".join(EMOTE_TAGS) + r")\s*[】\]]\s*")
 SENT_END = re.compile(r"([。！？!?…~～]+|\n)")
 
-GUIDE_WORDS = re.compile(r"攻略|怎么打|怎么过|打不过|怎么拿|在哪|哪里|怎么走|配装|加点|弱点|机制|打法|推荐|技巧|收集|位置|去哪")
+GUIDE_WORDS = re.compile(r"攻略|怎么打|怎么过|打不过|打不赢|卡关|怎么破|怎么拿|在哪|哪里|怎么走|配装|加点|弱点|机制|打法|推荐|技巧|收集|位置|去哪"
+                         r"|阶段|招式|弹反|格挡|闪避|红光|蓝光|黑光|结局|支线|任务|怎么升级|升级|材料|boss|首领|怎么解|怎么开", re.I)
+# 自创的情绪标签、方括号旁白之类，念出来很怪
+STRAY_TAG_RE = re.compile(r"【[^】]{1,8}】|\[[^\]]{1,8}\]")
+# 一句“完整的话”至少这么多字；“哎哟喂？”这种短感叹不算数
+FULL_SENTENCE_CHARS = 6
+MAX_SENTENCES = {"chat": 2, "guide": 4, "event": 1}
+
+NO_GUIDE_EXTRA = (
+    "【没查到资料】玩家问的是游戏攻略，但攻略本里没有相关内容。"
+    "你必须老实承认没查到：用你的风格俏皮地说一到两句，可以建议去 B 站或攻略站搜搜。"
+    "严禁说出任何具体的打法、招式名、位置、数值、道具名，哪怕你觉得自己知道。\n"
+)
+GUIDE_EXTRA = (
+    "【攻略资料，只能用下面的内容回答，资料里没写的一律说不确定，不准自己补充】\n{ref}\n"
+    "先给结论，再说一两个关键技巧，最多四句。\n"
+)
 
 TOOLS = [
     {"type": "function", "function": {
@@ -189,6 +205,8 @@ class Brain:
             f"{p.system_prompt}\n\n"
             f"【说话规则】你说的话会被直接念出来并显示成游戏字幕：只用口语中文，不要表情符号、不要 markdown、不要括号动作描写。"
             f"平时一到两句、四十字以内；讲攻略时也控制在一百二十字以内，挑最关键的说。"
+            f"示范——玩家：我又死了。你：【得意】记下了，第七次！这回死得挺有创意啊。"
+            f"玩家：今天好累。你：【平静】那就慢慢打，本萤给你掌灯。\n"
             f"每次回答开头加一个情绪标签，只能是【开心】【得意】【惊讶】【生气】【难过】【平静】【激动】之一。"
             f"不知道的游戏细节不要编，可以调用 search_guide 去查，查不到就老实说。\n"
             f"【游戏实时状态】{self._game_context()}\n{map_hint}"
@@ -196,8 +214,22 @@ class Brain:
             f"{extra}"
         )
 
-    def _speak_stream(self, chunks, cancel_id: int) -> str:
-        """边生成边按句子送去说。返回完整文本。"""
+    def _say_limited(self, sent: str, emote, state: dict) -> bool:
+        """送一句去说，按句数上限截断。返回 False 表示已到上限，后面的不要了。"""
+        sent = STRAY_TAG_RE.sub("", sent).strip()
+        if not sent:
+            return True
+        if state["count"] >= state["limit"]:
+            return False
+        self.speaker.say(sent, emote)
+        state["said"].append(sent)
+        if len(re.sub(r"[^\w]", "", sent)) >= FULL_SENTENCE_CHARS:
+            state["count"] += 1
+        return state["count"] < state["limit"]
+
+    def _speak_stream(self, chunks, cancel_id: int, mode: str = "chat") -> str:
+        """边生成边按句子送去说，超过句数上限就截断。返回实际说出的文本。"""
+        state = {"count": 0, "limit": MAX_SENTENCES.get(mode, 2), "said": []}
         buf, full, emote, first = "", "", None, True
         in_think = False
         for c in chunks:
@@ -228,24 +260,30 @@ class Brain:
                     first = False
             if first:
                 continue
+            stop = False
             while True:
                 m = SENT_END.search(buf)
                 if not m:
                     break
                 sent, buf = buf[: m.end()], buf[m.end():]
                 if sent.strip():
-                    self.speaker.say(sent.strip(), emote)
+                    if not self._say_limited(sent, emote, state):
+                        stop = True
+                        break
                     emote = None
-            if len(buf) > 60:  # 太长没有标点，强行切
-                self.speaker.say(buf, emote)
+            if not stop and len(buf) > 60:  # 太长没有标点，强行切
+                stop = not self._say_limited(buf, emote, state)
                 emote, buf = None, ""
-        if buf.strip() and cancel_id == self._cancel:
+            if stop:
+                buf = ""
+                break
+        if buf.strip() and cancel_id == self._cancel and state["count"] < state["limit"]:
             m = TAG_RE.match(buf)
             if m:
                 emote, buf = EMOTE_TAGS[m.group(1)], buf[m.end():]
-            self.speaker.say(buf.strip(), emote)
+            self._say_limited(buf, emote, state)
         self._last_spoke = time.time()
-        return TAG_RE.sub("", full).strip()
+        return "".join(state["said"]).strip()
 
     def _reply(self, text: str):
         cancel_id = self._cancel
@@ -255,11 +293,18 @@ class Brain:
         msgs = [{"role": "system", "content": self._system()}, *self.history,
                 {"role": "user", "content": text}]
         tools = TOOLS if self.llm.tools_supported else None
-        # 不支持工具的模型：关键词触发查攻略
-        if not tools and GUIDE_WORDS.search(text):
-            ref = self._lookup(text)
-            if ref:
-                msgs[0]["content"] = self._system(f"【攻略资料（只参考相关的部分）】\n{ref}\n")
+        mode = "chat"
+        # 听起来像在问攻略：不指望模型自己去查（实测 4 个本地模型 24 次里 0 次主动调用），程序先查
+        if GUIDE_WORDS.search(text):
+            mode = "guide"
+            tools = None
+            ref, confident = self._lookup_scored(text)
+            if ref and confident:
+                msgs[0]["content"] = self._system(GUIDE_EXTRA.format(ref=ref))
+            else:
+                # 查不到就不让模型说任何具体内容（实测会编出不存在的招式和宝箱位置）
+                msgs[0]["content"] = self._system(NO_GUIDE_EXTRA)
+                mode = "chat"
         answer = ""
         calls = []
 
@@ -269,7 +314,7 @@ class Brain:
                     calls.extend(c.tool_calls)
                 yield c
 
-        answer = self._speak_stream(gen(), cancel_id)
+        answer = self._speak_stream(gen(), cancel_id, mode)
         if calls and cancel_id == self._cancel:
             results = []
             for c in calls:
@@ -288,7 +333,7 @@ class Brain:
                     {"role": "user", "content": "[系统补充的攻略资料，不是玩家说的话]\n" + "\n\n".join(results)
                         + f"\n\n请根据资料回答玩家刚才的问题：{text}\n资料里没有的就说不确定，别编。"},
                 ]
-                answer2 = self._speak_stream(self.llm.stream(msgs2, None, max_tokens=500), cancel_id)
+                answer2 = self._speak_stream(self.llm.stream(msgs2, None, max_tokens=500), cancel_id, "guide")
                 answer = (answer + " " + answer2).strip()
             elif not answer and cancel_id == self._cancel:
                 self.speaker.say("好，记住啦！", "happy")
@@ -299,13 +344,22 @@ class Brain:
         self.history.append({"role": "assistant", "content": answer})
 
     def _lookup(self, query: str) -> str:
+        return self._lookup_scored(query)[0]
+
+    def _lookup_scored(self, query: str) -> tuple[str, bool]:
+        """返回 (资料, 是否可信)。"""
         if self.ui:
             self.ui.status(f"查攻略：{query}")
         try:
-            return self.guides.lookup(query) if self.guides else ""
+            if not self.guides:
+                return "", False
+            if hasattr(self.guides, "lookup_scored"):
+                return self.guides.lookup_scored(query)
+            ref = self.guides.lookup(query)
+            return ref, bool(ref)
         except Exception as e:
             log.warning("查攻略失败：%s", e)
-            return ""
+            return "", False
 
     def _react(self, ev: dict):
         cancel_id = self._cancel
@@ -324,6 +378,6 @@ class Brain:
         msgs = [{"role": "system", "content": self._system()},
                 *list(self.history)[-4:],
                 {"role": "user", "content": f"[游戏事件，不是玩家说的话] {desc}\n用你的风格说一句（二十五字以内）。"}]
-        answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=120), cancel_id)
+        answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=120), cancel_id, "event")
         if answer:
             self.history.append({"role": "assistant", "content": answer})
