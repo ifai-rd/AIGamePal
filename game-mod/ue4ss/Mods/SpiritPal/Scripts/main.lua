@@ -1,7 +1,7 @@
 -- SpiritPal（灵伴）· 影之刃零 AI 飞行陪伴宠物 —— 游戏内部分（UE4SS Lua）
 -- 负责：生成并驱动小精灵跟随飞行、头顶气泡字幕、导出游戏状态/事件给桌面陪伴程序、执行程序发来的指令。
 -- 所有引擎调用都在游戏线程里进行；任何一步出错只关闭对应功能，不影响游戏。
-local VERSION = "1.3.0"
+local VERSION = "1.4.0"
 
 -- 定位本 mod 目录（.../ue4ss/Mods/SpiritPal）
 local function modDir()
@@ -71,14 +71,22 @@ local function context()
     return { pc = pc, pawn = pawn, world = world, statics = statics }
 end
 
+-- 返回 镜头 yaw、镜头管理器、镜头 pitch、镜头位置（拿不到就是 nil）
 local function cameraYaw(ctx)
     local cam = U.field(ctx.pc, "PlayerCameraManager")
     if U.valid(cam) then
         local r = U.call(cam, "GetCameraRotation")
-        if r and U.num(r.Yaw) then return r.Yaw, cam end
+        if r and U.num(r.Yaw) then
+            return r.Yaw, cam, U.num(r.Pitch) and r.Pitch or 0, U.vec(U.call(cam, "GetCameraLocation"))
+        end
     end
     local r = U.call(ctx.pc, "GetControlRotation")
-    return (r and U.num(r.Yaw)) or 0, cam
+    return (r and U.num(r.Yaw)) or 0, cam, 0, nil
+end
+
+-- 现在算不算在战斗：游戏状态判断（挨打、Boss 血条）或刚按过攻击键
+local function inCombat()
+    return (S.gs and S.gs.combat) or os.clock() < (S.attackUntil or 0)
 end
 
 -- 是否应该隐藏，返回原因
@@ -106,7 +114,9 @@ local function hiddenReason(ctx, cam)
             end
         end
     end
-    if cfg.HideInCombat and S.gs.combat then return "combat" end
+    if (cfg.HideInCombat or cfg.CombatBehavior == "hide") and inCombat() then return "combat" end
+    -- 镜头被挤得太近（比如贴墙），精灵会糊在脸上，先隐身
+    if S.follow.tooClose then return "camera_close" end
     return nil
 end
 
@@ -211,7 +221,7 @@ local function frame()
         if ok then S.snapshot = snap else U.warn("gamestate", snap) end
     end
 
-    local yaw, cam = cameraYaw(ctx)
+    local yaw, cam, camPitch, camPos = cameraYaw(ctx)
     local v0 = U.vec(U.call(ctx.pawn, "GetVelocity"))
     S.playerActive = v0 ~= nil and (v0.X * v0.X + v0.Y * v0.Y) > 2500 and U.field(ctx.pc, "bCinematicMode") ~= true
     local reason = hiddenReason(ctx, cam)
@@ -245,14 +255,18 @@ local function frame()
 
     local out = S.follow:step(dt, {
         fps = S.gameFps,
-        player = ploc, playerVel = pvel, camYaw = yaw,
-        combat = S.gs.combat, talking = talkingNow, emoteExcite = excite,
+        player = ploc, playerVel = pvel, camYaw = yaw, camPitch = camPitch, camPos = camPos,
+        combat = inCombat(), talking = talkingNow, emoteExcite = excite,
     })
 
     if S.body:alive() then
         S.body:setHidden(reason ~= nil)
         if reason == nil then
-            S.body:place(out.pos, out.yaw, out.pitch, out.roll, S.scaleSet and nil or cfg.Scale, out.teleported)
+            -- 大小只在变化时才设置（战斗缩小、设置页面改大小），平时不多调用引擎
+            local wantScale = cfg.Scale * (out.scaleMul or 1)
+            local sc = nil
+            if not S.scaleSet or math.abs(wantScale - (S.curScale or 0)) > 0.01 then sc = wantScale; S.curScale = wantScale end
+            S.body:place(out.pos, out.yaw, out.pitch, out.roll, sc, out.teleported)
             S.scaleSet = true
             S.body:applyTransforms(out.wing, out.scale, out.glow)
             if out.teleported then S.follow:pulseHop() end
@@ -342,6 +356,7 @@ RegisterKeyBind(key(cfg.KeyDiagnostics), { ModifierKey.CONTROL, ModifierKey.SHIF
         local ctx = context()
         U.log("诊断 enabled=" .. tostring(S.enabled) .. " faults=" .. S.faults .. " body=" .. U.json(S.body.report)
             .. " alive=" .. tostring(S.body:alive()) .. " hidden=" .. tostring(S.lastHiddenReason))
+        U.log("诊断 姿态=" .. tostring(S.follow.gait) .. " 战斗=" .. tostring(inCombat()) .. " 镜头太近=" .. tostring(S.follow.tooClose))
         U.log("诊断 刷新方式=" .. tostring(S.loopKind) .. " 刷新率=" .. tostring(S.updateHz) .. "/秒 游戏帧率≈" .. tostring(S.gameFps and math.floor(S.gameFps) or "?"))
         U.log("诊断 state=" .. U.json(S.snapshot or {}))
         if ctx then
@@ -352,5 +367,12 @@ RegisterKeyBind(key(cfg.KeyDiagnostics), { ModifierKey.CONTROL, ModifierKey.SHIF
         S.bubble:say("诊断信息写好啦，在 runtime/spiritpal.log 里～", 3)
     end)
 end)
+
+-- 按攻击键就算进入战斗（不用等挨打），精灵会马上躲开
+for _, name in ipairs(cfg.CombatKeys or {}) do
+    if Key[name] then
+        pcall(RegisterKeyBind, Key[name], function() S.attackUntil = os.clock() + (cfg.CombatHoldSeconds or 4) end)
+    end
+end
 
 U.log("v" .. VERSION .. " 已加载。F10 显示/隐藏 · Ctrl+F10 换位置 · Ctrl+Shift+F10 诊断")
