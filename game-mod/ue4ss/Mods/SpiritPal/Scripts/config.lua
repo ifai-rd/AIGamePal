@@ -17,6 +17,12 @@ return {
     IdleDelay = 2.5,            -- 站多久开始绕着你飞
     IdleOrbitRadius = 95,
     IdleOrbitPeriod = 9.0,
+    IdleStyle = "perch",        -- perch（站久了落到你肩上歇着）/ orbit（一直绕着你飞）
+    PerchDelay = 7,             -- 站多久落肩（秒）
+    PerchSide = 24,             -- 落肩点离角色中心的横向距离
+    PerchHeight = 62,           -- 落肩点相对角色中心的高度
+    PerchBack = 4,              -- 落肩点往身后退多少
+    PerchWingFold = -20,        -- 落肩时翅膀收拢的角度
     -- 战斗时不挡视线：飞到右上方、往远离镜头的方向躲、缩小、灯光调暗
     CombatBehavior = "dodge",   -- dodge（躲到一边）/ hide（隐身，战斗结束几秒后回来）
     CombatExtraHeight = 55,     -- 战斗时额外飞高多少

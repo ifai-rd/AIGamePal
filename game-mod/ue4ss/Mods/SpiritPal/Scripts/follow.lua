@@ -51,6 +51,8 @@ function Follow.new(cfg)
     self.t = 0
     self.idleTime = 0
     self.idleBlend = 0
+    self.perchBlend = 0              -- 0..1 落在肩上歇着
+    self.faceYaw = nil               -- 玩家最后移动的方向（站着时就当作他面朝的方向）
     self.flapPhase = 0
     self.excite = 0                  -- 0..1，说话/情绪时拉高
     self.hop = 0                     -- 情绪小跳跃剩余时间
@@ -160,6 +162,20 @@ function Follow:anchor(input)
         ay = lerp(ay, iy, self.idleBlend)
         az = lerp(az, iz, self.idleBlend)
     end
+
+    -- 站得更久：落到玩家肩上歇着（跟着玩家朝向，不随镜头转动绕圈）
+    local pb = self.perchBlend
+    if pb > 0.001 then
+        local fy2 = rad(self.faceYaw or input.camYaw or 0)
+        local pfx, pfy = cos(fy2), sin(fy2)
+        local prx, pry = -sin(fy2), cos(fy2)
+        local ps = c.PerchSide or 24
+        if self.mode == "shoulder_left" then ps = -ps end
+        local px = p.X + prx * ps - pfx * (c.PerchBack or 4)
+        local py = p.Y + pry * ps - pfy * (c.PerchBack or 4)
+        local pz = p.Z + (c.PerchHeight or 62)
+        ax, ay, az = lerp(ax, px, pb), lerp(ay, py, pb), lerp(az, pz, pb)
+    end
     return { X = ax, Y = ay, Z = az }
 end
 
@@ -180,6 +196,13 @@ function Follow:step(dt, input)
     end
     local wantIdle = (self.idleTime > c.IdleDelay and not input.talking) and 1 or 0
     self.idleBlend = self.idleBlend + (wantIdle - self.idleBlend) * min(1, dt * 1.2)
+    -- 记下玩家移动方向；站着时玩家一般面朝最后走的方向
+    if speed > 60 then self.faceYaw = math.deg(math.atan(v.Y, v.X)) end
+    -- 落肩：站够 PerchDelay 秒才落；一动就立刻起飞（起飞比落下快）
+    local perchOn = (c.IdleStyle or "perch") == "perch"
+    local wantPerch = (perchOn and self.idleTime > (c.PerchDelay or 7) and not input.talking) and 1 or 0
+    local prate = wantPerch > self.perchBlend and 1.0 or 6.0
+    self.perchBlend = self.perchBlend + (wantPerch - self.perchBlend) * min(1, dt * prate)
 
     -- 战斗姿态平滑过渡
     local wantCombat = input.combat and 1 or 0
@@ -209,7 +232,7 @@ function Follow:step(dt, input)
                     local sgn = (self.mode == "shoulder_left") and -1 or 1
                     ux, uy, uz = rx * sgn, ry * sgn, 0
                 end
-                local push = need - lateral
+                local push = (need - lateral) * (1 - self.perchBlend) -- 落在肩上时和玩家重叠，不另外让开
                 target = { X = target.X + ux * push, Y = target.Y + uy * push, Z = target.Z + uz * push }
             end
         end
@@ -231,7 +254,7 @@ function Follow:step(dt, input)
         end
     end
 
-    local smooth = lerp(c.SmoothTime, c.IdleSmoothTime, self.idleBlend)
+    local smooth = lerp(lerp(c.SmoothTime, c.IdleSmoothTime, self.idleBlend), c.SmoothTime, self.perchBlend)
     local maxSpeed = max(c.MaxSpeed, speed * 1.6)
     local p, vel = self.pos, self.vel
     local prevVX, prevVY = vel.X, vel.Y
@@ -244,7 +267,7 @@ function Follow:step(dt, input)
     self.excite = self.excite + (wantExcite - self.excite) * min(1, dt * 4)
 
     -- 悬浮起伏 + 情绪跳跃
-    local bob = sin(self.t * 2 * pi * c.BobHz) * c.BobAmplitude * (1 + self.excite * 0.5)
+    local bob = sin(self.t * 2 * pi * c.BobHz) * c.BobAmplitude * (1 + self.excite * 0.5) * (1 - 0.85 * self.perchBlend)
     local hopZ = 0
     if self.hop > 0 then
         local k = 1 - self.hop / 0.45
@@ -258,6 +281,8 @@ function Follow:step(dt, input)
     local wantYaw
     if myspeed > 80 and not input.talking then
         wantYaw = math.deg(math.atan(vel.Y, vel.X))
+    elseif self.perchBlend > 0.5 and self.faceYaw then
+        wantYaw = self.faceYaw + 35 -- 落肩时和玩家看同一个方向，稍微侧过来一点
     else
         wantYaw = camYaw + 180 -- 面朝镜头
     end
@@ -304,6 +329,12 @@ function Follow:step(dt, input)
     local ph = self.flapPhase
     local warped = ph + gp.down * sin(ph)
     local wing = gp.raise + sin(warped) * amp
+    -- 落肩：翅膀收拢，偶尔轻轻抖一下
+    local pbw = self.perchBlend
+    if pbw > 0.001 then
+        local twitch = (sin(self.t * 0.9) > 0.985) and sin(self.t * 40) * 12 or 0
+        wing = lerp(wing, (c.PerchWingFold or -20) + twitch, pbw)
+    end
     -- 硬保险：无论如何一帧不超过 stepDeg
     if self.lastWing and not self.teleported then
         local dw = wing - self.lastWing
@@ -312,7 +343,7 @@ function Follow:step(dt, input)
     self.lastWing = wing
 
     -- 每扇一下身体被托起一点（下拍时）；奔跑时一窜一窜往前
-    local liftZ = gp.lift * max(0, sin(warped))
+    local liftZ = gp.lift * max(0, sin(warped)) * (1 - self.perchBlend)
     local surge = gp.surge * sin(ph)
     local sfx, sfy = 0, 0
     if myspeed > 1 then sfx, sfy = vel.X / myspeed * surge, vel.Y / myspeed * surge end
@@ -332,7 +363,7 @@ function Follow:step(dt, input)
         wing = wing, scale = scale, glow = glow * (1 - (1 - (c.CombatLight or 0.35)) * cb),
         scaleMul = 1 - (1 - (c.CombatScale or 0.75)) * cb,
         combat = cb, gait = gname, tooClose = self.tooClose,
-        teleported = self.teleported, speed = myspeed, idle = self.idleBlend,
+        teleported = self.teleported, speed = myspeed, idle = self.idleBlend, perch = self.perchBlend,
     }
 end
 

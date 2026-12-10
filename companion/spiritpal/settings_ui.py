@@ -1149,6 +1149,9 @@ class SettingsWindow(QWidget):
         self.s_height = LabeledSlider(40, 180, 85, 5, "{:.0f} cm")
         self.s_height.changed.connect(lambda v: self._game_set("HeightOffset", int(v)))
         c.lay.addWidget(row("飞多高", self.s_height))
+        self.seg_idle = Segmented([("perch", "落在肩上"), ("orbit", "绕着你飞")], "perch")
+        self.seg_idle.changed.connect(lambda k: self._game_set("IdleStyle", k))
+        c.lay.addWidget(row("你站着不动时", self.seg_idle, "落在肩上：站 7 秒后落到你肩上收起翅膀歇着，一动就起飞，最不挡视线。"))
         pg.add(c)
 
         c2 = Card("战斗中", "in combat")
@@ -1257,6 +1260,7 @@ class SettingsWindow(QWidget):
         self.s_side.set_value(g["SideOffset"])
         self.s_height.set_value(g["HeightOffset"])
         self.seg_combat.set_value(g["CombatBehavior"])
+        self.seg_idle.set_value(g.get("IdleStyle", "perch"))
         self.t_bubble.setChecked(bool(g["ShowBubble"]))
         self.t_tag.setChecked(bool(g["ShowNameTag"]))
         self.s_font.set_value(g["BubbleFontSize"])
