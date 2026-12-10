@@ -1,0 +1,61 @@
+name: release
+# 发版：在 Actions 页面手动运行（填版本号），或推送 vX.Y.Z 标签。
+# 会先跑全部测试，再打包粉丝下载用的 zip，创建 GitHub Release。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号，例如 1.4.0（不带 v）"
+        required: true
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 版本号
+        id: v
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then V="${{ github.event.inputs.version }}"; else V="${GITHUB_REF_NAME#v}"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          MOD=$(grep -oP 'local VERSION = "\K[^"]+' game-mod/ue4ss/Mods/SpiritPal/Scripts/main.lua)
+          echo "mod 版本 $MOD，发版版本 $V"
+          if [ "$MOD" != "$V" ]; then echo "::error::main.lua 里的 VERSION ($MOD) 和发版版本 ($V) 不一致"; exit 1; fi
+          grep -q "^## $V" CHANGELOG.md || { echo "::error::CHANGELOG.md 里没有 ## $V 这一节"; exit 1; }
+      - name: 测试
+        run: |
+          pip install lupa numpy httpx
+          python tests/test_lua.py
+          python tests/test_main_mock.py
+          python tests/test_livecfg.py
+          (cd tests && python test_gaits.py)
+          python tests/test_cross.py
+          python tests/test_companion.py
+      - name: 打包
+        run: |
+          V=${{ steps.v.outputs.version }}
+          D=AIGamePal-v$V
+          mkdir -p dist/$D
+          cp -r game-mod companion skills install_mod.bat install_mod.ps1 README.md CHANGELOG.md LICENSE AGENTS.md dist/$D/
+          mkdir -p dist/$D/docs && cp docs/*.png dist/$D/docs/ 2>/dev/null || true
+          find dist/$D -name '__pycache__' -prune -exec rm -rf {} +
+          rm -f dist/$D/companion/config.local.toml
+          # .bat 必须是 CRLF，否则 Windows 下中文和换行会出错
+          for f in $(find dist/$D -name '*.bat'); do sed -i 's/\r$//; s/$/\r/' "$f"; done
+          (cd dist && zip -qr $D.zip $D)
+          ls -la dist
+          # 发版说明 = CHANGELOG 里这一版的内容
+          awk -v v="## $V" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > dist/notes.md
+          printf '\n---\n下载 %s.zip，解压后先看 README.md 的“安装”；也可以让你电脑上的 AI 助手按 skills/aigamepal-setup 帮你装。\n' "$D" >> dist/notes.md
+      - name: 创建 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=${{ steps.v.outputs.version }}
+          gh release create "v$V" "dist/AIGamePal-v$V.zip" --title "灵伴 AIGamePal v$V" --notes-file dist/notes.md --target "${{ github.sha }}"
