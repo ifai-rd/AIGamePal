@@ -88,6 +88,7 @@ GAME_DEFAULTS = {
     "LightIntensity": 900,
     "CombatBehavior": "dodge",
     "IdleStyle": "perch",
+    "Skin": "ayin",
     "ShowBubble": True,
     "ShowNameTag": True,
     "BubbleFontSize": 20,

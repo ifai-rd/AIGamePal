@@ -27,6 +27,7 @@ from .brain import BANTER_GROUPS
 from .config import APP_DIR
 from .tts import kokoro_voices
 from .settings_store import GAME_DEFAULTS, PERSONA_DIR, SettingsStore
+from . import skins as skinlib
 
 # ---------------------------------------------------------------- 配色
 INK = "#0b0b0d"
@@ -489,6 +490,42 @@ class FairyPreview(QWidget):
         p.drawEllipse(QPointF(6, -6), 1.8, 1.0)
 
 
+def np_pixmap(arr) -> QPixmap:
+    from PySide6.QtGui import QImage
+    import numpy as np
+
+    arr = np.ascontiguousarray(arr)
+    h, w, _ = arr.shape
+    return QPixmap.fromImage(QImage(arr.data, w, h, 3 * w, QImage.Format_RGB888).copy())
+
+
+class SkinTile(QAbstractButton):
+    """形象选择格子：上面是 3D 预览，下面是名字。"""
+
+    def __init__(self, sid: str, name: str, pix: QPixmap, parent=None):
+        super().__init__(parent)
+        self.sid, self.name, self.pix = sid, name, pix
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedSize(112, 136)
+        self.setToolTip(name)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(QPen(QColor(RED if self.isChecked() else LINE), 2 if self.isChecked() else 1))
+        p.setBrush(QColor(26, 26, 31))
+        p.drawRect(r)
+        if self.pix:
+            p.drawPixmap(QRectF(6, 6, 100, 100), self.pix, QRectF(self.pix.rect()))
+        p.setPen(QColor(GOLD if self.isChecked() else "#d8d2c4"))
+        f = p.font()
+        f.setPixelSize(13)
+        p.setFont(f)
+        p.drawText(QRectF(0, 108, 112, 24), Qt.AlignCenter, self.name)
+
+
 # ================================================================ 布局小工具
 class Card(QFrame):
     """带左上角朱砂折角的卡片。"""
@@ -640,6 +677,8 @@ class NavButton(QAbstractButton):
 
 # ================================================================ 主窗口
 class SettingsWindow(QWidget):
+    import_finished = Signal()
+
     def __init__(self, on_restart=None):
         super().__init__(None, Qt.FramelessWindowHint | Qt.Window)
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -922,16 +961,63 @@ class SettingsWindow(QWidget):
 
     # ---------------------------------------------------------- 形象
     def _page_look(self):
-        pg = Page("形象", "Appearance", "游戏里那只小精灵的颜色、大小和灯光。改动会实时同步到游戏里，不用重进游戏。")
+        pg = Page("形象", "Appearance", "游戏里那只小精灵长什么样、什么颜色、多大。改动会实时同步到游戏里，不用重进游戏。")
+
+        kc = Card("选一个形象", "skin")
+        self.skin_row = QHBoxLayout()
+        self.skin_row.setSpacing(10)
+        self.skin_group = QButtonGroup(self)
+        self.skin_group.setExclusive(True)
+        self.skin_tiles = {}
+        sw_ = QWidget()
+        sw_.setLayout(self.skin_row)
+        sa = QScrollArea()
+        sa.setWidget(sw_)
+        sa.setWidgetResizable(True)
+        sa.setFixedHeight(160)
+        sa.setFrameShape(QFrame.NoFrame)
+        sa.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        kc.lay.addWidget(sa)
+        ir = QHBoxLayout()
+        b_imp = QPushButton("导入 3D 模型…")
+        b_imp.setProperty("kind", "primary")
+        b_imp.setCursor(Qt.PointingHandCursor)
+        b_imp.clicked.connect(self._import_model)
+        ir.addWidget(b_imp)
+        self.seg_face = Segmented([("0", "面朝前"), ("90", "转 90°"), ("180", "转 180°"), ("270", "转 270°")], "0")
+        ir.addWidget(self.seg_face)
+        self.seg_detail = Segmented([("600", "简约"), ("1100", "标准"), ("1500", "精细")], "1100")
+        ir.addWidget(self.seg_detail)
+        b_dir = QPushButton("打开形象文件夹")
+        b_dir.setProperty("kind", "chip")
+        b_dir.setCursor(Qt.PointingHandCursor)
+        b_dir.clicked.connect(self._open_skin_dir)
+        ir.addWidget(b_dir)
+        ir.addStretch(1)
+        kc.lay.addLayout(ir)
+        h = QLabel("支持 .glb / .gltf / .vrm（VRoid）/ .obj / .stl / .ply，会自动转成像素风小方块拼的样子（游戏 mod 没法直接读 3D 文件）。"
+                   "FBX 先用免费的 Blender 导出成 .glb。转出来是侧着或背对你，就换个“转 90°/180°”再导一次。"
+                   "请只用你有权使用的模型；要公开分享，选 CC0 / CC-BY 许可的，并注明原作者。")
+        h.setProperty("role", "hint")
+        h.setWordWrap(True)
+        kc.lay.addWidget(h)
+        pg.add(kc)
+
         top = QHBoxLayout()
         top.setSpacing(18)
         pc = Card("预览", "preview")
         self.preview = FairyPreview()
-        pc.lay.addWidget(self.preview, 1)
+        self.skin_preview = QLabel()
+        self.skin_preview.setAlignment(Qt.AlignCenter)
+        self.skin_preview.setMinimumSize(300, 360)
+        self.preview_stack = QStackedWidget()
+        self.preview_stack.addWidget(self.preview)
+        self.preview_stack.addWidget(self.skin_preview)
+        pc.lay.addWidget(self.preview_stack, 1)
         pc.setMinimumWidth(340)
         top.addWidget(pc, 0)
 
-        cc = Card("配色", "palette")
+        cc = Card("配色（阿萤）", "palette")
         pr = QHBoxLayout()
         pr.setSpacing(8)
         for name in PALETTES:
@@ -971,6 +1057,111 @@ class SettingsWindow(QWidget):
         pg.finish()
         return pg
 
+    # ---------------------------------------------------------- 形象（皮肤）
+    def _mod_dir(self):
+        rd = self.store.runtime_dir()
+        return rd.parent if rd else None
+
+    def _reload_skins(self, select: str | None = None):
+        while self.skin_row.count():
+            it = self.skin_row.takeAt(0)
+            if it.widget():
+                self.skin_group.removeButton(it.widget())
+                it.widget().deleteLater()
+        self.skin_tiles = {}
+        for sid, name, _ in skinlib.list_skins(self._mod_dir()):
+            sk = skinlib.load(sid, self._mod_dir())
+            pix = np_pixmap(skinlib.render(sk, 200, 30, bg=(26 / 255, 26 / 255, 31 / 255))) if sk else QPixmap()
+            t = SkinTile(sid, name, pix)
+            t.clicked.connect(lambda _=False, k=sid: self._choose_skin(k))
+            self.skin_group.addButton(t)
+            self.skin_row.addWidget(t)
+            self.skin_tiles[sid] = t
+        self.skin_row.addStretch(1)
+        cur = select or self.game.get("Skin", "ayin")
+        if cur not in self.skin_tiles:
+            cur = "ayin"
+        if cur in self.skin_tiles:
+            self.skin_tiles[cur].setChecked(True)
+        self._show_skin_preview(cur)
+
+    def _show_skin_preview(self, sid):
+        if sid == "ayin":
+            self.preview_stack.setCurrentIndex(0)
+            return
+        sk = skinlib.load(sid, self._mod_dir())
+        if not sk:
+            self.preview_stack.setCurrentIndex(0)
+            return
+        self.skin_preview.setPixmap(np_pixmap(skinlib.render(sk, 340, 30, bg=(18 / 255, 18 / 255, 21 / 255))))
+        self.preview_stack.setCurrentIndex(1)
+
+    def _choose_skin(self, sid):
+        self._game_set("Skin", sid)
+        self._show_skin_preview(sid)
+        name = self.skin_tiles[sid].name if sid in self.skin_tiles else sid
+        self._set_status(f"形象换成「{name}」，游戏里 2 秒内生效")
+
+    def _open_skin_dir(self):
+        import os
+        import subprocess
+
+        md = self._mod_dir()
+        d = (md / "runtime" / "skins") if md else None
+        if not d:
+            self._set_status("还没找到游戏目录，先在“关于”页确认游戏路径", warn=True)
+            return
+        d.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32":
+            os.startfile(str(d))  # noqa: S606
+        else:
+            subprocess.Popen(["xdg-open", str(d)])  # noqa: S603,S607
+
+    def _import_model(self, path: str | None = None):
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "选择 3D 模型", str(Path.home()),
+                                                  "3D 模型 (*.glb *.gltf *.vrm *.obj *.stl *.ply *.fbx)")
+        if not path:
+            return
+        md = self._mod_dir()
+        if not md:
+            self._set_status("还没找到游戏目录，导入的形象放不进游戏。先在“关于”页确认游戏路径", warn=True)
+            return
+        yaw = float(self.seg_face.value())
+        budget = int(self.seg_detail.value())
+        self._set_status("正在把模型转成小方块……（大模型可能要十几秒）")
+        if not getattr(self, "_import_hooked", False):
+            self.import_finished.connect(self._import_done)
+            self._import_hooked = True
+
+        def work():
+            try:
+                sk = skinlib.voxelize(Path(path), budget=budget, yaw_deg=yaw, name=Path(path).stem)
+                d = md / "runtime" / "skins"
+                d.mkdir(parents=True, exist_ok=True)
+                sid = sk.id
+                if sid in skinlib.BUILTIN:   # 别盖掉自带形象
+                    sid = sk.id = sid + "_导入"
+                (d / f"{sid}.skin").write_text(skinlib.dumps(sk, f"由 {Path(path).name} 转换（灵伴设置页）"), encoding="utf-8")
+                res = ("ok", sid, f"导入好了：{sk.voxel_count} 个小方块、{len(sk.colors)} 种颜色，已经换上，游戏里 2 秒内生效")
+            except skinlib.ImportErrorCN as e:
+                res = ("err", None, str(e))
+            except Exception as e:  # noqa: BLE001
+                res = ("err", None, f"转换失败：{e}")
+            self._import_result = res
+            self.import_finished.emit()   # 跨线程信号，回到界面线程处理
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _import_done(self):
+        kind, sid, msg = getattr(self, "_import_result", ("err", None, "未知错误"))
+        if kind == "ok":
+            self._reload_skins(select=sid)
+            self._choose_skin(sid)
+            self._set_status(msg)
+        else:
+            self._set_status(msg, warn=True)
+
     def _apply_palette(self, name):
         pal = PALETTES[name]
         for k, v in pal.items():
@@ -981,6 +1172,7 @@ class SettingsWindow(QWidget):
     def _color_changed(self, key, rgb, quiet=False):
         self.preview.colors[key] = list(rgb)
         self.preview.update()
+
         if key in ("body", "wing", "accent"):
             self.plocal.setdefault("colors", {})[key] = list(rgb)
             if not quiet:
@@ -1209,6 +1401,9 @@ class SettingsWindow(QWidget):
         self.f_banter = QLineEdit()
         self.f_banter.textEdited.connect(lambda _: self._dirty())
         c.lay.addWidget(row("吐槽开关", self.f_banter))
+        self.f_look = QLineEdit()
+        self.f_look.textEdited.connect(lambda _: self._dirty())
+        c.lay.addWidget(row("看一眼屏幕", self.f_look, "截一张图给她看（图片不出你的电脑）。也可以直接说“你看这个”"))
         pg.add(c)
         c2 = Card("游戏内", "in game")
         for k, d in (("F10", "显示 / 隐藏精灵"), ("Ctrl + F10", "切换位置（右肩 / 左肩 / 头顶）"), ("Ctrl + Shift + F10", "写诊断日志")):
@@ -1280,6 +1475,7 @@ class SettingsWindow(QWidget):
         self.s_height.set_value(g["HeightOffset"])
         self.seg_combat.set_value(g["CombatBehavior"])
         self.seg_idle.set_value(g.get("IdleStyle", "perch"))
+        self._reload_skins()
         self.t_bubble.setChecked(bool(g["ShowBubble"]))
         self.t_tag.setChecked(bool(g["ShowNameTag"]))
         self.s_font.set_value(g["BubbleFontSize"])
@@ -1312,6 +1508,7 @@ class SettingsWindow(QWidget):
         self.f_type.setText(hk.get("type_chat", ""))
         self.f_stop.setText(hk.get("stop_talking", ""))
         self.f_banter.setText(hk.get("toggle_banter", ""))
+        self.f_look.setText(hk.get("look", "ctrl+alt+v"))
         self._loading = False
         self._load_models()
 
@@ -1344,7 +1541,7 @@ class SettingsWindow(QWidget):
         st.set("banter.auto_tips", self.t_tips.isChecked())
         st.set("guides.web_search", self.t_web.isChecked())
         st.set("hotkeys.push_to_talk", self.k_ptt.value)
-        for k, f in (("type_chat", self.f_type), ("stop_talking", self.f_stop), ("toggle_banter", self.f_banter)):
+        for k, f in (("type_chat", self.f_type), ("stop_talking", self.f_stop), ("toggle_banter", self.f_banter), ("look", self.f_look)):
             st.set(f"hotkeys.{k}", f.text().strip())
 
     # ---------------------------------------------------------- 游戏实时设置

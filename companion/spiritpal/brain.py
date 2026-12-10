@@ -30,6 +30,9 @@ STRAY_TAG_RE = re.compile(r"【[^】]{1,8}】|\[[^\]]{1,8}\]")
 FULL_SENTENCE_CHARS = 6
 MAX_SENTENCES = {"chat": 2, "guide": 4, "event": 1}
 
+LOOK_EXTRA = ("【看画面】玩家给你看了一张游戏截图（附在这句话里）。只说你在图里真的看到的东西：血量、敌人、地形、菜单上的字等。"
+              "看不清或不确定就直说看不清，别编图里没有的内容。和玩家的问题有关的先说。")
+
 NO_GUIDE_EXTRA = (
     "【没查到资料】玩家问的是游戏攻略，但攻略本里没有相关内容。"
     "你必须老实承认没查到：用你的风格俏皮地说一到两句，可以建议去 B 站或攻略站搜搜。"
@@ -158,9 +161,14 @@ class Brain:
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
 
     # ------------------------------------------------------------ 外部调用
-    def user_said(self, text: str, emotion: str | None = None):
+    def user_said(self, text: str, emotion: str | None = None, look: bool = False):
         self._user_last = time.time()
-        self._push(0, ("user", f"{text}\n（语音里听得出玩家的语气：{emotion}）" if emotion else text))
+        payload = f"{text}\n（语音里听得出玩家的语气：{emotion}）" if emotion else text
+        self._push(0, ("look" if look else "user", payload))
+
+    def look(self, text: str = ""):
+        """按“看一眼”键：截图让她看看现在的画面。"""
+        self.user_said(text or "你看看我现在这个画面，说说你的看法。", look=True)
 
     def game_event(self, ev: dict):
         kind = ev.get("type", "")
@@ -300,6 +308,8 @@ class Brain:
             try:
                 if kind == "user":
                     self._reply(payload)
+                elif kind == "look":
+                    self._reply(payload, look=True)
                 else:
                     self._react(payload)
             except Exception as e:
@@ -427,17 +437,52 @@ class Brain:
         self._last_spoke = time.time()
         return "".join(state["said"]).strip()
 
-    def _reply(self, text: str):
+    def _screenshot(self, forced: bool) -> str | None:
+        """需要的话截一张图。forced=按了“看一眼”键；否则只在玩家说“你看/这是什么”之类的话时截。"""
+        vc = self.cfg.get("vision", {}) or {}
+        if not vc.get("enabled", True):
+            return None
+        if not self.llm.can_see():
+            if forced:
+                self.speaker.say(f"我现在用的脑子看不见画面……换个能看图的模型吧，比如 qwen3.5。", "sad")
+            return None
+        from .vision import grab_screen
+
+        img, why = grab_screen(int(vc.get("max_side", 1024)))
+        if img is None:
+            log.info("没截到图：%s", why)
+            if forced:
+                self.speaker.say("我这边看到的是一片黑……把游戏改成无边框窗口试试？", "sad")
+            return None
+        return img
+
+    def _reply(self, text: str, look: bool = False):
+        from .vision import LOOK_WORDS
+
         cancel_id = self._cancel
         if self.ui:
             self.ui.status("思考中…")
             self.ui.user_text(text)
         msgs = [{"role": "system", "content": self._system()}, *self.history,
                 {"role": "user", "content": text}]
+        vc = self.cfg.get("vision", {}) or {}
+        img = None
+        if look or (vc.get("auto_on_words", True) and LOOK_WORDS.search(text)):
+            if self.ui:
+                self.ui.status("看一眼…")
+            img = self._screenshot(forced=look)
+            if look and not img:
+                # 按了“看一眼”却没看到：已经说明原因了，不再让模型对着空气描述画面
+                if self.ui:
+                    self.ui.status("")
+                return
+            if img:
+                msgs[0]["content"] = self._system(LOOK_EXTRA)
+                msgs = self.llm.with_image(msgs, img, self.llm.provider)
         tools = TOOLS if self.llm.tools_supported else None
         mode = "chat"
         # 听起来像在问攻略：不指望模型自己去查（实测 4 个本地模型 24 次里 0 次主动调用），程序先查
-        if GUIDE_WORDS.search(text):
+        if GUIDE_WORDS.search(text) and not img:
             mode = "guide"
             tools = None
             ref, confident = self._lookup_scored(text)
@@ -449,6 +494,10 @@ class Brain:
                 mode = "chat"
         answer = ""
         calls = []
+
+        if img:
+            tools = None
+            mode = "guide"   # 描述画面允许多说两句
 
         def gen():
             for c in self.llm.stream(msgs, tools):

@@ -88,11 +88,15 @@ cd companion
 | 当前用哪个角色 | 同上 | `[persona] name`（`companion\personas\` 下的文件夹名） | 重启 |
 | 角色名字、称呼、性格 | `companion\personas\<角色>\persona.local.toml` | `name`、`player_call`、`system_prompt` | 重启 |
 | 角色音色、语速 | 同上 | `[voice] kokoro_voice`（中文女声，编号**不连续**，比如没有 `zf_020`；只能用 `companion\spiritpal\tts.py` 里 `KOKORO_ZH_FEMALE` 列出的，或设置页下拉框里的）、`speed`、`qwen_speaker` | 重启 |
-| 精灵颜色 | 同上 `[colors]` 和下面的 settings.txt | `body` / `wing` / `accent`，0~1 的 RGB 数组 | 游戏内 2 秒 |
+| 精灵颜色（只对阿萤生效） | 同上 `[colors]` 和下面的 settings.txt | `body` / `wing` / `accent`，0~1 的 RGB 数组 | 游戏内 2 秒 |
+| 换形象 | settings.txt | `Skin`：`ayin` / `crane` / `lantern` / `sword` / `sparrow`，或 `runtime\skins\` 里导入的文件名（不带 .skin） | 游戏内 2 秒 |
+| 用网上下载的 3D 模型 | 让玩家在设置页「形象 → 导入 3D 模型…」里选文件；或者运行 `.venv\Scripts\python -c "from spiritpal import skins; s=skins.voxelize(r'模型路径'); open(r'<游戏>\...\runtime\skins\'+s.id+'.skin','w',encoding='utf-8').write(skins.dumps(s))"`，再把 `Skin` 设成 `s.id` | 支持 .glb/.gltf/.vrm/.obj/.stl/.ply；FBX 要先用 Blender 导出 .glb。会变成像素风小方块。只用玩家有权使用的模型 | 游戏内 2 秒 |
+| 站着不动时 | settings.txt | `IdleStyle`：`perch`（落肩，默认）/ `orbit`（绕着飞） | 游戏内 2 秒 |
+| 看一眼屏幕 | `config.local.toml` | `[vision] enabled`、`auto_on_words`（说“你看这个”时自动截图）、`[hotkeys] look`（默认 `ctrl+alt+v`）。要能看图的模型（qwen3.5 系列可以）；全屏独占模式截图是黑的，让玩家改成无边框窗口 | 重启 |
 | 精灵大小、位置、扇翅幅度、灯光、战斗时躲开还是隐身、气泡字号 | `<游戏>\platform\steam\ue4ss\Mods\SpiritPal\runtime\settings.txt` | 每行 `键<Tab>值`，见下 | 游戏内 2 秒，不用重进 |
 
 `settings.txt` 可用的键（其它键会被忽略，数值会被限制在安全范围内）：
-`Scale`(0.4~2.5)、`Mode`(`shoulder_right`/`shoulder_left`/`above`)、`SideOffset`、`HeightOffset`、`BackOffset`、`WingAmplitude`(0.3~1.8)、`LightIntensity`(0~5000)、`LightRadius`、`BubbleFontSize`(12~40)、`ShowBubble`(1/0)、`ShowNameTag`(1/0)、`CombatBehavior`(`dodge`/`hide`)、`NameTag`、`BodyColor`/`WingColor`/`AccentColor`/`HairColor`/`LightColor`（`r,g,b`，0~1）。
+`Scale`(0.4~2.5)、`Mode`(`shoulder_right`/`shoulder_left`/`above`)、`SideOffset`、`HeightOffset`、`BackOffset`、`WingAmplitude`(0.3~1.8)、`LightIntensity`(0~5000)、`LightRadius`、`BubbleFontSize`(12~40)、`ShowBubble`(1/0)、`ShowNameTag`(1/0)、`CombatBehavior`(`dodge`/`hide`)、`IdleStyle`(`perch`/`orbit`)、`Skin`、`PerchDelay`(2~60 秒)、`NameTag`、`BodyColor`/`WingColor`/`AccentColor`/`HairColor`/`LightColor`（`r,g,b`，0~1）。
 
 写 TOML 时只写要改的键，例如：
 
@@ -121,6 +125,9 @@ engine = "sapi"
 | 游戏里没有精灵 | UE4SS.log 有没有 `[SpiritPal] v… 已加载` | 没有：UE4SS 没装好或 mods.txt 没启用，重做 2.1/2.2。有但没“精灵已生成”：看 spiritpal.log；让玩家在游戏里按 `Ctrl+Shift+F10` 写诊断再看 |
 | 精灵一卡一卡 | spiritpal.log 的“诊断 刷新方式”是不是 `every-frame` | 不是：UE4SS 版本太老，换最新版 |
 | 战斗时挡视线 | settings.txt | `CombatBehavior` 设 `hide`，或调小 `Scale` |
+| 换了形象但游戏里还是阿萤 | spiritpal.log 里“换形象：…” | 写的是 `换形象：ayin` + “读取失败”：`Skin` 名字和 `runtime\skins\` 里的文件名对不上 |
+| 导入的模型侧着/背对玩家 | — | 设置页导入时选“转 90°/180°/270°”重新导入 |
+| 说“你看”她却说看不见 | `ollama show <模型>` 的 Capabilities 有没有 vision | 没有：换 qwen3.5 系列；有但说一片黑：游戏改无边框窗口 |
 | 她不说话 | `python -m spiritpal --check` | “连不上本地大模型”：开 Ollama / `ollama pull` 模型；模型名和 `[llm] model` 不一致：改成一样 |
 | 按 `` ` `` 没反应 | 输入法 | 切英文输入，或把 `push_to_talk` 改成 `"f9"`、`"caps_lock"`、`"mouse_x1"` |
 | 游戏变卡 | 任务管理器 → 性能 → GPU 专用显存 | 显存快满：换小一号模型；游戏开 DLSS「质量/平衡」；帧率上限设 60 |

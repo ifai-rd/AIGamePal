@@ -8,6 +8,11 @@ modelscope>=1.20
 torchaudio
 pynput>=1.7.7
 PySide6>=6.7
+# 形象：把 3D 模型转成游戏里的像素风形象；“看一眼”截图
+trimesh>=4.0
+scipy>=1.11
+pillow>=10
+mss>=9.0
 # 推荐：本地中文语音（会顺带装 PyTorch CPU 版，约 1GB）
 kokoro>=0.9.4
 misaki[zh]>=0.9.4

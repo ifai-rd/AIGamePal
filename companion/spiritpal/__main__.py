@@ -4,6 +4,8 @@ python -m spiritpal            正常启动（悬浮立绘 + 托盘 + 按键说�
 python -m spiritpal --check    检查环境（Ollama、模型、麦克风、游戏目录）
 python -m spiritpal --voices   试听 Kokoro 中文女声，挑一个喜欢的
 python -m spiritpal --console  不开界面，在命令行里打字聊天（调试用）
+python -m spiritpal --preview-skin 形象 输出.png   画形象三视图（做形象时自查）
+python -m spiritpal --voxelize 模型.glb 输出.skin  3D 模型转像素风形象
 """
 from __future__ import annotations
 
@@ -262,6 +264,11 @@ def run_gui(cfg, persona):
         if app.brain:
             app.brain.interrupt()
 
+    def look_now():
+        if app.ready:
+            app.brain.interrupt()
+            app.brain.look()
+
     # pynput 回调在别的线程，切回界面线程
     def on_ui(fn):
         return lambda: bus.call_soon(fn)
@@ -271,6 +278,7 @@ def run_gui(cfg, persona):
         hk.get("type_chat", ""): on_ui(chat.popup),
         hk.get("stop_talking", ""): stop_talking,
         hk.get("toggle_banter", ""): on_ui(toggle_banter),
+        hk.get("look", ""): look_now,
     })
     keys.start()
 
@@ -288,6 +296,7 @@ def run_gui(cfg, persona):
     tray = make_tray(qapp, persona, {
         "设置…": open_settings_window,
         "打字聊天": chat.popup,
+        "看一眼屏幕": look_now,
         "显示/隐藏立绘": toggle_overlay,
         "静音/取消静音": toggle_mute,
         "主动吐槽 开/关": toggle_banter,
@@ -357,13 +366,46 @@ def apply_perf(perf: dict):
     logging.getLogger("spiritpal").info("性能：推理线程 %s，低优先级 %s", threads or "不限", low)
 
 
+def cmd_skin_tools(args):
+    """形象工具：给玩家或 AI 助手在不开游戏的情况下做形象、看效果。"""
+    import numpy as np
+
+    from . import skins
+
+    if args.voxelize:
+        src, out = args.voxelize
+        s = skins.voxelize(Path(src))
+        Path(out).write_text(skins.dumps(s, f"由 {Path(src).name} 转换"), encoding="utf-8")
+        print(f"转好了：{s.voxel_count} 个方块，{len(s.colors)} 种颜色 → {out}")
+        return
+    src, out = args.preview_skin
+    p = Path(src)
+    if p.exists():
+        s = skins.parse(p.read_text(encoding="utf-8"))
+    else:
+        s = skins.load(src, None)
+    if not s or not (s.parts or s.voxels):
+        print(f"读不出形象：{src}")
+        sys.exit(1)
+    img = np.hstack([skins.render(s, 360, az, wing_deg=w) for az, w in ((0, 0), (40, 25), (90, -25))])
+    skins.save_png(img, Path(out))
+    print(f"{s.name or p.stem}：{len(s.parts)} 个部件、{s.voxel_count} 个方块 → {out}（左：正面，中：斜侧，右：侧面；精灵面朝画面）")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="spiritpal")
     ap.add_argument("--config", type=Path)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--voices", action="store_true")
     ap.add_argument("--console", action="store_true")
+    ap.add_argument("--preview-skin", nargs=2, metavar=("形象文件或名字", "输出.png"),
+                    help="把一个形象画成正面/斜侧/侧面三张预览图（不用开游戏）")
+    ap.add_argument("--voxelize", nargs=2, metavar=("3D模型", "输出.skin"),
+                    help="把 3D 模型转成像素风形象文件")
     args = ap.parse_args()
+    if args.preview_skin or args.voxelize:
+        cmd_skin_tools(args)
+        return
     setup_logging()
     cfg = load_config(args.config)
     persona = load_persona(cfg["persona"].get("name", "ayin"))

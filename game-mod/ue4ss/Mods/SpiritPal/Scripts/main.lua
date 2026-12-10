@@ -24,15 +24,31 @@ local Bubble = require("bubble")
 local Bridge = require("bridge")
 local GameState = require("gamestate")
 local LiveCfg = require("livecfg")
+local Skin = require("skin")
 local UEHelpers = require("UEHelpers")
 
 U.log("v" .. VERSION .. " 加载中，目录=" .. MOD_DIR)
+
+-- 读形象文件；读不到就用内置的阿萤
+local function loadSkin(name)
+    if not name or name == "" or name == "ayin" then return nil, "ayin" end
+    local sk, err = Skin.load(name, MOD_DIR)
+    if not sk then
+        U.log("形象 " .. tostring(name) .. " 读取失败，用阿萤：" .. tostring(err))
+        return nil, "ayin"
+    end
+    if type(err) == "table" and #err > 0 then U.log("形象 " .. name .. " 提示：" .. table.concat(err, "；")) end
+    return sk, name
+end
+local initialSkin, initialSkinId = loadSkin(cfg.Skin)
 
 local S = {
     enabled = cfg.Enabled ~= false,
     userHidden = false,
     follow = Follow.new(cfg),
-    body = Body.new(cfg),
+    body = Body.new(cfg, initialSkin),
+    skinId = initialSkinId,
+    pendingSkin = nil,
     bubble = Bubble.new(cfg),
     bridge = cfg.BridgeEnabled and Bridge.new(RUNTIME) or nil,
     gs = nil,
@@ -155,6 +171,8 @@ local function runCommand(c)
         S.userHidden = c[2] == "0"
     elseif cmd == "mode" then
         S.follow:setMode(c[2])
+    elseif cmd == "skin" then
+        S.pendingSkin = c[2]
     elseif cmd == "colors" then
         local cols = {}
         cols.body = parseColor(c[2]); cols.wing = parseColor(c[3]); cols.accent = parseColor(c[4])
@@ -225,6 +243,18 @@ local function frame()
     local v0 = U.vec(U.call(ctx.pawn, "GetVelocity"))
     S.playerActive = v0 ~= nil and (v0.X * v0.X + v0.Y * v0.Y) > 2500 and U.field(ctx.pc, "bCinematicMode") ~= true
     local reason = hiddenReason(ctx, cam)
+
+    -- 换形象（设置页改了 Skin）
+    if S.pendingSkin then
+        local want = S.pendingSkin
+        S.pendingSkin = nil
+        local sk, id = loadSkin(want)
+        S.skinId = id
+        S.body:setSkin(sk)
+        S.spawnRetryAt = 0
+        U.log("换形象：" .. id)
+        emit("skin_changed", { skin = id })
+    end
 
     -- 生成身体
     if not S.body:alive() and now >= S.spawnRetryAt then

@@ -12,6 +12,7 @@ from spiritpal.guides import GuideFinder, tokenize
 from spiritpal.tts import NoTTS, clean_for_speech
 
 REQUESTS = []
+VISION = {"on": True}
 
 class Fake(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -19,11 +20,19 @@ class Fake(http.server.BaseHTTPRequestHandler):
         body = json.dumps({"models": [{"name": "qwen3.5:4b"}]}).encode()
         self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
     def do_POST(self):
-        n = int(self.headers["Content-Length"]); req = json.loads(self.rfile.read(n)); REQUESTS.append(req)
+        n = int(self.headers["Content-Length"]); req = json.loads(self.rfile.read(n))
+        if self.path == "/api/show":
+            caps = ["completion", "vision"] if VISION["on"] else ["completion", "tools"]
+            body = json.dumps({"capabilities": caps}).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
+            return
+        REQUESTS.append(req)
         last = req["messages"][-1]["content"]
         system = req["messages"][0]["content"]
         if req.get("tools") and "记住" in last:
             chunks = [{"message": {"content": "", "tool_calls": [{"function": {"name": "remember", "arguments": {"fact": "玩家喜欢用双刀"}}}]}, "done": True}]
+        elif req["messages"][-1].get("images"):
+            chunks = [{"message": {"content": "【惊讶】我看到你只剩三成血了！快喝药。"}, "done": True}]
         elif "【没查到资料】" in system:
             chunks = [{"message": {"content": "【难过】本萤的小本本上没记这个呢。去 B 站搜搜吧！影刹会幻影连招，在断魂崖枯树下有宝箱。"}, "done": True}]
         elif "【攻略资料" in system:
@@ -190,6 +199,37 @@ def main():
     link.send("say", "新的一轮")
     new = (rt / "inbox.txt").read_text(encoding="utf-8").splitlines()
     assert new[0] != inbox[0] and new[1] == "say\t新的一轮", new[:2]
+
+    # 看一眼：截图挂在最后一条用户消息上，交给能看图的模型
+    import spiritpal.vision as vision
+    vision.grab_screen = lambda max_side=1024: ("QUFBQQ==", "ok")
+    spoken.clear()
+    brain.user_said("你看我现在这个血量危险吗")
+    wait(1)
+    time.sleep(0.3)
+    print("看一眼:", spoken)
+    req = REQUESTS[-1]
+    assert req["messages"][-1]["images"] == ["QUFBQQ=="] and "【看画面】" in req["messages"][0]["content"]
+    assert not req.get("tools") and spoken and "三成血" in spoken[0]
+    # 历史里只存文字，不存图片
+    assert all("images" not in m for m in brain.history)
+    # 模型看不了图：按“看一眼”键时老实说，不截图
+    VISION["on"] = False
+    llm._vision = None
+    n0 = len(REQUESTS)
+    spoken.clear()
+    brain.look()
+    wait(1)
+    time.sleep(0.3)
+    print("看不见:", spoken)
+    assert any("看不见" in s for s in spoken) and len(spoken) == 1, spoken
+    assert all(not r["messages"][-1].get("images") for r in REQUESTS[n0:])
+
+    # 截图编码：缩小并压成 JPEG
+    import base64
+    arr = (np.random.default_rng(0).random((1440, 2560, 3)) * 255).astype(np.uint8)
+    jpg = base64.b64decode(vision.encode_jpeg(arr, 1024))
+    assert jpg[:2] == b"\xff\xd8" and len(jpg) < 2_000_000
 
     assert clean_for_speech("（叉腰）哼～大侠😀 **厉害**") == "哼大侠 厉害"
     print("PASS companion e2e")

@@ -32,11 +32,22 @@ if errorlevel 1 (
   echo 有依赖装失败了。可以先把 config.toml 里 [tts] engine 改成 "sapi"，用 Windows 自带语音。
   pause & exit /b 1
 )
+rem 有 Ollama 但还没下载默认大模型：问一下要不要下（Ollama 的模型仓库国内能直接连）
+where ollama >nul 2>nul
+if not errorlevel 1 (
+  ollama list 2>nul | findstr /i /c:"qwen3.5:4b" >nul
+  if errorlevel 1 (
+    echo.
+    echo 还没有默认大模型 qwen3.5:4b（约 3.4GB，12GB 显存的显卡边玩边聊最稳）。
+    choice /c YN /m "现在下载吗"
+    if not errorlevel 2 ollama pull qwen3.5:4b
+  )
+)
 echo.
 echo ==== 检查环境 ====
 python -m spiritpal --check
 echo.
-echo 装好了！双击 start.bat 启动。
+echo 装好了！双击 start.bat 启动；想换形象、声音、性格，双击 settings.bat。
 pause
 exit /b 0
 
