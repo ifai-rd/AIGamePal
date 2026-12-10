@@ -87,6 +87,12 @@ return {
     StateIntervalMs = 400,      -- 游戏状态写出间隔
     InboxIntervalMs = 80,       -- 读取指令间隔
     LowHpRatio = 0.25,
+    CriticalHpRatio = 0.10,     -- 血量低于这个比例 = “快没血了”，喊你跑/喝药
+    HealRatio = 0.15,           -- 一下回了这么多血 = 喝药了
+    FallHeight = 1200,          -- 3 秒内掉了这么高（厘米）= 摔下去了
+    WanderSeconds = 120,        -- 这段时间里走了 WanderPath 厘米以上、离起点却不到两成 = 原地打转/迷路
+    WanderPath = 4000,
+    WanderCooldown = 420,
     BigHitRatio = 0.22,         -- 单次掉血超过最大血量的这个比例 = “被打懵了”
     IdleChatSeconds = 75,       -- 发呆多久触发闲聊事件
 

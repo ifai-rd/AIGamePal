@@ -26,3 +26,4 @@ jobs:
           python tests/test_companion.py
           python tests/test_tts_local.py
           python tests/test_boss_log.py
+          python tests/test_fun_events.py

@@ -43,7 +43,8 @@ GUIDE_EXTRA = (
 TOOLS = [
     {"type": "function", "function": {
         "name": "search_guide",
-        "description": "查《影之刃零》的攻略资料：Boss打法、地图路线、收集品位置、配装、机制等。玩家问游戏相关的具体问题时调用。",
+        "description": "查《影之刃零》的攻略资料：Boss打法、地图路线、收集品位置、配装、机制等。玩家问游戏相关的具体问题时调用。"
+                       "玩家说“这关”“这个Boss”“这里”时，用【游戏实时状态】里的 Boss 名或地名当关键词。",
         "parameters": {"type": "object", "properties": {
             "query": {"type": "string", "description": "搜索关键词，中文，例如“魔渊 打法”"}},
             "required": ["query"]}}},
@@ -68,6 +69,11 @@ EVENT_RULES = {
     "idle_long": (4, 0.9, 180),
     "combat_start": (1, 0.15, 90),
     "combat_end": (2, 0.3, 60),
+    "critical_hp": (9, 1.0, 25),      # 血快空了：必须马上喊
+    "healed": (3, 0.45, 50),
+    "fell": (6, 0.8, 30),
+    "wandering": (5, 0.95, 300),
+    "stamina_out": (5, 0.55, 60),
     "session_start": (10, 1.0, 0),
     "session_end": (10, 1.0, 0),
     "long_session": (6, 1.0, 0),
@@ -134,6 +140,10 @@ class Brain:
         if not rule or not self.banter_on:
             return
         prio, prob, cooldown = rule
+        if kind == "healed" and ev.get("wasted"):
+            prio, prob = 6, 0.9
+        if kind == "player_died" and ev.get("fell"):
+            ev["_extra"] = "（是从高处摔下去摔死的，不是被打死的）"
         now = time.time()
         if now - self._last_event.get(kind, 0) < cooldown:
             return
@@ -442,7 +452,7 @@ class Brain:
             desc = tmpl
         if kind == "player_died" and ev.get("boss") and ev.get("bossHpRatio") is not None:
             desc += f"（死在 Boss {ev['boss']} 手里，Boss 还剩 {100 * ev['bossHpRatio']:.0f}% 血）"
-        desc += self.boss_note(kind, ev)
+        desc += self.boss_note(kind, ev) + ev.get("_extra", "")
         msgs = [{"role": "system", "content": self._system()},
                 *list(self.history)[-4:],
                 {"role": "user", "content": f"[游戏事件，不是玩家说的话] {desc}\n用你的风格说一句（二十五字以内）。"}]
