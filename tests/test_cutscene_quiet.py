@@ -22,6 +22,10 @@ def test_quiet_in_cutscene():
 
 
 def test_round_avatar_paints():
+    import importlib.util
+    if importlib.util.find_spec("PySide6") is None:
+        print("SKIP 小圆头像（没装 PySide6，和 test_settings_card 一样）")
+        return
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
     from spiritpal.config import load_config, load_persona
