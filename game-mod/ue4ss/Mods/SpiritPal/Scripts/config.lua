@@ -28,9 +28,14 @@ return {
     CombatExtraHeight = 55,     -- 战斗时额外飞高多少
     CombatForward = 60,         -- 战斗时往远离镜头的方向挪多少
     CombatSideScale = 1.3,      -- 战斗时横向距离放大倍数
-    CombatScale = 0.75,         -- 战斗时缩小到多少
+    RunScale = 0.88,            -- 跑起来时缩到多少（慢慢变）
+    DashScale = 0.8,            -- 冲刺时缩到多少
+    PerchFlutter = 8,           -- 落在肩上时翅膀轻扇的幅度（度），0 = 完全不动
+    PerchFlutterHz = 0.7,       -- 落在肩上时轻扇的频率
+    CombatScale = 1.0,          -- 战斗时缩小到多少（实玩：一打一停就忽大忽小，默认不缩）
     CombatLight = 0.35,         -- 战斗时灯光亮度比例
     CombatHoldSeconds = 4,      -- 最后一次攻击/挨打后多久算脱战
+    BossBehavior = "hide",      -- 打 Boss 时：hide（藏起来，只留桌面右下角的小圆头像说话）/ follow（照常跟着）
     CombatKeys = { "LEFT_MOUSE_BUTTON", "RIGHT_MOUSE_BUTTON" }, -- 按这些键就算进入战斗
     -- 任何时候：精灵离画面正中心太近（夹角小于这个度数）就往旁边让；离镜头太近就先隐身
     AvoidCenterDeg = 14,
