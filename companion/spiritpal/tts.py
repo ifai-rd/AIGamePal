@@ -231,6 +231,48 @@ class SapiTTS(TTS):
         return _wav_bytes_to_np(tmp.read_bytes())
 
 
+def _kill_with_us(proc):
+    """Windows：把拉起的服务放进一个“随我们一起关”的作业对象（Job Object）。
+    实测直接点黑窗口的 × 关掉陪伴程序时 atexit 不会执行，服务会一直占着 1.8GB 显存；
+    放进作业对象后，我们的进程一没，系统就把它（连同它开的子进程）一起关掉。返回作业句柄（要一直留着）。"""
+    if os.name != "nt" or proc is None:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        class IO_COUNTERS(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_ulonglong) for n in ("ReadOperationCount", "WriteOperationCount",
+                        "OtherOperationCount", "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+        class BASIC(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class EXTENDED(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", BASIC), ("IoInfo", IO_COUNTERS),
+                        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        job = k32.CreateJobObjectW(None, None)
+        info = EXTENDED()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):  # 9 = 扩展限制信息
+            raise OSError(ctypes.get_last_error())
+        if not k32.AssignProcessToJobObject(job, wintypes.HANDLE(int(proc._handle))):
+            raise OSError(ctypes.get_last_error())
+        return job
+    except Exception as e:  # noqa: BLE001
+        log.warning("没能让语音服务随陪伴程序一起关（点 × 退出时它可能还开着）：%s", e)
+        return None
+
+
 def in_quiet_hours(spec: str, now: time.struct_time | None = None) -> bool:
     """spec 形如 "00:00-08:00"（本机时间）；跨零点的 "23:00-07:00" 也行。空 = 不限制。"""
     m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*", spec or "")
@@ -306,6 +348,7 @@ class GptSovitsTTS(TTS):
         import atexit
 
         atexit.register(self.stop_server)
+        self._job = _kill_with_us(self.proc)
         deadline = time.time() + float(self.cfg.get("launch_timeout", 60))
         while time.time() < deadline:
             if self._alive():

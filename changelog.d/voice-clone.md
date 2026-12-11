@@ -2,3 +2,4 @@
 - 克隆录音超过 10 秒时，在句子停顿处切开，不再切在半句话上；程序启动时先在后台预热，第一句不用等二十多秒；克隆真人时先切回 GPT-SoVITS 的通用底模（config 里的 base_gpt_weights / base_sovits_weights），不会混进别的音色。
 - GPT-SoVITS 语音服务自动开关：在 [tts.gptsovits] 填了 launch（启动脚本），陪伴程序启动时服务没开就自己拉起来，退出时关掉自己拉起的那个；quiet_hours（默认 0–8 点）不用它，改用 Kokoro，显卡留给别的程序。
 - 可以给角色指定专门训练的权重（gpt_weights / sovits_weights），每次启动都切过去，克隆过一次也不会把角色声音弄丢。
+- 直接点黑窗口的 × 关掉陪伴程序时，语音服务也会跟着关（Windows 作业对象），不会一直占着显存。
