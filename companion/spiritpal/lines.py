@@ -14,7 +14,7 @@ CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 
 CN_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000}
 NUM = r"[0-9零〇一二两三四五六七八九十百千万]+(?:\.[0-9]+)?"
 # 只抓“像在报数”的地方：第 N、N 次 / 回 / 米 / 分钟……；“一起”“一下子”“万一”这种不算
-COUNT_RE = re.compile(rf"第\s*({NUM})|({NUM})\s*(?:次|回|米|分钟|分|小时|个小时|天|%|％|成|条|层|秒|个|只|下|刀|瓶|级|年)")
+COUNT_RE = re.compile(rf"第\s*({NUM})|({NUM})\s*(?:次|回|米|分钟|分|小时|个小时|天|%|％|成|条|层|秒|个|只|下|刀|瓶|级|年|的血|血|点血|滴血|口血)")
 
 
 def cn2int(s: str) -> int | None:
@@ -115,6 +115,11 @@ def event_facts(kind: str, ev: dict) -> str:
         return "【结论】Boss 的血条不见了，不确定打没打过：别说打赢了，也别说输了。"
     if kind == "boss_appeared":
         return "【结论】这是第一次遇到这个 Boss。" if ev.get("firstTime") else ""
+    if kind == "session_end":
+        beaten = ev.get("beaten")
+        if beaten and beaten != "没有":
+            return f"【结论】今天他打败了 {beaten}，这是好事：小结里一定要夸这一点，别说成没打过或者黑历史。"
+        return "【结论】今天一个 Boss 都没打败。"
     if kind == "idle_long":
         return "【结论】他只是站着没动，没有死。别提死亡次数。"
     if kind == "session_start" and not ev.get("total_deaths_known", True):
