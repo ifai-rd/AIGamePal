@@ -17,7 +17,7 @@ function GS.new(cfg, emit)
         deaths = 0, bossesSeen = {}, sessionStart = os.time(),
         nextBossScan = 0, lastSnapshot = {},
         antics = Antics.new(cfg, emit), attrFails = 0,
-        idleStages = cfg.IdleChatStages or { cfg.IdleChatSeconds or 75, 180, 360 },
+        idleStages = cfg.IdleChatStages or { cfg.IdleChatSeconds or 15, 60, 180 },
     }, GS)
 end
 

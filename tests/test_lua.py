@@ -143,10 +143,10 @@ def test_gamestate_pbz_attrs():
     tick(500); tick(100); tick(0.4); tick(500)
     local died = data.player_died and data.player_died.deaths or 0
     local maxSeen = g.hpMax
-    -- 站着不动 7 分钟（不在打架）
+    -- 站着不动 4 分钟（不在打架）
     ev = {}
     local stages = {}
-    for i = 1, 4300 do tick(500, 0.1); if data.idle_long and data.idle_long.stage ~= stages[#stages] then stages[#stages+1] = data.idle_long.stage end end
+    for i = 1, 2500 do tick(500, 0.1); if data.idle_long and data.idle_long.stage ~= stages[#stages] then stages[#stages+1] = data.idle_long.stage end end
     return table.concat({tostring(maxSeen), tostring(died), table.concat(stages, "/")}, "|")
     ''')
     mx, died, stages = out.split("|")

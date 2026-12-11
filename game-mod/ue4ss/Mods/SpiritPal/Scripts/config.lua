@@ -89,9 +89,10 @@ return {
     BridgeEnabled = true,
     StateIntervalMs = 400,      -- 游戏状态写出间隔
     InboxIntervalMs = 80,       -- 读取指令间隔
-    LowHpRatio = 0.25,
+    LowHpRatio = 0.30,          -- 和游戏自己的低血心跳声差不多同时提醒
     BigHitRatio = 0.22,         -- 单次掉血超过最大血量的这个比例 = “被打懵了”
-    IdleChatSeconds = 75,       -- 发呆多久触发闲聊事件
+    IdleChatSeconds = 15,       -- 站着不动多久开始搭话（录视频要她多说话，别干等）
+    IdleChatStages = { 15, 60, 180 },  -- 站着不动时这几个时间点各说一次：搭话 → 催你干正事 → 等你回来
 
     ---------------------------------------------------------------- 整活提醒（摔、卡墙、绕圈、喝药、体力）
     AnticsEnabled = true,

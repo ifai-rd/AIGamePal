@@ -99,7 +99,7 @@ EVENT_RULES = {
     "low_stamina": (6, 0.6, 60),
     "recovered": (2, 0.25, 90),
     "map_changed": (5, 0.8, 60),
-    "idle_long": (4, 1.0, 60),     # 75 秒、3 分钟、6 分钟各来一次（mod 发），玩家自己会注意到，一定说
+    "idle_long": (4, 1.0, 10),     # 75 秒、3 分钟、6 分钟各来一次（mod 发），玩家自己会注意到，一定说
     "combat_start": (1, 0.15, 90),
     "combat_end": (2, 0.3, 60),
     "session_start": (10, 1.0, 0),
@@ -107,6 +107,7 @@ EVENT_RULES = {
     "long_session": (6, 1.0, 0),
     "title_earned": (9, 1.0, 0),
     "poke": (10, 1.0, 0),          # 按“现在说一句”键
+    "ambient": (1, 1.0, 0),        # 太久没说话，主动找个话题（不是游戏发的，brain 自己发）
 }
 # 台词记录里写的事件名（给剪视频的人看）
 EVENT_NAMES = {
@@ -115,11 +116,13 @@ EVENT_NAMES = {
     "fell": "摔落", "stuck": "撞墙", "wander": "迷路", "low_stamina": "体力见底", "recovered": "回血",
     "map_changed": "换地图", "idle_long": "发呆", "combat_start": "开打", "combat_end": "打完",
     "session_start": "打招呼", "session_end": "今日小结", "long_session": "休息提醒", "title_earned": "封称号",
-    "poke": "快捷键", "user": "聊天", "look": "看一眼",
+    "poke": "快捷键", "user": "聊天", "look": "看一眼", "ambient": "找话题",
 }
 
 # 人设文件里没写的事件用这里的默认提示（{call} 换成对玩家的称呼）
 DEFAULT_EVENTS = {
+    "ambient": "你们有一会儿没说话了，你主动找个话题说一句。这次的话题：{topic}。可以参考【游戏实时状态】和【Boss 挑战档案】。"
+               "别重复刚才说过的，也别说“我好久没说话了”。",
     "poke": "{call}按了快捷键，要你现在马上说一句：看看【游戏实时状态】，挑眼下最有意思的一点吐槽或者夸一句。",
     "title_earned": "你刚给{call}封了个江湖称号「{title}」，因为{why}。用你的风格郑重其事地宣布，一两句话，要好笑。",
 }
@@ -186,8 +189,8 @@ class Brain:
         self.app_dir = app_dir
         self.memory = Memory(app_dir / f"memory_{persona.key}.json")
         self.banter_on = bool(cfg["banter"].get("enabled", True))
-        self.chattiness = float(cfg["banter"].get("chattiness", 0.6))
-        self.min_gap = float(cfg["banter"].get("min_gap_seconds", 18))
+        self.chattiness = float(cfg["banter"].get("chattiness", 0.8))
+        self.min_gap = float(cfg["banter"].get("min_gap_seconds", 12))
         self.roast = float(cfg["banter"].get("roast", 0.7))
         self.quick_urgent = bool(cfg["banter"].get("quick_urgent", True))
         self.auto_tips = bool(cfg["banter"].get("auto_tips", True))
@@ -209,6 +212,7 @@ class Brain:
         self._pool_fail: dict[str, float] = {}
         self.llm_on = bool(cfg["llm"].get("enabled", True))   # False = 省显卡模式：不用大模型，念写好的台词
         self._cur_kind = ""
+        self._last_ambient = time.time()
         self._apply_director(cfg["banter"])
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
 
@@ -231,8 +235,8 @@ class Brain:
         self.cfg, self.persona = cfg, persona
         b = cfg["banter"]
         self.banter_on = bool(b.get("enabled", True))
-        self.chattiness = float(b.get("chattiness", 0.6))
-        self.min_gap = float(b.get("min_gap_seconds", 18))
+        self.chattiness = float(b.get("chattiness", 0.8))
+        self.min_gap = float(b.get("min_gap_seconds", 12))
         self.roast = float(b.get("roast", 0.7))
         self.quick_urgent = bool(b.get("quick_urgent", True))
         self.auto_tips = bool(b.get("auto_tips", True))
@@ -261,6 +265,7 @@ class Brain:
     def _apply_director(self, b: dict):
         """导演模式（拍视频用）：话最多、间隔最短、所有提醒都开，每句话带时间记进“台词记录”，剪辑时好找。"""
         self.director = bool(b.get("director", False))
+        self.quiet_seconds = 15.0 if self.director else float(b.get("quiet_seconds", 35) or 0)
         self.line_log = self.director or bool(b.get("line_log", False))
         if self.director:
             self.chattiness = 1.0
@@ -278,6 +283,32 @@ class Brain:
                 f.write(f"{time.strftime('%H:%M:%S')}\t{EVENT_NAMES.get(self._cur_kind, self._cur_kind or '聊天')}\t{_bare(text)}\n")
         except OSError as e:
             log.warning("写台词记录失败：%s", e)
+
+    AMBIENT_TOPICS = (
+        "点评他刚才打得怎么样", "吐槽一下眼前这个地方", "翻翻 Boss 挑战档案，挑一个说说", "给他打打气",
+        "问他一个轻松的问题（今天心情怎么样、晚饭吃了没、最喜欢哪把武器）", "自夸一下自己", "讲个和江湖有关的冷笑话",
+        "聊聊他今天死了几次（没死就夸他）", "提醒他注意身后、别贪刀之类的小技巧",
+    )
+
+    def _maybe_ambient(self) -> bool:
+        """太久没说话（在游戏里、不在说话、不在打 Boss），主动找个话题。录视频时最怕她一直不吭声。"""
+        if not (self.banter_on and self.quiet_seconds > 0) or self.speaker.busy:
+            return False
+        now = time.time()
+        quiet = self.quiet_seconds
+        if now - max(self._last_spoke, self._user_last, self._last_ambient) < quiet:
+            return False
+        s = self.link.state() if self.link else {}
+        if not s or not s.get("inGame") or s.get("dead"):
+            return False
+        if (s.get("idleSeconds") or 0) > 200:
+            return False  # 站了三分多钟，多半人不在，别对着空气说
+        if s.get("boss") and now - self._last_spoke < quiet * 2:
+            return False  # 打 Boss 时让人专心，间隔放宽一倍
+        self._last_ambient = now
+        self._cur_kind = "ambient"
+        self._react({"type": "ambient", "topic": random.choice(self.AMBIENT_TOPICS)})
+        return True
 
     def say_now(self):
         """按“现在说一句”键：不管冷却和话痨程度，马上看一眼游戏状态说一句（拍视频补镜头用）。"""
@@ -460,6 +491,8 @@ class Brain:
                 _, _, (kind, payload) = self._jobs.get(timeout=3)
             except queue.Empty:
                 try:
+                    if self._maybe_ambient():
+                        continue
                     self._fill_pool()
                 except Exception as e:  # noqa: BLE001
                     log.debug("备台词失败：%s", e)

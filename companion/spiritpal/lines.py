@@ -125,9 +125,9 @@ def event_facts(kind: str, ev: dict) -> str:
         if stage == 1:
             return "【结论】他只是站着没动，没有死。别提死亡次数。随便找个话题跟他聊。"
         if stage == 2:
-            return ("【结论】他已经站了三分钟没动，没有死。催他干正事：比如去找下一个存档点、去打还没打过的 Boss，"
+            return ("【结论】他已经站了一分钟没动，没有死。催他干正事：比如去找下一个存档点、去打还没打过的 Boss，"
                     "或者问他要不要你帮忙查攻略。别编具体地点。")
-        return "【结论】他六分钟没动了，多半离开电脑了。说一句等他回来的话，或者劝他歇会儿、喝口水。"
+        return "【结论】他三分钟没动了，多半离开电脑了。说一句等他回来的话，或者劝他歇会儿、喝口水。"
     if kind == "combat_end":
         return "【结论】这一架打完了，他活着，没死。别说他死了。"
     if kind == "session_start" and not ev.get("total_deaths_known", True):

@@ -107,14 +107,16 @@ query_prefix = "影之刃零"
 enabled = true
 # 空闲时先备好几句常用台词（被打、摔下去、撞墙、复活、喝药），到时候零延迟。会在你站着不动时偶尔用一下模型
 line_pool = true
+# 多久没说话就主动找个话题（秒，在游戏里才算）。0 = 不主动找话。导演模式下固定 15 秒
+quiet_seconds = 35
 # 导演模式（拍视频用）：话最多、间隔最短、所有提醒全开，每句话带时间记进“台词记录”文件夹
 director = false
 # 不开导演模式也想记台词，就打开这个
 line_log = false
 # 话痨程度 0~1。0 = 只在你说话时回答；1 = 一有事就叨叨
-chattiness = 0.6
+chattiness = 0.8
 # 两次主动发言之间至少间隔（秒）
-min_gap_seconds = 18
+min_gap_seconds = 12
 # 连续玩多久提醒一次起来活动（分钟），0 = 不提醒
 break_reminder_minutes = 120
 # 退出游戏时给一句今日小结（这次玩了多久、死几次、过了哪些 Boss）
