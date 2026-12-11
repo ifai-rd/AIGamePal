@@ -57,10 +57,10 @@ def main():
         last = o.gait
       end''')
     assert L.eval('changes') <= 2, L.eval('changes')
-    # 4) 战斗：缩小到 0.75、灯光变暗、往远离镜头的方向（+X）且更高
+    # 4) 战斗：默认不缩小（实玩嫌忽大忽小）、灯光变暗、往远离镜头的方向（+X）且更高
     f, calm, _, _ = run(0, 60, 1.5)
     f2, fight, _, _ = run(0, 60, 1.5, L.table_from({"combat": True}))
-    assert abs(fight.scaleMul - 0.75) < 0.02 and abs(calm.scaleMul - 1) < 1e-6
+    assert abs(fight.scaleMul - 1) < 0.02 and abs(calm.scaleMul - 1) < 1e-6
     assert fight.glow < calm.glow * 0.5
     assert fight.target.X > calm.target.X + 40 and fight.target.Z > calm.target.Z + 40
     # 5) 防遮挡：站着不动绕圈 20 秒（绕圈模式），和镜头正前方的夹角始终 ≥ 13°

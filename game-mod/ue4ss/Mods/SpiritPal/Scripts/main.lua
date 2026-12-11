@@ -131,6 +131,8 @@ local function hiddenReason(ctx, cam)
         end
     end
     if (cfg.HideInCombat or cfg.CombatBehavior == "hide") and inCombat() then return "combat" end
+    -- 打 Boss 时别挡画面：3D 精灵藏起来，话照说（桌面右下角的小圆头像会冒字幕）
+    if cfg.BossBehavior ~= "follow" and S.gs and S.gs.boss then return "boss" end
     -- 镜头被挤得太近（比如贴墙），精灵会糊在脸上，先隐身
     if S.follow.tooClose then return "camera_close" end
     return nil

@@ -206,7 +206,9 @@ function Follow:step(dt, input)
 
     -- 战斗姿态平滑过渡
     local wantCombat = input.combat and 1 or 0
-    self.combatBlend = self.combatBlend + (wantCombat - self.combatBlend) * min(1, dt * 5)
+    -- 进战斗快、出战斗慢：实玩一打一停，精灵在两个位置之间来回飞，看着忽远忽近、忽大忽小
+    local crate = wantCombat > self.combatBlend and 5 or 0.8
+    self.combatBlend = self.combatBlend + (wantCombat - self.combatBlend) * min(1, dt * crate)
 
     local target = self:anchor(input)
 
@@ -333,7 +335,9 @@ function Follow:step(dt, input)
     local pbw = self.perchBlend
     if pbw > 0.001 then
         local twitch = (sin(self.t * 0.9) > 0.985) and sin(self.t * 40) * 12 or 0
-        wing = lerp(wing, (c.PerchWingFold or -20) + twitch, pbw)
+        -- 实玩：落在肩上时翅膀一动不动，直愣愣的。收拢后也慢慢轻扇（约 0.7 次/秒，幅度 PerchFlutter 度）
+        local flutter = sin(self.t * 2 * pi * (c.PerchFlutterHz or 0.7)) * (c.PerchFlutter or 8)
+        wing = lerp(wing, (c.PerchWingFold or -20) + flutter + twitch, pbw)
     end
     -- 硬保险：无论如何一帧不超过 stepDeg
     if self.lastWing and not self.teleported then
@@ -356,12 +360,15 @@ function Follow:step(dt, input)
     local glow = clamp(0.65 + 0.35 * sin(self.t * 2 * pi * 0.5) * 0.5 + self.excite * 0.35, 0, 1.5)
 
     local cb = self.combatBlend
+    -- 跑起来稍微小一点（不挡前路），走路和站着是正常大小；慢慢变，不跳
+    local wantSize = (gname == "dash" and (c.DashScale or 0.8)) or (gname == "run" and (c.RunScale or 0.88)) or 1
+    self.sizeMul = (self.sizeMul or wantSize) + (wantSize - (self.sizeMul or wantSize)) * min(1, dt * 1.5)
     return {
         pos = { X = p.X + sfx, Y = p.Y + sfy, Z = p.Z + bob + hopZ + liftZ },
         target = target,
         yaw = self.yaw, pitch = self.pitch - gp.lean, roll = self.roll,
         wing = wing, scale = scale, glow = glow * (1 - (1 - (c.CombatLight or 0.35)) * cb),
-        scaleMul = 1 - (1 - (c.CombatScale or 0.75)) * cb,
+        scaleMul = (1 - (1 - (c.CombatScale or 1)) * cb) * self.sizeMul,
         combat = cb, gait = gname, tooClose = self.tooClose,
         teleported = self.teleported, speed = myspeed, idle = self.idleBlend, perch = self.perchBlend,
     }
