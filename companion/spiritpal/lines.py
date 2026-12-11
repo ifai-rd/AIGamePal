@@ -133,6 +133,10 @@ def _phrase_minutes(p: str) -> float:
     return 60 * (cn2int(re.match(r"[一两二三几]+", p).group().replace("几", "三")) or 1)
 
 
+# 回放第 6 轮：零死亡时说“死而复生？”“这才三分钟就躺了？”
+FAKE_DEATH_RE = re.compile(r"躺了|又躺|躺下|死而复生|复活|又死|死了|挂了|阵亡|倒地|才死")
+
+
 def themes_of(text: str) -> list[str]:
     return [k for k, r in _THEME_RES.items() if r.search(text or "")]
 
@@ -159,6 +163,8 @@ def wrong_mood(kind: str, ev: dict, text: str) -> str:
         m = HOURS_RE.search(text)
         if m and mins < _phrase_minutes(m.group()) * 0.8:
             return f"这局才玩了 {mins} 分钟，别说“{m.group()}”"
+    if ev.get("_deaths") == 0 and kind not in ("player_died", "player_respawned") and FAKE_DEATH_RE.search(text):
+        return "这局他一次都没死过，别说躺了、复活"
     if kind == "ambient" and "听说" in text:
         return "别用“听说”编传闻，只说眼前的事"
     hp, boss, names = ev.get("_hp"), ev.get("_boss") or "", ev.get("_boss_names") or []

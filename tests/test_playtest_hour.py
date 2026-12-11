@@ -50,6 +50,16 @@ def test_round4_checks():
     assert bad_numbers("留点血看它残 8% 再开打", allowed_numbers({"best": 0.08})) == [8]
 
 
+def test_no_fake_death():
+    zero = {"_deaths": 0}
+    assert wrong_mood("combat_end", zero, "哟呵，死而复生？")
+    assert wrong_mood("ambient", zero, "这才三分钟就躺了？")
+    assert wrong_mood("big_hit", zero, "大侠你才死了半截血呢？")
+    assert not wrong_mood("combat_end", {"_deaths": 2}, "又躺了两回，还行吧？")
+    assert not wrong_mood("player_died", zero, "躺了？起来！")
+    assert not wrong_mood("combat_end", zero, "打完了，喘口气。")
+
+
 def test_nofound_only_says_not_found():
     from spiritpal.brain import NOFOUND_OK
     assert not NOFOUND_OK.search("先别慌，把魂弹扔进怪肚子里就行。")
@@ -90,6 +100,7 @@ if __name__ == "__main__":
     test_state_checks()
     test_round4_checks()
     test_nofound_only_says_not_found()
+    test_no_fake_death()
     test_no_idle_when_hurt()
     test_ambient_backs_off()
     print("test_playtest_hour OK")
