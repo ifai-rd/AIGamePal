@@ -83,7 +83,7 @@ def script(minutes: int):
     return ev
 
 
-def run(minutes=10, director=False, quiet=None, chattiness=None, verbose=False, cutscene=False):
+def run(minutes=10, director=False, quiet=None, chattiness=None, verbose=False, cutscene=False, no_events=False):
     brain_mod.time = CLOCK
     spoken = []
 
@@ -107,12 +107,13 @@ def run(minutes=10, director=False, quiet=None, chattiness=None, verbose=False, 
     b = brain_mod.Brain(cfg, load_persona("ayin"), FakeLLM(), None, link, sp, Path(tempfile.mkdtemp()), UI())
     b.line_pool = False
     start = CLOCK.t
-    ev = script(minutes)
+    ev = {} if no_events else script(minutes)
     for sec in range(minutes * 60):
         CLOCK.t = start + sec
         phase = sec % 300
-        link.s = {"inGame": True, "combat": 20 <= phase < 48 or 120 <= phase < 190,
-                  "boss": "魔渊" if 120 <= phase < 190 else None, "dead": 150 <= phase < 156}
+        link.s = {"inGame": True, "combat": not no_events and (20 <= phase < 48 or 120 <= phase < 190),
+                  "boss": "魔渊" if (120 <= phase < 190 and not no_events) else None,
+                  "dead": 150 <= phase < 156 and not no_events}
         if cutscene and 60 <= phase < 100:   # 每 5 分钟一段 40 秒的过场动画
             link.s["cutscene"] = True
         for e in ev.get(sec, []):

@@ -94,11 +94,43 @@ WIN_RE = re.compile(r"赢|胜利|打过了|过关")
 NEAR_WIN_RE = re.compile(r"差(?:一)?点(?:点|儿)?(?:就)?(?:赢|打过|过关)")
 
 
+# 实玩 1 小时（找话题 99 句）：同几个主题翻来覆去说。按关键词归成主题，10 分钟内同一主题只说一次
+THEMES = {
+    "死亡次数": r"零死亡|没死过|一次没死|一次都没死|不死|死了几次|死亡次数",
+    "Boss 档案": r"档案",
+    "打法技巧": r"贪刀|前摇|留着药|药留着|省着药|看准",
+    "自夸": r"说书人|本萤可是|本喵可是|江湖第一|天下第一",
+}
+_THEME_RES = {k: re.compile(v) for k, v in THEMES.items()}
+# 实玩：没打架也说“刚才那一拳打得真帅”“上次你被怪物追得满地图乱飞”
+FAKE_RECENT_RE = re.compile(r"(?:刚才|刚刚|方才|上次|上回)[^，。！？,.!?]{0,8}(?:打|拳|刀|剑|招|躲|闪|砍|追|怪|通关|赢|杀)")
+# 夹英文（“咱们可是 undefeated 的无敌传说”）。游戏里常说的几个词放行
+ENGLISH_RE = re.compile(r"[A-Za-z]{3,}")
+ENGLISH_OK = {"boss", "buff", "debuff", "npc", "combo", "bgm", "cos"}
+
+
+def themes_of(text: str) -> list[str]:
+    return [k for k, r in _THEME_RES.items() if r.search(text or "")]
+
+
+def english_words(text: str) -> list[str]:
+    return [w for w in ENGLISH_RE.findall(text or "") if w.lower() not in ENGLISH_OK]
+
+
 def wrong_mood(kind: str, ev: dict, text: str) -> str:
-    """事件和台词意思反了就返回原因。现在只管一件事：死了（或 Boss 没打过）不准说赢。"""
+    """台词和事实对不上就返回原因：死了说赢、没打架编“刚才打得帅”、主题刚聊过、夹英文。"""
     died = kind in ("player_died", "player_respawned") or (kind == "boss_gone" and ev.get("playerDead"))
     if died and WIN_RE.search(NEAR_WIN_RE.sub("", text)):
         return "他刚死了，没打赢，别说“赢”"
+    if ev.get("_calm") and FAKE_RECENT_RE.search(text):
+        return "最近根本没打架，别编刚才或以前发生的事"
+    used = set(ev.get("_themes") or [])
+    for th in themes_of(text):
+        if th in used:
+            return f"“{th}”这个话题刚聊过，换个别的"
+    eng = english_words(text)
+    if eng:
+        return f"夹了英文“{eng[0]}”，全用中文说"
     return ""
 
 

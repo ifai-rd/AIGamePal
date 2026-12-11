@@ -214,7 +214,9 @@ function GS:update(ctx)
     local pos = U.vec(pawn:K2_GetActorLocation())
     if pos and self.lastPos then
         local d = math.abs(pos.X - self.lastPos.X) + math.abs(pos.Y - self.lastPos.Y) + math.abs(pos.Z - self.lastPos.Z)
-        if d > 30 or combat or self.quiet then  -- 过场动画、暂停时不算发呆
+        -- 过场动画、暂停、10 秒内挨过打、残血时都不算发呆（实玩：残血时她说“你站这儿发呆”）
+        local lowHp = self.hp and self.hpMax and self.hpMax > 0 and self.hp / self.hpMax < (cfg.LowHpRatio or 0.3)
+        if d > 30 or combat or self.quiet or now - self.lastHitAt < 10 or lowHp then
             self.idleSince = now
             self.idleFired = 0
             self.lastPos = pos

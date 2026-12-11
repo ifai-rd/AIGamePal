@@ -16,7 +16,7 @@ from .feats import Feats
 from .persona_kit import fill, personalize
 from .llm import LLM, Chunk
 from . import offline_lines
-from .lines import (POOL_DESC, POOL_SIZE, allowed_numbers, bad_numbers, event_facts, is_repeat, wrong_mood,
+from .lines import (POOL_DESC, POOL_SIZE, allowed_numbers, bad_numbers, event_facts, is_repeat, themes_of, wrong_mood,
                     numbers_in, pool_key)
 
 log = logging.getLogger("spiritpal.brain")
@@ -24,6 +24,9 @@ log = logging.getLogger("spiritpal.brain")
 # 过场动画、暂停时不说话（游戏那边算好的：mod 自己的精灵也会藏起来）。开场、收尾和玩家按键要她说的照说
 CUTSCENE_REASONS = {"cinematic", "viewtarget", "player_hidden", "paused"}
 ALWAYS_EVENTS = {"session_start", "session_end", "poke"}
+# 算“打过架”的事件：找话题能不能聊“刚才打得怎么样”、算不算发呆都看它
+FIGHT_EVENTS = {"combat_start", "combat_end", "big_hit", "low_hp", "critical_hp", "need_heal", "player_died",
+                "boss_appeared", "boss_gone", "healed"}
 
 
 def _cutscene(s: dict | None) -> bool:
@@ -223,6 +226,10 @@ class Brain:
         self._cur_kind = ""
         self._last_ambient = time.time()
         self._topic_used: dict[str, float] = {}
+        self._theme_used: dict[str, float] = {}    # 说过的主题（lines.THEMES）→ 时间
+        self._ambient_streak = 0                   # 连着几句找话题都没人理（没事件、玩家没说话）
+        self._events: deque = deque(maxlen=40)     # 最近的游戏事件 (时间, 类型)，找话题时告诉模型
+        self._last_fight = 0.0
         self._apply_director(cfg["banter"])
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
 
@@ -265,6 +272,7 @@ class Brain:
     # ------------------------------------------------------------ 外部调用
     def user_said(self, text: str, emotion: str | None = None, look: bool = False):
         self._user_last = time.time()
+        self._ambient_streak = 0
         payload = f"{text}\n（语音里听得出玩家的语气：{emotion}）" if emotion else text
         self._push(0, ("look" if look else "user", payload))
 
@@ -301,11 +309,23 @@ class Brain:
         "聊聊他今天死了几次（没死就夸他）", "提醒一个通用的小技巧（别贪刀、留着药、看准前摇）",
         "猜猜前面会遇到什么", "回忆一下他今天最狼狈的一下", "问他今天打算打到哪儿",
     )
+    # 这两个话题要真打过架才能聊，不然模型会编“刚才那一拳打得真帅”
+    FIGHT_TOPICS = ("点评他刚才打得怎么样", "回忆一下他今天最狼狈的一下")
     # 在打架 / 打 Boss 时冷场：不闲聊，只喊战斗里的话
     COMBAT_TOPICS = (
         "给他喊一句战斗打气，短一点", "提醒他看准敌人出招再动手，短一点", "提醒他血量和药，短一点（血多就别提药）",
         "嘲讽一下眼前的敌人，短一点",
     )
+
+    def _busy_fighting(self, now: float) -> bool:
+        """低血、在打架、10 秒内挨过打：这时候说“你站这儿发呆”就不对（实玩 18:51 同一秒四句，最后一句是发呆）。"""
+        if any(now - t < 10 and k in FIGHT_EVENTS for t, k in self._events):
+            return True
+        s = self.link.state() if getattr(self, "link", None) else {}
+        hp, mx = s.get("hp"), s.get("hpMax")
+        if s.get("combat") or s.get("boss"):
+            return True
+        return bool(hp is not None and mx and mx > 0 and hp / mx < 0.3)
 
     def in_cutscene(self) -> bool:
         link = getattr(self, "link", None)
@@ -316,7 +336,9 @@ class Brain:
         if not (self.banter_on and self.quiet_seconds > 0) or self.speaker.busy:
             return False
         now = time.time()
-        quiet = self.quiet_seconds
+        # 连着 3 句没人理就把间隔翻倍（15 → 30 → 60，最多 90 秒）；有事件或玩家说话就恢复。实玩一小时找话题 99 句，太吵
+        quiet = self.quiet_seconds * (2 ** max(0, self._ambient_streak - 2))
+        quiet = min(quiet, max(90, self.quiet_seconds))
         if now - max(self._last_spoke, self._user_last, self._last_ambient) < quiet:
             return False
         s = self.link.state() if self.link else {}
@@ -325,6 +347,8 @@ class Brain:
         if (s.get("idleSeconds") or 0) > 200:
             return False  # 站了三分多钟，多半人不在，别对着空气说
         fighting = bool(s.get("boss") or s.get("combat"))
+        if fighting:
+            self._last_fight = now
         if s.get("boss") and now - self._last_spoke < quiet * 2:
             return False  # 打 Boss 时让人专心，间隔放宽一倍
         self._last_ambient = now
@@ -332,11 +356,22 @@ class Brain:
         if fighting:
             topic = random.choice(self.COMBAT_TOPICS) + "。正在打架，不要聊和战斗无关的事"
         else:
-            fresh = [t for t in self.AMBIENT_TOPICS if now - self._topic_used.get(t, -1e9) > 600]
-            topic = random.choice(fresh or self.AMBIENT_TOPICS)
+            calm = now - self._last_fight > 180
+            pool = [t for t in self.AMBIENT_TOPICS if not (calm and t in self.FIGHT_TOPICS)]
+            fresh = [t for t in pool if now - self._topic_used.get(t, -1e9) > 600]
+            topic = random.choice(fresh or pool)
             self._topic_used[topic] = now
-        self._react({"type": "ambient", "topic": topic, "fighting": fighting})
+        self._ambient_streak += 1
+        self._react({"type": "ambient", "topic": topic, "fighting": fighting, **self._ambient_ctx(now)})
         return True
+
+    def _ambient_ctx(self, now: float) -> dict:
+        """找话题 / 快捷键时给模型的“最近发生了什么”，以及最近聊过的主题（别再说）。"""
+        calm = now - self._last_fight > 180
+        evs = [EVENT_NAMES.get(k, k) for t, k in self._events if now - t < 300 and k not in ("idle_long", "ambient")]
+        recent = "、".join(dict.fromkeys(evs)) if evs else "无"
+        themes = [th for th, t in self._theme_used.items() if now - t < 600]
+        return {"_calm": calm, "_recent": recent, "_themes": themes}
 
     def say_now(self):
         """按“现在说一句”键：不管冷却和话痨程度，马上看一眼游戏状态说一句（拍视频补镜头用）。"""
@@ -345,6 +380,13 @@ class Brain:
 
     def game_event(self, ev: dict):
         kind = ev.get("type", "")
+        now = time.time()
+        self._events.append((now, kind))
+        if kind in FIGHT_EVENTS:
+            self._last_fight = now
+        if kind == "idle_long" and self._busy_fighting(now):
+            log.debug("事件 idle_long 不说：低血 / 刚挨打 / 在打架，不算发呆")
+            return
         if kind in ("player_died",):
             self.memory.data["total_deaths"] = self.memory.data.get("total_deaths", 0) + 1
             self.session["deaths"] += 1
@@ -815,6 +857,10 @@ class Brain:
         if kind not in ALWAYS_EVENTS and self.in_cutscene():
             log.debug("事件 %s 不说：排队时进了过场动画", kind)
             return
+        if kind not in ("ambient", "idle_long"):
+            self._ambient_streak = 0
+        if kind == "poke":
+            ev = {**ev, **self._ambient_ctx(time.time())}
         prompts = self.persona.get("events", default={}) or {}
         tmpl = self._p(prompts.get(kind) or DEFAULT_EVENTS.get(kind, ""))
         greet = self.greeting_text() if kind == "session_start" else ""
@@ -855,6 +901,13 @@ class Brain:
         facts = event_facts(kind, ev)
         if facts:
             desc += facts
+        if kind in ("ambient", "poke") and "_recent" in ev:
+            desc += f"（最近五分钟发生的事：{ev['_recent']}。只能说这些和【游戏实时状态】里有的，不准编以前或刚才的经历"
+            if ev.get("_calm"):
+                desc += "；最近三分钟没打过架，别说“刚才打得…”"
+            if ev.get("_themes"):
+                desc += "；这些刚聊过，别再提：" + "、".join(ev["_themes"])
+            desc += "）"
         if greet:
             desc += f"（参考开场白，可以照着这个味道改说法：{greet}）"
         extra = ""
@@ -936,6 +989,8 @@ class Brain:
         t = _bare(text)
         if t:
             self.recent.append(t)
+            for th in themes_of(t):
+                self._theme_used[th] = time.time()
 
     def _gen_line(self, msgs: list[dict], ok: set[int], tries: int = 2, exact_only: bool = False,
                   extra_recent: list[str] | None = None, mood: tuple | None = None) -> str:

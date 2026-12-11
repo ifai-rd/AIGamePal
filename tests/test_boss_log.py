@@ -12,6 +12,8 @@ with tempfile.TemporaryDirectory() as d:
     b.memory = Memory(Path(d) / "m.json")
     b.session = {"start": 0, "deaths": 0, "beaten": [], "met": []}
     b.banter_on = False
+    from collections import deque
+    b._events, b._last_fight = deque(maxlen=40), 0.0
 
     def ev(**k):
         e = dict(k)
