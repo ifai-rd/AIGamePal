@@ -31,6 +31,19 @@ toggle_bubble = "ctrl+alt+h"
 toggle_subtitles = "ctrl+alt+u"
 toggle_voice = "ctrl+alt+m"
 
+[open_mic]
+# 一直听：双击说话键打开，不用按着键直接说话；再双击关掉。按住说话照样能用
+double_tap = true
+# 多久没人说话自动关（秒）
+idle_off_seconds = 300
+# 她说完以后多久再开始收音（秒），防止把她自己的声音当成你说的
+after_speak_mute = 0.5
+# 停顿多久算一句说完（毫秒）
+end_ms = 900
+# 音量门槛：最低多大声才算在说话；会跟着环境噪音自动调高。开音箱玩、或者老被游戏声音误触发，就调大（比如 0.03）
+min_level = 0.012
+noise_ratio = 3.0
+
 [quick]
 # 这些平时用右键头像 / 托盘菜单 / 快捷键改，改完自动记在 config.local.toml
 # 右下角头像上方的字幕

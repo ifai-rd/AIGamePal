@@ -1,0 +1,102 @@
+"""一直听（#36）：双击说话键开关、按音量切句、她说话时不收音、丢掉太短的和她自己的回声、没人说话自动关。"""
+import pathlib
+import sys
+
+import numpy as np
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "companion"))
+from spiritpal.hotkey import Hotkeys  # noqa: E402
+from spiritpal.open_mic import OpenMic, Segmenter, keep_text  # noqa: E402
+
+RATE = 16000
+rng = np.random.default_rng(1)
+
+
+def noise(sec, lv=0.003):
+    return (rng.standard_normal(int(RATE * sec)) * lv).astype(np.float32)
+
+
+def voice(sec, lv=0.08):
+    t = np.arange(int(RATE * sec)) / RATE
+    return (np.sin(2 * np.pi * 220 * t) * lv * 1.4).astype(np.float32)
+
+
+def test_segmenter_cuts_sentences():
+    s = Segmenter()
+    out = s.feed(np.concatenate([noise(2), voice(1.5), noise(1.2), voice(0.8), noise(1.2)]))
+    assert len(out) == 2, len(out)
+    assert 1.3 < len(out[0]) / RATE < 1.8, len(out[0]) / RATE
+
+
+def test_segmenter_ignores_blips_and_learns_noise():
+    s = Segmenter()
+    assert s.feed(np.concatenate([noise(1), voice(0.1), noise(2)])) == []   # 咔哒一声不算
+    loud_bg = Segmenter()
+    loud_bg.feed(noise(6, lv=0.01))        # 开音箱、游戏声大：门槛自动抬高
+    assert loud_bg.threshold > s.threshold
+    assert loud_bg.feed(noise(3, lv=0.01)) == []
+
+
+def test_keep_text():
+    said = ["【开心】这个Boss黑光一定要闪开！", "别贪刀，留着药。"]
+    assert not keep_text("嗯", said)
+    assert not keep_text("啊啊", said)
+    assert not keep_text("Boss黑光一定要闪开", said)       # 她自己的声音被收进来
+    assert keep_text("这个Boss怎么打", said)
+    assert keep_text("你看我血还够吗", said)
+
+
+def test_open_mic_gating_and_idle():
+    got, busy = [], {"v": False}
+    m = OpenMic({"idle_off_seconds": 60}, got.append, lambda: busy["v"])
+    m.on = True                           # 不开声卡，直接喂
+    m.last_heard = 0
+    busy["v"] = True                      # 她在说话：完全不收
+    m.step(np.concatenate([voice(1.5), noise(1.2)]), now=1)
+    busy["v"] = False
+    m.step(np.concatenate([voice(1.5), noise(1.2)]), now=1.2)   # 刚说完半秒内也不收
+    assert got == []
+    m.step(np.concatenate([noise(0.5), voice(1.5), noise(1.2)]), now=2)
+    assert len(got) == 1
+    m.paused = True                       # 按住说话时让给按键
+    m.step(np.concatenate([voice(1.5), noise(1.2)]), now=3)
+    assert len(got) == 1
+    m.paused = False
+    m.stop = lambda: setattr(m, "on", False)
+    m.step(noise(0.3), now=70)
+    assert m.on is False                  # 一分钟没人说话自动关
+
+
+def test_double_tap():
+    ups, dbl = [], []
+    hk = Hotkeys({"push_to_talk": "`"}, lambda: None, lambda short=False: ups.append(short), {},
+                 on_double=lambda: dbl.append(1))
+    hk._ptt_press(10.0)
+    hk._ptt_release(10.1)
+    hk._ptt_press(10.3)
+    hk._ptt_release(10.4)
+    assert dbl == [1] and ups == [True, True]
+    hk._ptt_press(20.0)
+    hk._ptt_release(21.5)                  # 正常按住说话
+    assert ups[-1] is False and dbl == [1]
+    hk._ptt_press(30.0)
+    hk._ptt_release(30.1)
+    hk._ptt_press(31.5)
+    hk._ptt_release(31.6)                  # 隔太久，不算双击
+    assert dbl == [1]
+    # 没开双击时行为不变：每次都识别
+    plain = []
+    hk2 = Hotkeys({"push_to_talk": "`"}, lambda: None, lambda: plain.append(1), {})
+    hk2._ptt_press(1.0)
+    hk2._ptt_release(1.1)
+    assert plain == [1]
+
+
+if __name__ == "__main__":
+    test_segmenter_cuts_sentences()
+    test_segmenter_ignores_blips_and_learns_noise()
+    test_keep_text()
+    test_open_mic_gating_and_idle()
+    test_double_tap()
+    print("test_open_mic OK")

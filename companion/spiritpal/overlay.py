@@ -85,6 +85,7 @@ class AvatarWindow(QWidget):
         self.t0 = time.time()
         self.hop = 0.0
         self.show_subtitles = True          # 头像字幕（快捷菜单可关）
+        self.open_mic = False               # 一直听：头像外圈呼吸光
         self.toast_text, self.toast_until = "", 0.0
 
         if self.style == "round":
@@ -218,7 +219,8 @@ class AvatarWindow(QWidget):
     def _paint_round(self, p: QPainter, now: float, t: float):
         W, H, S = self.width(), self.height(), self.size_px
         R = S / 2
-        active = self.speaking or self.listening or now < self.sub_until or now - self.last_active < 6
+        active = (self.speaking or self.listening or self.open_mic or now < self.sub_until
+                  or now - self.last_active < 6)
         p.setOpacity(1.0 if active else self.idle_opacity)
         bob = -math.sin((1 - self.hop) * math.pi) * 6 if self.hop > 0 else 0
         self.hop = max(0.0, self.hop - 0.06)
@@ -236,6 +238,14 @@ class AvatarWindow(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(g)
             p.drawEllipse(QPointF(cx, cy), R * 1.5, R * 1.5)
+        elif self.open_mic:
+            # 一直听：慢慢呼吸的外圈，告诉玩家她在听
+            br = 0.5 + 0.5 * math.sin(t * 2.2)
+            ring = QPen(QColor(120, 220, 255, int(90 + 120 * br)))
+            ring.setWidthF(3 + 2 * br)
+            p.setPen(ring)
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), R + 4 + 3 * br, R + 4 + 3 * br)
         # 底色 + 只露脸的头像
         p.setPen(Qt.NoPen)
         bg = QColor(self.bubble_color)

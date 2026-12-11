@@ -113,6 +113,8 @@ class App:
         self.cfg_path = _CFG_PATH
         self.on_persona_changed = None  # 换角色时界面（立绘）跟着换
         self.apply_quick = None         # 快捷开关（头像字幕、声音、语速）生效
+        self.open_mic = None            # 一直听（双击说话键）
+        self.on_open_mic = None         # 界面：头像外圈呼吸光
         self._watch_next = 0.0
         self._watch_sig = None
 
@@ -171,6 +173,8 @@ class App:
     def ptt_down(self):
         if not self.ready:
             return
+        if self.open_mic:
+            self.open_mic.paused = True
         self.brain.interrupt()
         try:
             self.recorder.start()
@@ -180,28 +184,63 @@ class App:
         if self.bus: self.bus.listening(True)
         self.link.emote("surprised")
 
-    def ptt_up(self):
+    def ptt_up(self, short: bool = False):
         if not self.ready:
             return
         audio = self.recorder.stop()
+        if self.open_mic:
+            self.open_mic.paused = False
         if self.bus: self.bus.listening(False)
+        if short:
+            return   # 只点了一下（可能是在双击开“一直听”），不识别
         threading.Thread(target=self._transcribe, args=(audio,), daemon=True).start()
 
-    def _transcribe(self, audio):
+    # ------------------------------------------------------------ 一直听（双击说话键）
+    def toggle_open_mic(self):
+        if not self.ready or not self.stt:
+            return
+        if self.open_mic is None:
+            from .open_mic import OpenMic
+            self.open_mic = OpenMic(self.cfg.get("open_mic", {}) or {}, self._heard,
+                                    lambda: bool(self.speaker and self.speaker.busy),
+                                    device=self.recorder.device, on_change=self._open_mic_changed)
+        try:
+            on = self.open_mic.toggle()
+        except Exception as e:  # noqa: BLE001
+            log.error("一直听打不开麦克风：%s", e)
+            return
+        self.speaker.say("我听着呢，直接说就行。" if on else "好，不听了，要说话就按住键。", "happy")
+
+    def _open_mic_changed(self, on: bool):
+        if self.bus:
+            self.bus.status("一直听：开（双击说话键关）" if on else "")
+            if self.on_open_mic:
+                self.bus.call_soon(lambda: self.on_open_mic(on))
+
+    def _heard(self, audio):
+        threading.Thread(target=self._transcribe, args=(audio, True), daemon=True).start()
+
+    def _transcribe(self, audio, open_mic: bool = False):
         if not self.stt:
             return
-        if self.bus: self.bus.status("识别中…")
+        if self.bus and not open_mic: self.bus.status("识别中…")
         try:
             text = self.stt.transcribe(audio)
         except Exception as e:
             log.warning("识别失败：%s", e)
             text = ""
-        if self.bus: self.bus.status("")
+        if self.bus and not open_mic: self.bus.status("")
+        if text and open_mic:
+            from .open_mic import keep_text
+            said = [m.get("content", "") for m in (self.brain.history or []) if m.get("role") == "assistant"]
+            if not keep_text(text, said):
+                log.info("一直听：丢掉“%s”（太短，或像是她自己说的）", text)
+                return
         if text:
             emo = getattr(self.stt, "last_emotion", None)
             log.info("你：%s%s", text, f"（语气：{emo}）" if emo else "")
             self.brain.user_said(text, emotion=emo)
-        elif self.bus:
+        elif self.bus and not open_mic:
             self.bus.status("没听清，再说一次？")
 
     def typed(self, text):
@@ -435,7 +474,10 @@ def run_gui(cfg, persona):
         return lambda: bus.call_soon(fn)
 
     hk = cfg["hotkeys"]
-    keys = Hotkeys(hk, app.ptt_down, app.ptt_up, {
+    app.on_open_mic = (lambda on: setattr(win, "open_mic", on)) if win else None
+    keys = Hotkeys(hk, app.ptt_down, app.ptt_up, on_double=(lambda: threading.Thread(
+        target=app.toggle_open_mic, daemon=True).start()) if (cfg.get("open_mic") or {}).get("double_tap", True) else None,
+        combos={
         hk.get("type_chat", ""): on_ui(chat.popup),
         hk.get("stop_talking", ""): stop_talking,
         hk.get("toggle_banter", ""): on_ui(toggle_banter),
