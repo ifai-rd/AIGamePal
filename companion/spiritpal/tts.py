@@ -267,10 +267,62 @@ def _kill_with_us(proc):
             raise OSError(ctypes.get_last_error())
         if not k32.AssignProcessToJobObject(job, wintypes.HANDLE(int(proc._handle))):
             raise OSError(ctypes.get_last_error())
+        # 进程是挂起启动的（CREATE_SUSPENDED）：先放进作业对象再放它跑，这样它开的子进程（bat 里的 python）
+        # 一出生就在作业里。实测先跑后放会有空档：cmd 已经拉起了 python，python 漏在外面，关陪伴程序时它还开着
+        ctypes.WinDLL("ntdll").NtResumeProcess(wintypes.HANDLE(int(proc._handle)))
         return job
     except Exception as e:  # noqa: BLE001
         log.warning("没能让语音服务随陪伴程序一起关（点 × 退出时它可能还开着）：%s", e)
+        try:   # 无论如何别让它一直挂起
+            import ctypes
+            ctypes.WinDLL("ntdll").NtResumeProcess(int(proc._handle))
+        except Exception:  # noqa: BLE001
+            pass
         return None
+
+
+PID_FILE = Path(tempfile.gettempdir()) / "spiritpal_gptsovits.pid"
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import subprocess
+        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
+        return str(pid) in (r.stdout or "")
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _port_owner(url: str) -> int:
+    """Windows：谁在监听服务的端口（bat 套的 cmd 先退出时，真正的 python 就成了孤儿，只能按端口找）。"""
+    if os.name != "nt":
+        return 0
+    m = re.search(r":(\d+)", url.split("//", 1)[-1])
+    port = m.group(1) if m else "9880"
+    import subprocess
+    r = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True)
+    for line in (r.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[1].endswith(f":{port}") and parts[3].upper() == "LISTENING":
+            return int(parts[4])
+    return 0
+
+
+def _kill_tree(pid: int):
+    import subprocess
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+    else:
+        import signal
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except OSError:
+            os.kill(pid, signal.SIGTERM)
 
 
 def in_quiet_hours(spec: str, now: time.struct_time | None = None) -> bool:
@@ -334,6 +386,7 @@ class GptSovitsTTS(TTS):
 
     def _ensure_server(self):
         if self._alive():
+            self._adopt_orphan()
             return
         launch = self.cfg.get("launch", "")
         if not launch:
@@ -342,6 +395,8 @@ class GptSovitsTTS(TTS):
 
         log.info("GPT-SoVITS 服务没开，后台启动：%s", launch)
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if os.name == "nt":
+            flags |= 0x00000004   # CREATE_SUSPENDED：放进作业对象后再跑（见 _kill_with_us）
         self.proc = subprocess.Popen(launch, cwd=str(Path(launch).parent) if Path(launch).exists() else None,
                                      shell=True, creationflags=flags, start_new_session=os.name != "nt",
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -349,6 +404,10 @@ class GptSovitsTTS(TTS):
 
         atexit.register(self.stop_server)
         self._job = _kill_with_us(self.proc)
+        try:
+            PID_FILE.write_text(str(self.proc.pid), encoding="utf-8")   # 万一漏关，下次启动能认出来接手
+        except OSError:
+            pass
         deadline = time.time() + float(self.cfg.get("launch_timeout", 60))
         while time.time() < deadline:
             if self._alive():
@@ -360,8 +419,39 @@ class GptSovitsTTS(TTS):
         self.stop_server()
         raise RuntimeError("GPT-SoVITS 服务没能启动起来（看看 launch 脚本能不能单独运行）")
 
+    def _adopt_orphan(self):
+        """服务已经开着：如果是上次陪伴程序拉起、没关掉的那个（记过 pid），这次接手，退出时一起关。
+        用户自己手动开的服务没有记录，不动。"""
+        if self.proc is not None or getattr(self, "_orphan", 0):
+            return
+        try:
+            pid = int(PID_FILE.read_text(encoding="utf-8").strip() or 0)
+        except (OSError, ValueError):
+            return
+        if _pid_alive(pid):
+            log.info("接手上次没关掉的 GPT-SoVITS 服务（pid %d），退出时一起关", pid)
+            self._orphan = pid
+            import atexit
+            atexit.register(self.stop_server)
+        else:
+            try:
+                PID_FILE.unlink()
+            except OSError:
+                pass
+
     def stop_server(self):
         """只关自己拉起的那个（连同它开的子进程），别人开的不动。"""
+        orphan, self._orphan = getattr(self, "_orphan", 0), 0
+        if orphan:
+            log.info("关掉上次留下的 GPT-SoVITS 服务（pid %d）", orphan)
+            try:
+                owner = _port_owner(self.url)
+                _kill_tree(orphan)
+                if owner and owner != orphan:
+                    _kill_tree(owner)
+                PID_FILE.unlink()
+            except Exception as e:  # noqa: BLE001
+                log.warning("关 GPT-SoVITS 服务失败：%s", e)
         p, self.proc = self.proc, None
         if not p or p.poll() is not None:
             return
@@ -369,12 +459,8 @@ class GptSovitsTTS(TTS):
 
         log.info("关掉自己拉起的 GPT-SoVITS 服务")
         try:
-            if os.name == "nt":
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
-            else:
-                import signal
-
-                os.killpg(p.pid, signal.SIGTERM)   # 连同 shell 开的子进程一起关
+            _kill_tree(p.pid)   # 连同 shell 开的子进程一起关
+            PID_FILE.unlink(missing_ok=True)
         except Exception as e:  # noqa: BLE001
             log.warning("关 GPT-SoVITS 服务失败：%s", e)
 

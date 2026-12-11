@@ -536,6 +536,13 @@ def run_gui(cfg, persona):
     apply_quick(cfg)
     tray.showMessage("灵伴 SpiritPal", f"{persona.name}正在醒来…按住 {hk.get('push_to_talk')} 跟她说话")
 
+    def stop_voice_server():
+        # 托盘“退出”也要关掉自己拉起的语音服务（不全靠 atexit）
+        tts = getattr(app.speaker, "tts", None) if app.speaker else None
+        if tts is not None and hasattr(tts, "stop_server"):
+            tts.stop_server()
+    qapp.aboutToQuit.connect(stop_voice_server)
+
     timer = QTimer()
     timer.timeout.connect(app.pump)
     timer.start(200)
