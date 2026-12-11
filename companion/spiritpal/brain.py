@@ -974,7 +974,8 @@ class Brain:
             else:
                 ok = allowed_numbers({k: v for k, v in ev.items() if k != "bossHpRatio"}, rec, self.memory.data.get("total_deaths", 0), self.session.get("deaths", 0),
                                      numbers_in(desc), desc)
-                line = self._gen_line(msgs, ok, mood=(kind, ev))
+                mood_ev = ev if "_deaths" in ev else {**ev, "_deaths": self.session.get("deaths", 0)}
+                line = self._gen_line(msgs, ok, mood=(kind, mood_ev))
                 if cancel_id != self._cancel:
                     return
                 if not line and not greet:
