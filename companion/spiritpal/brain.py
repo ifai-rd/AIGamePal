@@ -34,7 +34,7 @@ GUIDE_WORDS = re.compile(r"攻略|怎么打|怎么过|打不过|打不赢|卡关
 STRAY_TAG_RE = re.compile(r"【[^】]{1,8}】|\[[^\]]{1,8}\]")
 # 一句“完整的话”至少这么多字；“哎哟喂？”这种短感叹不算数
 FULL_SENTENCE_CHARS = 6
-MAX_SENTENCES = {"chat": 2, "guide": 4, "event": 1}
+MAX_SENTENCES = {"chat": 2, "guide": 3, "event": 1}   # 攻略实测四五句要说十几秒，太长
 EVENT_TEMPERATURE = 0.9   # 实机试过：0.9 比默认的 0.8 少重复，又不至于胡说
 THINK_RE = re.compile(r"<think>.*?(</think>|$)", re.S)
 
@@ -646,7 +646,18 @@ class Brain:
         if GUIDE_WORDS.search(text) and not img:
             mode = "guide"
             tools = None
-            ref, confident = self._lookup_scored(text)
+            # 问的是哪个 Boss：问题里点名的，或者正在打的（“这关怎么过”）。资料里得真提到它才算查到，
+            # 不然小模型会把别的 Boss 的打法、通用机制套上去（实测编出“红点连击三下破防”）
+            names = self._bosses_in(text)
+            q = text
+            if not names:
+                cur = (self.link.state() or {}).get("boss") if self.link else None
+                if cur and re.search(r"这关|这个|它|怎么过|怎么打|打不过", text):
+                    names, q = {cur}, f"{cur} {text}"
+            ref, confident = self._lookup_scored(q)
+            if confident and names and not any(n in ref for n in names):
+                log.info("查到的资料没提到 %s，按没查到处理", "、".join(names))
+                confident = False
             if ref and confident:
                 msgs[0]["content"] = self._system(GUIDE_EXTRA.format(ref=ref))
             else:
@@ -694,6 +705,14 @@ class Brain:
             self.ui.status("")
         self.history.append({"role": "user", "content": text})
         self.history.append({"role": "assistant", "content": answer})
+
+    def _bosses_in(self, text: str) -> set[str]:
+        mem = self.memory.data
+        known = set((mem.get("bosses") or {}).keys()) | set((mem.get("boss_log") or {}).keys())
+        cur = (self.link.state() or {}).get("boss") if self.link else None
+        if cur:
+            known.add(cur)
+        return {b for b in known if b and len(b) >= 2 and b in text}
 
     def _lookup(self, query: str) -> str:
         return self._lookup_scored(query)[0]
@@ -808,6 +827,10 @@ class Brain:
         cp = (self.persona.get("catchphrase", default="") or "").strip()
         if cp:
             heads.append(cp[:6])
+        # 人设里写的口头禅（“口头禅偶尔用：“A”“B””）：实测事件台词一半都拿它开头，事件里干脆不让开头用
+        for ln in (self.persona.system_prompt or "").splitlines():
+            if "口头禅" in ln:
+                heads += [q[:6] for q in re.findall(r"[“\"]([^”\"]{2,12})[”\"]", self._p(ln)) if q[:6] not in heads]
         for r in list(self.recent)[-4:]:
             c = _bare(r)[:4]
             if len(c) >= 2 and c not in heads:

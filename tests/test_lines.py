@@ -25,6 +25,8 @@ class FakeLink:
 
 
 class ScriptLLM:
+    tools_supported = False; provider = "ollama"
+    def can_see(self): return False
     """按顺序吐出准备好的回答，记下每次的请求和温度。"""
     def __init__(self, answers):
         self.answers, self.calls = list(answers), []
@@ -143,6 +145,47 @@ def test_line_pool():
     b2.line_pool = True; b2._last_spoke = 0
     b2._fill_pool()
     assert b2.pool == {}
+
+
+def test_retest_findings():
+    """PC 复测（PR #23 评论）发现的几处。"""
+    # 满血喝药说成“九十九的血量”
+    assert bad_numbers("堂堂九十九的血量还灌药？", allowed_numbers({"from": 85, "to": 100})) == [99]
+    # 今日小结把“打过魔渊”读反
+    assert "打败了 魔渊" in event_facts("session_end", {"beaten": "魔渊", "deaths": 2})
+    assert "一个 Boss 都没打败" in event_facts("session_end", {"beaten": "没有"})
+    # 人设里的口头禅不许拿来当事件台词的开头
+    b, _ = make_brain(ScriptLLM([]))
+    rules = b._style_rules()
+    assert "本萤掐指" in rules and "哎哟喂" in rules, rules
+
+
+class FakeGuides:
+    def __init__(self, text): self.text = text
+    def lookup_scored(self, q): return self.text, True
+    def lookup(self, q): return self.text
+
+
+def test_guide_must_mention_boss():
+    """攻略资料没提到问的 Boss，就按没查到处理（实测小模型会把别的打法套上去）。"""
+    llm = ScriptLLM(["【难过】没查到。"] * 4)
+    b, _ = make_brain(llm)
+    b.guides = FakeGuides("【本地攻略·战斗基础】蓝光可以弹反，红光要闪避。")
+    b.memory.data["boss_log"] = {"魔渊": {"attempts": 2}}
+    b._reply("魔渊二阶段怎么打")
+    settle(b)
+    assert "【没查到资料】" in llm.calls[-1][0][0]["content"]
+    # 资料里有它：照常给
+    b.guides = FakeGuides("【本地攻略·魔渊】二阶段跳劈往左闪。")
+    b._reply("魔渊二阶段怎么打")
+    settle(b)
+    assert "二阶段跳劈往左闪" in llm.calls[-1][0][0]["content"]
+    # 正在打 Boss 时问“这关怎么过”：也得资料里提到这个 Boss
+    b.link = type("L", (FakeLink,), {"state": lambda self: {"inGame": True, "boss": "新娘阿花"}})()
+    b.guides = FakeGuides("【本地攻略·战斗基础】蓝光可以弹反。")
+    b._reply("这关怎么过")
+    settle(b)
+    assert "【没查到资料】" in llm.calls[-1][0][0]["content"]
 
 
 if __name__ == "__main__":
