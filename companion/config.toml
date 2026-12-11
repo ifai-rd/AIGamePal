@@ -26,6 +26,21 @@ toggle_banter = "ctrl+alt+b"
 look = "ctrl+alt+v"
 # 现在说一句：不管冷却，马上看一眼游戏状态说一句（拍视频补镜头用）
 say_now = "ctrl+alt+n"
+# 快捷开关（右键右下角头像也能改）：头顶对话框、头像字幕、说话声音
+toggle_bubble = "ctrl+alt+h"
+toggle_subtitles = "ctrl+alt+u"
+toggle_voice = "ctrl+alt+m"
+
+[quick]
+# 这些平时用右键头像 / 托盘菜单 / 快捷键改，改完自动记在 config.local.toml
+# 右下角头像上方的字幕
+subtitles = true
+# 说话声音（关了也照样出字）
+voice = true
+# 语速：slow（慢）/ normal（正常）/ fast（快）
+speed = "normal"
+# 右下角头像显示
+avatar = true
 
 [stt]
 # 本地语音识别引擎：

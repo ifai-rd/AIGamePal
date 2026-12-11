@@ -84,6 +84,8 @@ class AvatarWindow(QWidget):
         self.blink_until, self.next_blink = 0.0, time.time() + 3
         self.t0 = time.time()
         self.hop = 0.0
+        self.show_subtitles = True          # 头像字幕（快捷菜单可关）
+        self.toast_text, self.toast_until = "", 0.0
 
         if self.style == "round":
             self.resize(460, self.size_px + 190)  # 上面留给字幕气泡；窗口透明、点不到，大一点不碍事
@@ -95,6 +97,7 @@ class AvatarWindow(QWidget):
         self.state_fn = state_fn
         self.in_cutscene, self._cut_check = False, 0.0
         self._place()
+        self.hit = None   # 圆头像上能右键的小窗口（见 attach_menu）
 
         bus.sig_subtitle.connect(self.on_subtitle)
         bus.sig_speaking.connect(self.on_speaking)
@@ -118,6 +121,40 @@ class AvatarWindow(QWidget):
             self.pixmap = None
         else:
             self.pixmap = QPixmap(str(path)) if path.exists() else None
+
+    def toast(self, text: str, secs: float = 1.2):
+        """头像旁边浮出一句小提示，比如“头顶对话框：关”。"""
+        self.toast_text, self.toast_until = text, time.time() + secs
+        self.last_active = time.time()
+
+    def circle_rect(self) -> QRectF:
+        """圆头像在屏幕上的位置（只有 round 样式有）。"""
+        R = self.size_px / 2
+        cx, cy = self.width() - R * 1.5, self.height() - R * 1.5
+        return QRectF(self.x() + cx - R, self.y() + cy - R, 2 * R, 2 * R)
+
+    def attach_menu(self, on_menu):
+        """让圆头像能右键：在它上面盖一个同样大小、几乎透明的小窗口接鼠标，
+        大窗口（字幕气泡那片）照旧点穿，不挡游戏。"""
+        if self.style != "round":
+            return
+        self.hit = AvatarHit(on_menu)
+        self._sync_hit()
+
+    def _sync_hit(self):
+        if not self.hit:
+            return
+        r = self.circle_rect().toRect()
+        if self.hit.geometry() != r:
+            self.hit.setGeometry(r)
+        want = self.isVisible() and not self.in_cutscene
+        if self.hit.isVisible() != want:
+            self.hit.setVisible(want)
+
+    def setVisible(self, on):  # noqa: N802 - Qt 命名
+        super().setVisible(on)
+        if self.hit:
+            self._sync_hit()
 
     def _place(self):
         scr = QApplication.primaryScreen().availableGeometry()
@@ -222,12 +259,24 @@ class AvatarWindow(QWidget):
         p.setOpacity(1.0)
         # 头像上方：状态、玩家刚说的话、字幕
         bottom = cy - R - 8
-        if self.sub_text and now < self.sub_until:
+        if self.toast_text and now < self.toast_until:
+            p.setFont(QFont("Microsoft YaHei UI", 10, QFont.DemiBold))
+            tw = p.fontMetrics().horizontalAdvance(self.toast_text) + 20
+            box = QRectF(cx - R - 10 - tw, cy - 13, tw, 26)
+            path = QPainterPath()
+            path.addRoundedRect(box, 13, 13)
+            bc = QColor(self.bubble_color)
+            bc.setAlphaF(0.92)
+            p.fillPath(path, bc)
+            p.setPen(self.accent)
+            p.drawPath(path)
+            p.drawText(box, Qt.AlignCenter, self.toast_text)
+        elif self.show_subtitles and self.sub_text and now < self.sub_until:
             self._bubble(p, self.sub_text, W - 4, bottom, W - 8)
         st = "● 正在听…" if self.listening else ""
         if self.user_line and now < self.user_until:
             st = "你：" + self.user_line[:24]
-        if st:
+        if st and not (self.toast_text and now < self.toast_until):
             p.setFont(QFont("Microsoft YaHei UI", 10))
             p.setPen(self.accent if self.listening else QColor(200, 220, 255, 230))
             p.drawText(QRectF(0, cy - 10, W - S - 18, 20), Qt.AlignRight | Qt.AlignVCenter, st)
@@ -245,6 +294,7 @@ class AvatarWindow(QWidget):
 
     def paintEvent(self, _):
         now = time.time()
+        self._sync_hit()
         if self._cutscene_now(now) and not (self.speaking or self.listening):
             return  # 窗口透明，什么都不画 = 藏起来；玩家按键跟她说话时照样显示
         if self.style == "round":
@@ -312,7 +362,7 @@ class AvatarWindow(QWidget):
             p.drawText(QRectF(10, y, W - 20, 20), Qt.AlignHCenter | Qt.TextSingleLine, "你：" + self.user_line[:30])
             y += 22
         # 字幕气泡
-        if self.sub_text and now < self.sub_until:
+        if self.show_subtitles and self.sub_text and now < self.sub_until:
             p.setFont(QFont("Microsoft YaHei UI", 12, QFont.DemiBold))
             box = QRectF(12, y, W - 24, 200)
             br = p.boundingRect(box.adjusted(14, 10, -14, -10), Qt.TextWordWrap | Qt.AlignHCenter, self.sub_text)
@@ -327,6 +377,70 @@ class AvatarWindow(QWidget):
             p.setPen(self.text_color)
             p.drawText(bubble.adjusted(14, 10, -14, -10), Qt.TextWordWrap | Qt.AlignHCenter, self.sub_text)
         p.end()
+
+
+class AvatarHit(QWidget):
+    """盖在圆头像上的小窗口：右键（或左键）弹快捷菜单。
+    画一层几乎看不见的底色，Windows 才会把鼠标交给它。"""
+
+    def __init__(self, on_menu):
+        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+                         | Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("右键：快捷开关")
+        self.on_menu = on_menu
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 1))
+        p.drawEllipse(QRectF(self.rect()))
+        p.end()
+
+    def mousePressEvent(self, e):
+        if e.button() in (Qt.RightButton, Qt.LeftButton):
+            self.on_menu(e.globalPosition().toPoint())
+
+
+def build_quick_menu(menu: QMenu, values: dict, on_set, extra: dict | None = None) -> QMenu:
+    """快捷开关菜单（右键头像和托盘共用）。values 是当前值，on_set(key, value) 改一项。"""
+    from .quick import CHATTY_NAMES, SPEED_NAMES
+
+    menu.clear()
+
+    def check(label, key):
+        a = QAction(label, menu)
+        a.setCheckable(True)
+        a.setChecked(bool(values.get(key)))
+        a.triggered.connect(lambda on, k=key: on_set(k, bool(on)))
+        menu.addAction(a)
+
+    def choice(title, key, names):
+        sub = menu.addMenu(f"{title}：{names.get(values.get(key), '')}")
+        for k, n in names.items():
+            a = QAction(n, sub)
+            a.setCheckable(True)
+            a.setChecked(values.get(key) == k)
+            a.triggered.connect(lambda _=False, kk=k: on_set(key, kk))
+            sub.addAction(a)
+
+    check("头顶对话框（游戏里头上的字）", "bubble")
+    check("头像字幕", "subtitles")
+    check("说话声音（关了也照样出字）", "voice")
+    choice("语速", "speed", SPEED_NAMES)
+    choice("话多少", "chatty", CHATTY_NAMES)
+    check("显示头像", "avatar")
+    for label, fn in (extra or {}).items():
+        if label.startswith("-"):
+            menu.addSeparator()
+            continue
+        a = QAction(label, menu)
+        a.triggered.connect(fn)
+        menu.addAction(a)
+    return menu
 
 
 class ChatInput(QLineEdit):
@@ -366,7 +480,8 @@ class ChatInput(QLineEdit):
             self.on_submit(t)
 
 
-def make_tray(app, persona, actions: dict) -> QSystemTrayIcon:
+def make_tray(app, persona, actions: dict, on_show=None) -> QSystemTrayIcon:
+    """on_show(menu)：每次打开菜单前重建（快捷开关要显示当前状态）。"""
     icon_path = persona.dir / (persona.get("avatar", "file", default="avatar.svg"))
     pm = QPixmap(64, 64)
     pm.fill(Qt.transparent)
@@ -385,6 +500,8 @@ def make_tray(app, persona, actions: dict) -> QSystemTrayIcon:
         a = QAction(label, menu)
         a.triggered.connect(fn)
         menu.addAction(a)
+    if on_show:
+        menu.aboutToShow.connect(lambda: on_show(menu))
     tray.setContextMenu(menu)
     tray._menu = menu  # 防止被回收
     tray.show()

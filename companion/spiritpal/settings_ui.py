@@ -1642,6 +1642,16 @@ class SettingsWindow(QWidget):
             self.cb_overlay.addItem(label, val)
         self.cb_overlay.currentIndexChanged.connect(lambda _: self._dirty_if_user())
         c2.lay.addWidget(row("桌面头像", self.cb_overlay, "游戏用“无边框窗口”时盖在画面上；过场动画时自动藏起来。改了要重启陪伴程序"))
+        # 快捷开关：和右键头像、托盘菜单、快捷键是同一套
+        self.t_qsub = Toggle(True)
+        self.t_qsub.toggled.connect(lambda _: self._dirty_if_user())
+        c2.lay.addWidget(row("头像字幕", self.t_qsub, "右下角头像上方的字。右键头像、Ctrl+Alt+U 也能开关"))
+        self.t_qvoice = Toggle(True)
+        self.t_qvoice.toggled.connect(lambda _: self._dirty_if_user())
+        c2.lay.addWidget(row("说话声音", self.t_qvoice, "关了也照样出字。右键头像、Ctrl+Alt+M 也能开关"))
+        self.seg_qspeed = Segmented([("slow", "慢"), ("normal", "正常"), ("fast", "快")], "normal")
+        self.seg_qspeed.changed.connect(lambda _: self._dirty_if_user())
+        c2.lay.addWidget(row("语速", self.seg_qspeed, "在角色自己的语速上再调快或调慢"))
         self.t_web = Toggle(True)
         self.t_web.toggled.connect(lambda _: self._dirty_if_user())
         c2.lay.addWidget(row("联网查攻略", self.t_web, "只把搜索关键词发给搜索引擎，AI 仍在本地运行"))
@@ -1746,6 +1756,12 @@ class SettingsWindow(QWidget):
         self.f_saynow = QLineEdit()
         self.f_saynow.textEdited.connect(lambda _: self._dirty())
         c.lay.addWidget(row("现在说一句", self.f_saynow, "不管冷却，马上看一眼游戏状态说一句。拍视频时想要她在这个镜头开口就按它"))
+        self.f_qbubble, self.f_qsub, self.f_qvoice = QLineEdit(), QLineEdit(), QLineEdit()
+        for f, label, hint in ((self.f_qbubble, "头顶对话框开关", "游戏里精灵头上的字"),
+                               (self.f_qsub, "头像字幕开关", "右下角头像上方的字"),
+                               (self.f_qvoice, "声音开关", "静音时照样出字")):
+            f.textEdited.connect(lambda _: self._dirty())
+            c.lay.addWidget(row(label, f, hint + "。右键右下角头像也能改"))
         pg.add(c)
         c2 = Card("游戏内", "in game")
         for k, d in (("F10", "显示 / 隐藏精灵"), ("Ctrl + F10", "切换位置（右肩 / 左肩 / 头顶）"), ("Ctrl + Shift + F10", "写诊断日志")):
@@ -1882,6 +1898,14 @@ class SettingsWindow(QWidget):
         self.f_banter.setText(hk.get("toggle_banter", ""))
         self.f_look.setText(hk.get("look", "ctrl+alt+v"))
         self.f_saynow.setText(hk.get("say_now", "ctrl+alt+n"))
+        self.f_qbubble.setText(hk.get("toggle_bubble", "ctrl+alt+h"))
+        self.f_qsub.setText(hk.get("toggle_subtitles", "ctrl+alt+u"))
+        self.f_qvoice.setText(hk.get("toggle_voice", "ctrl+alt+m"))
+        from .quick import quick_values
+        q = quick_values(st.cfg)
+        self.t_qsub.setChecked(q["subtitles"])
+        self.t_qvoice.setChecked(q["voice"])
+        self.seg_qspeed.set_value(q["speed"])
         self._loading = False
         self._refresh_live()
         self._load_models()
@@ -1933,9 +1957,13 @@ class SettingsWindow(QWidget):
                 st.set("overlay.size", 84)
             elif ov == "full" and int(st.get("overlay.size", 220) or 220) < 160:
                 st.set("overlay.size", 220)
+        st.set("quick.subtitles", self.t_qsub.isChecked())
+        st.set("quick.voice", self.t_qvoice.isChecked())
+        st.set("quick.speed", self.seg_qspeed.value())
         st.set("hotkeys.push_to_talk", self.k_ptt.value)
         for k, f in (("type_chat", self.f_type), ("stop_talking", self.f_stop), ("toggle_banter", self.f_banter), ("look", self.f_look),
-                     ("say_now", self.f_saynow)):
+                     ("say_now", self.f_saynow), ("toggle_bubble", self.f_qbubble), ("toggle_subtitles", self.f_qsub),
+                     ("toggle_voice", self.f_qvoice)):
             st.set(f"hotkeys.{k}", f.text().strip())
 
     # ---------------------------------------------------------- 游戏实时设置

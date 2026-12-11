@@ -112,6 +112,7 @@ class App:
         self.was_connected = False
         self.cfg_path = _CFG_PATH
         self.on_persona_changed = None  # 换角色时界面（立绘）跟着换
+        self.apply_quick = None         # 快捷开关（头像字幕、声音、语速）生效
         self._watch_next = 0.0
         self._watch_sig = None
 
@@ -136,6 +137,8 @@ class App:
             if hasattr(tts, "warmup"):  # GPT-SoVITS 冷启动第一句要二十多秒，后台先念一句
                 threading.Thread(target=tts.warmup, daemon=True, name="tts-warmup").start()
             self.speaker = Speaker(tts, self.player, self.link, ui)
+            if self.bus and getattr(self, "apply_quick", None):
+                self.bus.call_soon(lambda: self.apply_quick(self.cfg))
             llm = LLM(self.cfg["llm"])
             llm_on = bool(self.cfg["llm"].get("enabled", True))
             err = llm.check() if llm_on else None
@@ -280,6 +283,8 @@ class App:
         self.cfg, self.persona = cfg, persona
         self._watch_sig = self._watch_files()
         self.brain.reload(cfg, persona)
+        if getattr(self, "apply_quick", None):
+            self.apply_quick(cfg)
         if cfg.get("llm") != old_cfg.get("llm"):
             from .llm import LLM
             self.brain.llm = LLM(cfg["llm"])
@@ -290,6 +295,8 @@ class App:
                 from .tts import build_tts
                 try:
                     self.speaker.tts = build_tts(cfg["tts"], persona.get("voice", default={}) or {})
+                    from .quick import set_speed_mul, speed_mul
+                    set_speed_mul(self.speaker.tts, speed_mul(cfg))
                     if hasattr(self.speaker.tts, "warmup"):
                         threading.Thread(target=self.speaker.tts.warmup, daemon=True, name="tts-warmup").start()
                     self.player.volume = float(cfg["tts"].get("volume", 1.0))
@@ -366,14 +373,44 @@ def run_gui(cfg, persona):
             win.load_avatar(p.dir / ((p.get("avatar", default={}) or {}).get("file", "avatar.svg")))
     app.on_persona_changed = persona_changed
 
-    def toggle_overlay():
+    # 快捷开关：右键头像 / 托盘 / 快捷键 / 设置页 共用，存在 config.local.toml
+    from .quick import QuickSettings, quick_values, set_speed_mul, speed_mul
+    from .settings_store import SettingsStore
+
+    quick = QuickSettings(SettingsStore)
+    app.apply_quick = lambda c: apply_quick(c)
+
+    def apply_quick(c):
+        q = quick_values(c)
         if win:
-            win.setVisible(not win.isVisible())
+            win.show_subtitles = q["subtitles"]
+            if win.isVisible() != q["avatar"]:
+                win.setVisible(q["avatar"])
+        if app.speaker:
+            app.speaker.muted = not q["voice"]
+            set_speed_mul(app.speaker.tts, speed_mul(c))
+
+    def quick_set(key, value):
+        try:
+            msg = quick.set(key, value)
+        except Exception as e:  # noqa: BLE001
+            log.warning("快捷开关没改成：%s", e)
+            return
+        apply_quick(quick.store.cfg)   # 马上生效；话多少等 2 秒内的热更新带给大脑
+        if win and win.isVisible():
+            win.toast(msg)
+        else:
+            bus.status(msg)
+        log.info("快捷开关：%s", msg)
+
+    def quick_toggle(key):
+        quick_set(key, not quick.values()[key])
+
+    def toggle_overlay():
+        quick_toggle("avatar")
 
     def toggle_mute():
-        if app.speaker:
-            app.speaker.muted = not app.speaker.muted
-            bus.status("已静音" if app.speaker.muted else "")
+        quick_toggle("voice")
 
     def toggle_banter():
         if app.brain:
@@ -404,6 +441,9 @@ def run_gui(cfg, persona):
         hk.get("toggle_banter", ""): on_ui(toggle_banter),
         hk.get("look", ""): look_now,
         hk.get("say_now", ""): say_now,
+        hk.get("toggle_bubble", ""): on_ui(lambda: quick_toggle("bubble")),
+        hk.get("toggle_subtitles", ""): on_ui(lambda: quick_toggle("subtitles")),
+        hk.get("toggle_voice", ""): on_ui(lambda: quick_toggle("voice")),
     })
     keys.start()
 
@@ -418,18 +458,38 @@ def run_gui(cfg, persona):
 
         qapp._settings_win = open_settings(on_restart=restart)
 
-    tray = make_tray(qapp, persona, {
-        "设置…": open_settings_window,
+    from PySide6.QtWidgets import QMenu
+
+    from .overlay import build_quick_menu
+
+    def report():
+        threading.Thread(target=lambda: _open_report(app.make_report()), daemon=True).start()
+
+    extra = {
+        "-1": None,
         "打字聊天": chat.popup,
         "看一眼屏幕": look_now,
-        "生成战报图": lambda: threading.Thread(target=lambda: _open_report(app.make_report()), daemon=True).start(),
-        "显示/隐藏立绘": toggle_overlay,
-        "静音/取消静音": toggle_mute,
-        "主动吐槽 开/关": toggle_banter,
         "让她闭嘴": stop_talking,
-        "-": None,
+        "主动吐槽 开/关": toggle_banter,
+        "生成战报图": report,
+        "-2": None,
+        "更多设置…": open_settings_window,
         "退出": qapp.quit,
-    })
+    }
+
+    def fill_menu(menu):
+        build_quick_menu(menu, quick.values(), lambda k, v: bus.call_soon(lambda: quick_set(k, v)), extra)
+
+    avatar_menu = QMenu()
+
+    def show_avatar_menu(pos):
+        fill_menu(avatar_menu)
+        avatar_menu.popup(pos)
+
+    if win:
+        win.attach_menu(show_avatar_menu)
+    tray = make_tray(qapp, persona, {}, on_show=fill_menu)
+    apply_quick(cfg)
     tray.showMessage("灵伴 SpiritPal", f"{persona.name}正在醒来…按住 {hk.get('push_to_talk')} 跟她说话")
 
     timer = QTimer()
