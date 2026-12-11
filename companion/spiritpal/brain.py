@@ -16,7 +16,7 @@ from .feats import Feats
 from .persona_kit import fill, personalize
 from .llm import LLM, Chunk
 from . import offline_lines
-from .lines import (POOL_DESC, POOL_SIZE, allowed_numbers, bad_numbers, event_facts, is_repeat,
+from .lines import (POOL_DESC, POOL_SIZE, allowed_numbers, bad_numbers, event_facts, is_repeat, wrong_mood,
                     numbers_in, pool_key)
 
 log = logging.getLogger("spiritpal.brain")
@@ -809,6 +809,7 @@ class Brain:
             return
         if not tmpl:
             return
+        cn = ""
         if kind == "map_changed":
             cn = (self.persona.get("map_names", default={}) or {}).get(ev.get("map", ""))
             if cn:
@@ -842,6 +843,8 @@ class Brain:
         rec = ev.get("_rec") or {}
         # 备好的台词：零延迟，打架时一闪而过的事最需要
         key = pool_key(kind, ev)
+        if kind == "map_changed" and cn:
+            key = None  # 知道中文地名：现想一句带地名的
         if key and not greet and not (rec.get("deaths") in AUTO_TIP_DEATHS):
             line = self._take_pool(key)
             if line:
@@ -865,7 +868,7 @@ class Brain:
             else:
                 ok = allowed_numbers({k: v for k, v in ev.items() if k != "bossHpRatio"}, rec, self.memory.data.get("total_deaths", 0), self.session.get("deaths", 0),
                                      numbers_in(desc), desc)
-                line = self._gen_line(msgs, ok)
+                line = self._gen_line(msgs, ok, mood=(kind, ev))
                 if cancel_id != self._cancel:
                     return
                 if not line and not greet:
@@ -917,7 +920,7 @@ class Brain:
             self.recent.append(t)
 
     def _gen_line(self, msgs: list[dict], ok: set[int], tries: int = 2, exact_only: bool = False,
-                  extra_recent: list[str] | None = None) -> str:
+                  extra_recent: list[str] | None = None, mood: tuple | None = None) -> str:
         """先整句想好，过了质检再说：乱报数字、和最近说过的撞车就重来一次，还不行就不说。"""
         for i in range(tries):
             text = "".join(c.text for c in self.llm.stream(msgs, None, max_tokens=120, temperature=EVENT_TEMPERATURE))
@@ -927,7 +930,7 @@ class Brain:
             plain = _bare(text)
             bad = bad_numbers(plain, ok)
             recent = list(self.recent) + list(extra_recent or [])
-            why = f"说了资料里没有的数字 {bad[0]}" if bad else is_repeat(plain, recent)
+            why = f"说了资料里没有的数字 {bad[0]}" if bad else (wrong_mood(*mood, plain) if mood else "") or is_repeat(plain, recent)
             if why.startswith("开头") and exact_only:
                 why = ""
             if not why:
@@ -987,7 +990,7 @@ class Brain:
         # 开头撞了不算失败（念之前还会再查一次）；一格失败了 5 分钟内不再试
         self._pool_next = now + 20
         line = self._gen_line(msgs, {0, 1}, tries=1, exact_only=True,
-                              extra_recent=[_bare(x) for x in self.pool.get(key, [])])
+                              extra_recent=[_bare(x) for x in self.pool.get(key, [])], mood=(key.split(":")[0], {}))
         if line:
             self.pool.setdefault(key, []).append(line)
         else:

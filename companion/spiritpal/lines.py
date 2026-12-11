@@ -76,8 +76,30 @@ def allowed_numbers(*sources) -> set[int]:
     return ok
 
 
+# “八分血”“三成血”“两层血”：我们从不把血量比例给模型，这种说法一定是编的（实测 bossHpRatio 0.08 → “八分血”）
+HP_FRACTION_RE = re.compile(rf"({NUM})\s*(?:分|成|层)\s*(?:的)?血")
+
+
 def bad_numbers(text: str, ok: set[int]) -> list[int]:
-    return [n for n in numbers_in(text) if n not in ok]
+    bad = [n for n in numbers_in(text) if n not in ok]
+    for m in HP_FRACTION_RE.finditer(text):
+        v = cn2int(m.group(1))
+        if v is not None and v not in bad:
+            bad.append(v)
+    return bad
+
+
+# 死了还说“再赢一次”：意思反了。我们自己给的“差一点点就赢了”这类说法放行
+WIN_RE = re.compile(r"赢|胜利|打过了|过关")
+NEAR_WIN_RE = re.compile(r"差(?:一)?点(?:点|儿)?(?:就)?(?:赢|打过|过关)")
+
+
+def wrong_mood(kind: str, ev: dict, text: str) -> str:
+    """事件和台词意思反了就返回原因。现在只管一件事：死了（或 Boss 没打过）不准说赢。"""
+    died = kind in ("player_died", "player_respawned") or (kind == "boss_gone" and ev.get("playerDead"))
+    if died and WIN_RE.search(NEAR_WIN_RE.sub("", text)):
+        return "他刚死了，没打赢，别说“赢”"
+    return ""
 
 
 def _core(text: str) -> str:
@@ -142,6 +164,7 @@ POOL_DESC = {
     "stuck": "{call}推着往前走，人却卡在原地，八成在对着墙跑。",
     "combat_end": "一场战斗刚结束，{call}活下来了。",
     "player_respawned": "{call}刚复活，准备再上。",
+    "map_changed": "{call}刚到了一个新地方，不知道这里叫什么。",
     "healed:wasted": "{call}血本来是满的还喝药。吐槽他浪费药。",
     "healed:timely": "{call}残血时喝了药，喝得很及时。夸他一句，别说浪费。",
 }
