@@ -84,6 +84,13 @@ ACK_DELAY = {"look": 1.2, "guide": 1.5, "think": 1.8}
 # 问路：还认不出在哪片区域时不准编路线（#39：实测把陆家村的攻略套到别的地方，编出“红光的稻草人”）
 WHERE_RE = re.compile(r"往哪|去哪|怎么走|走哪|下一步|接下来(?:去|干|做)|路线|哪条路|迷路|找不到路|出口在")
 
+WHERE_LINES = (
+    "{me}还认不出这是哪片地方，路可不敢乱指，{call}先打开地图看看吧。",
+    "这块地界{me}还没认全，乱指路要坑你的，先看看地图？",
+    "说实话我也不知道往哪走……{call}瞄一眼地图，跟着任务标记走最稳。",
+    "这儿{me}还不熟，路线可不敢瞎说，打开地图看看任务点在哪吧。",
+)
+
 # 看一眼：站长要先说怪和接下来会发生什么，别描述风景（#35）
 LOOK_ORDER = (
     "【看画面】玩家给你看了一张游戏截图（附在这句话里）。按这个顺序挑最要紧的说，没有的就跳过：\n"
@@ -408,7 +415,8 @@ class Brain:
         names = sorted(set((mem.get("bosses") or {}).keys()) | set((mem.get("boss_log") or {}).keys()) | {s.get("boss") or ""})
         return {"_calm": calm, "_recent": recent, "_themes": themes, "_hp": hp, "_boss": s.get("boss") or "",
                 "_boss_names": [n for n in names if n], "_minutes": int(s.get("sessionMinutes") or 0),
-                "_deaths": int(s.get("deaths") or self.session.get("deaths", 0) or 0)}
+                "_deaths": int(s.get("deaths") or self.session.get("deaths", 0) or 0),
+                "_total_deaths": int(mem.get("total_deaths", 0) or 0)}
 
     def say_now(self):
         """按“现在说一句”键：不管冷却和话痨程度，马上看一眼游戏状态说一句（拍视频补镜头用）。"""
@@ -866,7 +874,8 @@ class Brain:
         # 听起来像在问攻略：不指望模型自己去查（实测 4 个本地模型 24 次里 0 次主动调用），程序先查
         if WHERE_RE.search(text) and not img and not self._region_known():
             self._answer_started = True
-            self._say_plain(f"{self.persona.names['me']}还认不出这是哪片地方，路可不敢乱指，{self.persona.names['call']}先打开地图看看吧。")
+            self._say_plain(self._pick_fresh(WHERE_LINES, "where").format(me=self.persona.names["me"],
+                                                                          call=self.persona.names["call"]))
             return
         if GUIDE_WORDS.search(text) and not img:
             mode = "guide"
@@ -930,6 +939,13 @@ class Brain:
             self.ui.status("")
         self.history.append({"role": "user", "content": text})
         self.history.append({"role": "assistant", "content": answer})
+
+    def _pick_fresh(self, lines, key: str) -> str:
+        """从几句里挑一句，不和上一次一样（回放：问路 5 次回答一字不差，听着机械）。"""
+        last = self.__dict__.setdefault("_last_pick", {})
+        choices = [x for x in lines if x != last.get(key)] or list(lines)
+        last[key] = random.choice(choices)
+        return last[key]
 
     def _region_known(self) -> bool:
         s = (self.link.state() if self.link else {}) or {}

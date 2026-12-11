@@ -105,6 +105,16 @@ def test_where_to_go_honest_when_region_unknown():
     assert spoken and "地图" in spoken[-1], spoken
 
 
+def test_where_lines_rotate_and_death_count():
+    b, llm, spoken = make("", 0.1)
+    picks = [b._pick_fresh(("a", "b", "c"), "k") for _ in range(30)]
+    assert all(x != y for x, y in zip(picks, picks[1:]))
+    from spiritpal.lines import wrong_mood
+    assert wrong_mood("ambient", {"_deaths": 1, "_total_deaths": 5}, "才玩俩分钟就躺了仨次？")
+    assert not wrong_mood("ambient", {"_deaths": 1, "_total_deaths": 5}, "累计躺了5次啦")
+    assert not wrong_mood("ambient", {"_deaths": 1}, "一次都没躺？不对，躺了1次")
+
+
 def test_no_chatter_while_answering_and_urgent_keeps_question():
     st = {"inGame": True, "hp": 100, "hpMax": 1000, "combat": True, "boss": "斧老大"}
     b, llm, spoken = make("【平静】上次是被斧老大一斧子劈倒的。", 1.0, st)
@@ -135,6 +145,7 @@ if __name__ == "__main__":
     test_fast_answer_no_ack()
     test_ack_uses_names_and_kinds()
     test_where_to_go_honest_when_region_unknown()
+    test_where_lines_rotate_and_death_count()
     test_no_chatter_while_answering_and_urgent_keeps_question()
     test_web_budget()
     print("test_acks OK")
