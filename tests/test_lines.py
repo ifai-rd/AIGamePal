@@ -65,9 +65,9 @@ def test_numbers():
     assert numbers_in("站了十二个小时") == [12]
     assert bad_numbers("一起上，一下子就没了，万一呢", allowed_numbers()) == []   # 不是在报数
     ok = allowed_numbers({"deaths": 3, "bossHpRatio": 0.27})
-    assert {3, 27}.issubset(ok)
+    assert 3 in ok and 27 not in ok   # 比例不再换成百分数放行（回放：“残 8%”）
     assert bad_numbers("记下了，第七次！", ok) == [7]
-    assert bad_numbers("第三次了，Boss 还剩 27% 血", ok) == []
+    assert bad_numbers("第三次了，Boss 还剩 27% 血", ok) == [27]   # 血量比例要用话说
     assert bad_numbers("再死一次试试", ok) == []
     assert _duration(120) == "两个小时" and _duration(95) == "一个半小时" and _duration(40) == "40 分钟"
 

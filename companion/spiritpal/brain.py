@@ -48,6 +48,7 @@ STRAY_TAG_RE = re.compile(r"【[^】]{1,8}】|\[[^\]]{1,8}\]")
 # 一句“完整的话”至少这么多字；“哎哟喂？”这种短感叹不算数
 FULL_SENTENCE_CHARS = 6
 MAX_SENTENCES = {"nofound": 2, "chat": 2, "guide": 3, "event": 1}   # 攻略实测四五句要说十几秒，太长
+NOFOUND_OK = re.compile(r"没(?:查|找|搜|翻)到|查不到|找不到|不知道|不清楚|没写|没记|没有记载|没资料|没有资料|没这|B ?站|搜|攻略站|论坛|问问")
 NOFOUND_ADVICE = re.compile(r"不过|但是|但|一般|通常|记得|要看|可以先|试试|建议|技巧|躲|闪|格挡|弹反|出刀")
 EVENT_TEMPERATURE = 0.9   # 实机试过：0.9 比默认的 0.8 少重复，又不至于胡说
 THINK_RE = re.compile(r"<think>.*?(</think>|$)", re.S)
@@ -56,6 +57,11 @@ THINK_RE = re.compile(r"<think>.*?(</think>|$)", re.S)
 def _bare(text: str) -> str:
     """去掉情绪标签，只留要念的字。"""
     return STRAY_TAG_RE.sub("", TAG_RE.sub("", text or "")).strip()
+
+
+def _hp_words(r: float) -> str:
+    """Boss 剩的血用话说，不给数字（小模型会把 0.08 说成“八层血”“残 8%”）。"""
+    return "只剩一丝血" if r < 0.15 else "还剩不到一半血" if r < 0.5 else "还剩一大半血"
 
 
 def _duration(minutes) -> str:
@@ -522,14 +528,13 @@ class Brain:
         rec = ev.get("_rec")
         if not rec:
             return ""
-        pct = lambda x: f"{100 * x:.0f}%"  # noqa: E731
         if kind == "boss_appeared":
             if rec["attempts"] <= 1:
                 bet = f"。跟玩家打个赌：你赌他第 {rec['bet']} 次才能打过，把这个数字说出来" if rec.get("bet") else ""
                 return f"（第一次挑战这个 Boss{bet}）"
             s = f"（这是第 {rec['attempts']} 次挑战它，之前死在它手里 {rec['deaths']} 次"
             if rec.get("best") is not None:
-                s += f"，最好一次把它打到只剩 {pct(rec['best'])} 血"
+                s += f"，最好一次把它打到{_hp_words(rec['best'])}"  # 不给百分比：回放里“残 8%”就是从这儿来的
             return s + ("；其实早就打过了，这是重打）" if rec.get("beaten_at") else "）")
         if kind == "player_died":
             s = f"（在这个 Boss 手里第 {rec['deaths']} 次死"
@@ -625,7 +630,7 @@ class Brain:
         blog = mem.get("boss_log", {}) or {}
         boss_lines = "；".join(
             f"{k}：挑战 {r.get('attempts', 0)} 次、死 {r.get('deaths', 0)} 次"
-            + (f"、最好打到剩 {100 * r['best']:.0f}%" if r.get("best") is not None else "")
+            + (f"、最好打到{_hp_words(r['best'])}" if r.get("best") is not None else "")
             + (f"、第 {r['beaten_at']} 次打过" if r.get("beaten_at") else "、还没打过")
             for k, r in list(blog.items())[-8:]) or "暂无"
         map_hint = ""   # 地图只给中文名（见游戏实时状态），代号不给：实测她会念“Xigu 之地”
@@ -654,6 +659,10 @@ class Brain:
             return True
         if state.get("nofound") and state["said"] and NOFOUND_ADVICE.search(sent) and not re.search(r"B ?站|搜|攻略站", sent):
             return False  # 查不到还接着给打法：实测“没查到……不过一般要看准前摇再出刀”，前后矛盾
+        if state.get("nofound") and not NOFOUND_OK.search(sent):
+            # 回放第 5 轮：第一句就编“把魂弹扔进怪肚子里就行”。查不到时只放行“没查到 / 去搜搜”这类话
+            log.info("查不到攻略时说了别的，丢掉：%s", sent)
+            return True
         if state["count"] >= state["limit"] or len(state["said"]) >= state["limit"] + state.get("slack", 2):
             return False  # 短句不算整句，但总句数也得有个头（实测讲攻略能说到六句）
         self.speaker.say(sent, emote)
@@ -718,6 +727,8 @@ class Brain:
             if m:
                 emote, buf = EMOTE_TAGS[m.group(1)], buf[m.end():]
             self._say_limited(buf, emote, state)
+        if state.get("nofound") and not state["said"] and cancel_id == self._cancel:
+            self._say_limited(f"攻略本里没写这个，{self.persona.names['call']}去 B 站或攻略站搜搜看吧。", emote, state)
         self._last_spoke = time.time()
         said = "".join(state["said"]).strip()
         self._log_line(said)

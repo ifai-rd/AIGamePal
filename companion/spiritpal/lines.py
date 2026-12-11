@@ -59,8 +59,7 @@ def allowed_numbers(*sources) -> set[int]:
         if isinstance(v, (int, float)):
             ok.add(int(round(v)))
             ok.add(int(v))
-            if 0 < v < 1:             # 比例 → 百分数（不再给“几成”：0.08 会放行“八层”）
-                ok.add(int(round(v * 100)))
+            # 比例（0.08 这种）不再换成百分数放行：回放里“残 8%”就是这么漏出来的，血量一律用话说
         elif isinstance(v, str):
             for m in re.finditer(r"[0-9]+(?:\.[0-9]+)?", v):
                 ok.add(int(float(m.group())))
@@ -114,9 +113,24 @@ LOW_HP_RE = re.compile(r"残血|血见底|快见底|渣血|一丝血|没血了|�
 CLAUSE_RE = re.compile(r"[，。！？,.!?；;…]+")
 
 
-# 回放第 4 轮：开场说“恭喜零伤通关”；玩了 6 分钟说“这半小时里”
+# 回放第 4、5 轮：开场说“恭喜零伤通关”；玩了 6 分钟说“这半小时”；玩了 9 分钟说“六刻钟”
 OPENING_FAKE_RE = re.compile(r"通关|恭喜|零伤|打赢|打过了")
-HOURS_RE = re.compile(r"半(?:个)?小时|[一两二三几]+(?:个)?(?:多)?(?:小时|钟头)|一整天")
+HOURS_RE = re.compile(r"半(?:个)?小时|[一两二三几]+(?:个)?(?:多)?(?:小时|钟头)|一整天|[一两二三四五六七八九十几]+刻钟?|一炷香|一个时辰|半个时辰")
+
+
+def _phrase_minutes(p: str) -> float:
+    """“半小时 / 两个多小时 / 六刻钟 / 一炷香 / 一个时辰”大约是几分钟。"""
+    if "时辰" in p:
+        return 60 if "半" in p else 120
+    if "炷香" in p:
+        return 30
+    if "刻" in p:
+        return 15 * (cn2int(re.sub(r"刻钟?", "", p).replace("几", "三")) or 1)
+    if p.startswith("半"):
+        return 30
+    if "天" in p:
+        return 600
+    return 60 * (cn2int(re.match(r"[一两二三几]+", p).group().replace("几", "三")) or 1)
 
 
 def themes_of(text: str) -> list[str]:
@@ -143,7 +157,7 @@ def wrong_mood(kind: str, ev: dict, text: str) -> str:
     mins = ev.get("_minutes")
     if mins is not None:
         m = HOURS_RE.search(text)
-        if m and mins < (25 if "半" in m.group() else 50):
+        if m and mins < _phrase_minutes(m.group()) * 0.8:
             return f"这局才玩了 {mins} 分钟，别说“{m.group()}”"
     if kind == "ambient" and "听说" in text:
         return "别用“听说”编传闻，只说眼前的事"
