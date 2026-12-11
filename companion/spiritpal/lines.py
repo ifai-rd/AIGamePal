@@ -135,6 +135,21 @@ def _phrase_minutes(p: str) -> float:
 
 # 回放第 6 轮：零死亡时说“死而复生？”“这才三分钟就躺了？”
 FAKE_DEATH_RE = re.compile(r"躺了|又躺|躺下|死而复生|复活|又死|死了|挂了|阵亡|倒地|才死")
+# 说死了几次：“躺了仨次”“死了 3 回”“3 次都倒在…”（回放：只死了 1 次，她说“躺了仨次”）
+_N = r"([0-9]+|[零一二两俩仨三四五六七八九十百]+)"
+DEATH_COUNT_RE = re.compile(r"(?:躺|死|挂|倒|跪|扑街|阵亡)[了过]?(?:整整|足足|好|都)?\s*" + _N + r"\s*[次回遍下]"
+                            r"|第\s*" + _N + r"\s*[次回](?:躺|死|挂|倒|扑街|阵亡)"
+                            r"|" + _N + r"\s*[次回](?:了)?(?:都)?(?:躺|死|挂|倒在|扑街|阵亡)")
+
+
+def death_counts(text: str) -> list[int]:
+    out = []
+    for m in DEATH_COUNT_RE.finditer(text):
+        g = next(x for x in m.groups() if x)
+        n = cn2int(g.replace("俩", "两").replace("仨", "三"))
+        if n is not None:
+            out.append(n)
+    return out
 
 
 def themes_of(text: str) -> list[str]:
@@ -165,6 +180,11 @@ def wrong_mood(kind: str, ev: dict, text: str) -> str:
             return f"这局才玩了 {mins} 分钟，别说“{m.group()}”"
     if ev.get("_deaths") == 0 and kind not in ("player_died", "player_respawned") and FAKE_DEATH_RE.search(text):
         return "这局他一次都没死过，别说躺了、复活"
+    if ev.get("_deaths") is not None:
+        ok = {int(ev["_deaths"]), int(ev.get("_total_deaths") or -1), int(ev.get("deaths") or -1)}
+        wrong = [n for n in death_counts(text) if n not in ok]
+        if wrong:
+            return f"这局死了 {ev['_deaths']} 次，别说成 {wrong[0]} 次"
     if kind == "ambient" and "听说" in text:
         return "别用“听说”编传闻，只说眼前的事"
     hp, boss, names = ev.get("_hp"), ev.get("_boss") or "", ev.get("_boss_names") or []
