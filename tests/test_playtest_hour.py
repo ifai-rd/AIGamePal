@@ -22,16 +22,34 @@ def test_mood_checks():
     assert wrong_mood("big_hit", {}, "Ouch！挨了一下")
 
 
+def test_state_checks():
+    """回放第 3 轮：满血说残血、Boss 不在场说 Boss 快没血、找话题说“听说”。"""
+    full = {"_hp": 1.0, "_boss": "", "_boss_names": ["魔渊"]}
+    assert wrong_mood("ambient", full, "看你这残血模样，还不喝药？")
+    assert wrong_mood("poke", full, "魔渊那 Boss 血条都快见底了")
+    assert wrong_mood("idle_long", full, "把魔渊老儿那点渣血熬干喽")
+    assert not wrong_mood("ambient", {**full, "_hp": 0.2}, "残血了还敢乱跑？")
+    fighting = {"_hp": 1.0, "_boss": "魔渊", "_boss_names": ["魔渊"]}
+    assert not wrong_mood("ambient", fighting, "魔渊只剩渣血了，冲！")
+    assert wrong_mood("ambient", {}, "听说江湖上有人靠捡石头当金条发家致富？")
+    assert not wrong_mood("big_hit", {}, "听说这招很疼？")
+
+
 def test_ambient_backs_off():
     """一直没人理：找话题越来越稀，最长不超过 90 秒；不会一小时说 99 句。"""
     import sim_session
     try:
-        r = sim_session.run(10, director=True, no_events=True)
+        r = sim_session.run(10, director=False, no_events=True, quiet=15)
     finally:
         brain_mod.time = time
     print("没事件 10 分钟：", {k: v for k, v in r.items() if k != "times"})
     assert r["lines"] <= 16, r          # 15 秒一句的话是 40 句
     assert r["max_gap"] <= 95, r
+    try:
+        d = sim_session.run(10, director=True, no_events=True)
+    finally:
+        brain_mod.time = time
+    assert d["max_gap"] <= 50, d   # 导演模式：最多停 45 秒
 
 
 def test_no_idle_when_hurt():
@@ -47,6 +65,7 @@ def test_no_idle_when_hurt():
 
 if __name__ == "__main__":
     test_mood_checks()
+    test_state_checks()
     test_no_idle_when_hurt()
     test_ambient_backs_off()
     print("test_playtest_hour OK")

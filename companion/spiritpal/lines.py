@@ -109,6 +109,11 @@ ENGLISH_RE = re.compile(r"[A-Za-z]{3,}")
 ENGLISH_OK = {"boss", "buff", "debuff", "npc", "combo", "bgm", "cos"}
 
 
+# 回放第 3 轮：满血说“看你这残血模样”、Boss 不在了还说“Boss 血条快见底”
+LOW_HP_RE = re.compile(r"残血|血见底|快见底|渣血|一丝血|没血了|血不多|血快空|空血|丝血")
+CLAUSE_RE = re.compile(r"[，。！？,.!?；;…]+")
+
+
 def themes_of(text: str) -> list[str]:
     return [k for k, r in _THEME_RES.items() if r.search(text or "")]
 
@@ -128,6 +133,17 @@ def wrong_mood(kind: str, ev: dict, text: str) -> str:
     for th in themes_of(text):
         if th in used:
             return f"“{th}”这个话题刚聊过，换个别的"
+    if kind == "ambient" and "听说" in text:
+        return "别用“听说”编传闻，只说眼前的事"
+    hp, boss, names = ev.get("_hp"), ev.get("_boss") or "", ev.get("_boss_names") or []
+    for cl in CLAUSE_RE.split(text):
+        if not LOW_HP_RE.search(cl):
+            continue
+        named = [b for b in names if b and b in cl] or (["Boss"] if "boss" in cl.lower() else [])
+        if named and not boss:
+            return "现在没有 Boss 在场，别说 Boss 快没血了"
+        if hp is not None and hp >= 0.6 and not named:
+            return f"他现在血量 {round(hp * 100)}%，不是残血"
     eng = english_words(text)
     if eng:
         return f"夹了英文“{eng[0]}”，全用中文说"

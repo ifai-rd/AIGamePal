@@ -24,6 +24,8 @@ log = logging.getLogger("spiritpal.brain")
 # 过场动画、暂停时不说话（游戏那边算好的：mod 自己的精灵也会藏起来）。开场、收尾和玩家按键要她说的照说
 CUTSCENE_REASONS = {"cinematic", "viewtarget", "player_hidden", "paused"}
 ALWAYS_EVENTS = {"session_start", "session_end", "poke"}
+# 必须马上开口的事件：台词池空了就念写好的，不等模型现想
+INSTANT_KINDS = {"map_changed", "player_respawned"}
 # 算“打过架”的事件：找话题能不能聊“刚才打得怎么样”、算不算发呆都看它
 FIGHT_EVENTS = {"combat_start", "combat_end", "big_hit", "low_hp", "critical_hp", "need_heal", "player_died",
                 "boss_appeared", "boss_gone", "healed"}
@@ -230,6 +232,7 @@ class Brain:
         self._ambient_streak = 0                   # 连着几句找话题都没人理（没事件、玩家没说话）
         self._events: deque = deque(maxlen=40)     # 最近的游戏事件 (时间, 类型)，找话题时告诉模型
         self._last_fight = 0.0
+        self._ended = False                        # 退出小结说过了：不再找话题
         self._apply_director(cfg["banter"])
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
 
@@ -338,12 +341,13 @@ class Brain:
         now = time.time()
         # 连着 3 句没人理就把间隔翻倍（15 → 30 → 60，最多 90 秒）；有事件或玩家说话就恢复。实玩一小时找话题 99 句，太吵
         quiet = self.quiet_seconds * (2 ** max(0, self._ambient_streak - 2))
-        quiet = min(quiet, max(90, self.quiet_seconds))
+        # 导演模式（录视频）最多停 45 秒：回放里 90 秒不说话太长
+        quiet = min(quiet, max(45 if self.director else 90, self.quiet_seconds))
         if now - max(self._last_spoke, self._user_last, self._last_ambient) < quiet:
             return False
         s = self.link.state() if self.link else {}
-        if not s or not s.get("inGame") or s.get("dead") or _cutscene(s):
-            return False
+        if not s or not s.get("inGame") or s.get("dead") or _cutscene(s) or self._ended:
+            return False  # _ended：退出小结已经说了，别再找话
         if (s.get("idleSeconds") or 0) > 200:
             return False  # 站了三分多钟，多半人不在，别对着空气说
         fighting = bool(s.get("boss") or s.get("combat"))
@@ -371,7 +375,12 @@ class Brain:
         evs = [EVENT_NAMES.get(k, k) for t, k in self._events if now - t < 300 and k not in ("idle_long", "ambient")]
         recent = "、".join(dict.fromkeys(evs)) if evs else "无"
         themes = [th for th, t in self._theme_used.items() if now - t < 600]
-        return {"_calm": calm, "_recent": recent, "_themes": themes}
+        s = self.link.state() if getattr(self, "link", None) else {}
+        hp = s.get("hp") / s["hpMax"] if s.get("hp") is not None and s.get("hpMax") else None
+        mem = self.memory.data
+        names = sorted(set((mem.get("bosses") or {}).keys()) | set((mem.get("boss_log") or {}).keys()) | {s.get("boss") or ""})
+        return {"_calm": calm, "_recent": recent, "_themes": themes, "_hp": hp, "_boss": s.get("boss") or "",
+                "_boss_names": [n for n in names if n]}
 
     def say_now(self):
         """按“现在说一句”键：不管冷却和话痨程度，马上看一眼游戏状态说一句（拍视频补镜头用）。"""
@@ -859,8 +868,12 @@ class Brain:
             return
         if kind not in ("ambient", "idle_long"):
             self._ambient_streak = 0
-        if kind == "poke":
+        if kind in ("poke", "idle_long"):
             ev = {**ev, **self._ambient_ctx(time.time())}
+        if kind == "session_end":
+            self._ended = True
+        elif kind == "session_start":
+            self._ended = False
         prompts = self.persona.get("events", default={}) or {}
         tmpl = self._p(prompts.get(kind) or DEFAULT_EVENTS.get(kind, ""))
         greet = self.greeting_text() if kind == "session_start" else ""
@@ -901,6 +914,10 @@ class Brain:
         facts = event_facts(kind, ev)
         if facts:
             desc += facts
+        if "_hp" in ev:  # 找话题 / 快捷键 / 发呆：把现在的状态说死，别编“残血”“Boss 快没血”
+            st = "血量未知" if ev["_hp"] is None else f"血量 {round(ev['_hp'] * 100)}%" + (
+                "（满血）" if ev["_hp"] >= 0.95 else "（残血）" if ev["_hp"] < 0.3 else "")
+            desc += f"（他现在的状态：{st}；" + (f"正在打 Boss {ev['_boss']}" if ev["_boss"] else "现在没有 Boss") + "）"
         if kind in ("ambient", "poke") and "_recent" in ev:
             desc += f"（最近五分钟发生的事：{ev['_recent']}。只能说这些和【游戏实时状态】里有的，不准编以前或刚才的经历"
             if ev.get("_calm"):
@@ -921,6 +938,10 @@ class Brain:
             if line:
                 self._speak_stream(iter([Chunk(line)]), cancel_id, "event")
                 self._remember_line(line)
+                return
+            if kind in INSTANT_KINDS:
+                # 台词池还没备好：换地图、复活这种马上就该开口的，先念写好的（回放里现想要 10 秒）
+                self._say_offline(kind, ev)
                 return
         if (kind == "player_died" and self.auto_tips and ev.get("boss")
                 and rec.get("deaths") in AUTO_TIP_DEATHS and not rec.get("beaten_at")):
