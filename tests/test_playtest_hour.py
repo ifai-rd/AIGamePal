@@ -42,6 +42,19 @@ def test_round4_checks():
     assert wrong_mood("ambient", {"_minutes": 30}, "玩了一个多小时了，歇会儿？")
     assert not wrong_mood("ambient", {"_minutes": 70}, "玩了一个多小时了，歇会儿？")
     assert not wrong_mood("ambient", {"_minutes": 6}, "这地方真安静。")
+    # 第 5 轮
+    assert wrong_mood("ambient", {"_minutes": 9}, "才玩九分钟就硬挺了六刻钟")
+    assert not wrong_mood("ambient", {"_minutes": 20}, "都一刻钟了，还在这儿转悠？")
+    assert wrong_mood("ambient", {"_minutes": 5}, "一炷香的工夫了")
+    from spiritpal.lines import allowed_numbers, bad_numbers
+    assert bad_numbers("留点血看它残 8% 再开打", allowed_numbers({"best": 0.08})) == [8]
+
+
+def test_nofound_only_says_not_found():
+    from spiritpal.brain import NOFOUND_OK
+    assert not NOFOUND_OK.search("先别慌，把魂弹扔进怪肚子里就行。")
+    assert NOFOUND_OK.search("攻略本里没写这一关的本事。")
+    assert NOFOUND_OK.search("你去 B 站搜搜看吧")
 
 
 def test_ambient_backs_off():
@@ -76,6 +89,7 @@ if __name__ == "__main__":
     test_mood_checks()
     test_state_checks()
     test_round4_checks()
+    test_nofound_only_says_not_found()
     test_no_idle_when_hurt()
     test_ambient_backs_off()
     print("test_playtest_hour OK")
