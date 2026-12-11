@@ -144,6 +144,7 @@ class App:
                 if ui: ui.status(err[:40])
             guides = GuideFinder(self.cfg["guides"], APP_DIR)
             self.brain = Brain(self.cfg, self.persona, llm, guides, self.link, self.speaker, APP_DIR, ui)
+            self.speaker.precache([x for v in self.brain.ack_lines().values() for x in v])   # 应声提前合成好
             if self.cfg["banter"].get("report_card", True):
                 self.brain.on_recap = self.make_report
             if llm_on and not err:
@@ -292,6 +293,7 @@ class App:
                     self.speaker.tts = build_tts(cfg["tts"], persona.get("voice", default={}) or {})
                     if hasattr(self.speaker.tts, "warmup"):
                         threading.Thread(target=self.speaker.tts.warmup, daemon=True, name="tts-warmup").start()
+                    self.speaker.precache([x for v in self.brain.ack_lines().values() for x in v])
                     self.player.volume = float(cfg["tts"].get("volume", 1.0))
                     log.info("声音已换好")
                 except Exception as e:  # noqa: BLE001

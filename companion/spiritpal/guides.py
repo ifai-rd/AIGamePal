@@ -111,19 +111,30 @@ class WebGuides:
         self.backend = backend or "auto"
         import httpx
 
-        self.http = httpx.Client(timeout=5, follow_redirects=True,
+        self.http = httpx.Client(timeout=2.5, follow_redirects=True,
                                  headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) SpiritPal/1.0"})
 
     # 搜索失败（国内网络常见：超时或返回无关结果）后，这么多秒内直接跳过，不让玩家干等
     BACKOFF_SECONDS = 600
-    TIMEOUT_SECONDS = 6
+    TIMEOUT_SECONDS = 4
+    # 整个联网查询最多等这么久（#39：游戏电脑上几个搜索站连不上，一个个超时，玩家等了 29 秒）
+    BUDGET_SECONDS = 4.0
 
     def search(self, query: str) -> list[dict]:
         import time as _t
 
         if _t.time() < getattr(self, "_down_until", 0):
             return []
-        hits = self._search(query)
+        # 放到后台线程跑，超过预算就不等了（搜索库自己的超时不可靠，多个后端会挨个试）
+        import threading
+
+        box: list = []
+        th = threading.Thread(target=lambda: box.append(self._search(query)), daemon=True, name="web-search")
+        th.start()
+        th.join(self.BUDGET_SECONDS)
+        hits = box[0] if box else []
+        if not box:
+            log.info("联网搜攻略超过 %.0f 秒，不等了", self.BUDGET_SECONDS)
         if not hits:
             self._down_until = _t.time() + self.BACKOFF_SECONDS
         return hits
@@ -147,9 +158,11 @@ class WebGuides:
             log.warning("联网搜索失败：%s", e)
             return []
         out = []
+        import time as _t
+        end = _t.time() + self.BUDGET_SECONDS * 0.6
         for h in hits:
             item = {"title": h.get("title", ""), "url": h.get("href", ""), "snippet": h.get("body", "")}
-            item["text"] = self._fetch(item["url"]) if item["url"] else ""
+            item["text"] = self._fetch(item["url"]) if item["url"] and _t.time() < end else ""
             out.append(item)
         return out
 

@@ -73,6 +73,17 @@ def _duration(minutes) -> str:
     hs = cn[h] if h <= 10 else str(h)
     return f"{hs}个" + ("" if rest < 15 else ("半" if rest < 45 else "多")) + "小时"
 
+# 先应一声（#39）：问了她要想一会儿（看图、翻攻略、上网搜），1.5 秒内还没开口就先说一句，证明收到了。
+# 人设里 [acks] look / guide / think 可以改；{me} = 自称，{call} = 对玩家的称呼
+ACKS = {
+    "look": ("让{me}瞅瞅。", "等等，{me}看一眼。", "我瞧瞧……"),
+    "guide": ("等{me}翻翻攻略本。", "我查查啊。", "这个我得翻翻本子。"),
+    "think": ("嗯……我想想。", "等一下哦。", "让{me}想想。"),
+}
+ACK_DELAY = {"look": 1.2, "guide": 1.5, "think": 1.8}
+# 问路：还认不出在哪片区域时不准编路线（#39：实测把陆家村的攻略套到别的地方，编出“红光的稻草人”）
+WHERE_RE = re.compile(r"往哪|去哪|怎么走|走哪|下一步|接下来(?:去|干|做)|路线|哪条路|迷路|找不到路|出口在")
+
 # 看一眼：站长要先说怪和接下来会发生什么，别描述风景（#35）
 LOOK_ORDER = (
     "【看画面】玩家给你看了一张游戏截图（附在这句话里）。按这个顺序挑最要紧的说，没有的就跳过：\n"
@@ -467,6 +478,9 @@ class Brain:
             if self.speaker.busy and prio < 9:
                 log.debug("事件 %s 不说：正在说话", kind)
                 return
+        if prio < 9 and self.answering_user():
+            log.debug("事件 %s 不说：正在回答玩家的问题", kind)
+            return
         self._last_event[kind] = now
         self._push(10 - prio, ("event", ev))
 
@@ -498,7 +512,9 @@ class Brain:
         m = TAG_RE.match(line)
         emote = EMOTE_TAGS[m.group(1)] if m else "excited"
         line = line[m.end():] if m else line
-        if self.speaker.busy:
+        if self.answering_user():
+            pass  # 正在回答玩家：插一句短的救命话，不打断回答（#39：问题被残血提醒吞掉了）
+        elif self.speaker.busy:
             self.interrupt()  # 正在闲聊就打断，先喊救命
         self.speaker.say(line, emote)
         self._cur_kind = kind
@@ -682,6 +698,7 @@ class Brain:
             return True
         if state["count"] >= state["limit"] or len(state["said"]) >= state["limit"] + state.get("slack", 2):
             return False  # 短句不算整句，但总句数也得有个头（实测讲攻略能说到六句）
+        self._answer_started = True
         self.speaker.say(sent, emote)
         state["said"].append(sent)
         if len(re.sub(r"[^\w]", "", sent)) >= FULL_SENTENCE_CHARS:
@@ -770,10 +787,53 @@ class Brain:
             return None
         return img
 
+    def ack_lines(self) -> dict:
+        custom = self.persona.get("acks", default={}) or {}
+        n = self.persona.names
+        return {k: [self._p(x).replace("{me}", n["me"]).replace("{call}", n["call"]) for x in (custom.get(k) or v)]
+                for k, v in ACKS.items()}
+
+    def _start_ack(self, kind: str, cancel_id: int):
+        """过一会儿还没开口就先应一声。返回的 token 交给 _say_limited 判断“已经开口了”。"""
+        token = object()
+        self._ack_token, self._answer_started = token, False
+        if not (self.cfg.get("banter", {}) or {}).get("acks", True):
+            return
+
+        def fire():
+            if self._ack_token is token and not self._answer_started and cancel_id == self._cancel:
+                self._answer_started = True
+                self.speaker.say(random.choice(self.ack_lines()[kind]), "neutral")
+
+        t = threading.Timer(ACK_DELAY.get(kind, 1.5), fire)
+        t.daemon = True
+        t.start()
+
+    def answering_user(self) -> bool:
+        """正在回答玩家，或者玩家的问题还在排队。"""
+        if getattr(self, "_answering", False):
+            return True
+        try:
+            return any(job[2][0] in ("user", "look") for job in list(self._jobs.queue))
+        except Exception:  # noqa: BLE001
+            return False
+
     def _reply(self, text: str, look: bool = False, auto: bool = False):
+        self._answering = not auto
+        try:
+            return self._reply_inner(text, look, auto)
+        finally:
+            self._answering = False
+            self._ack_token = None
+
+    def _reply_inner(self, text: str, look: bool = False, auto: bool = False):
         from .vision import LOOK_WORDS
 
         cancel_id = self._cancel
+        if self.llm_on and not auto:
+            vc0 = self.cfg.get("vision", {}) or {}
+            seeing = look or (vc0.get("auto_on_words", True) and LOOK_WORDS.search(text))
+            self._start_ack("look" if seeing else ("guide" if GUIDE_WORDS.search(text) else "think"), cancel_id)
         if not self.llm_on:
             if self.ui:
                 self.ui.user_text(text)
@@ -804,6 +864,10 @@ class Brain:
         tools = TOOLS if self.llm.tools_supported else None
         mode = "chat"
         # 听起来像在问攻略：不指望模型自己去查（实测 4 个本地模型 24 次里 0 次主动调用），程序先查
+        if WHERE_RE.search(text) and not img and not self._region_known():
+            self._answer_started = True
+            self._say_plain(f"{self.persona.names['me']}还认不出这是哪片地方，路可不敢乱指，{self.persona.names['call']}先打开地图看看吧。")
+            return
         if GUIDE_WORDS.search(text) and not img:
             mode = "guide"
             tools = None
@@ -866,6 +930,10 @@ class Brain:
             self.ui.status("")
         self.history.append({"role": "user", "content": text})
         self.history.append({"role": "assistant", "content": answer})
+
+    def _region_known(self) -> bool:
+        s = (self.link.state() if self.link else {}) or {}
+        return bool((self.persona.get("map_names", default={}) or {}).get(s.get("map") or ""))
 
     def _look_brief(self) -> tuple[bool, str]:
         """看一眼时给模型的说明：先说什么、游戏现在的状态、正在打的 Boss 的攻略。返回 (是否在打架, 说明)。"""
