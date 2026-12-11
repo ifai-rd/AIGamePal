@@ -114,6 +114,11 @@ LOW_HP_RE = re.compile(r"残血|血见底|快见底|渣血|一丝血|没血了|�
 CLAUSE_RE = re.compile(r"[，。！？,.!?；;…]+")
 
 
+# 回放第 4 轮：开场说“恭喜零伤通关”；玩了 6 分钟说“这半小时里”
+OPENING_FAKE_RE = re.compile(r"通关|恭喜|零伤|打赢|打过了")
+HOURS_RE = re.compile(r"半(?:个)?小时|[一两二三几]+(?:个)?(?:多)?(?:小时|钟头)|一整天")
+
+
 def themes_of(text: str) -> list[str]:
     return [k for k, r in _THEME_RES.items() if r.search(text or "")]
 
@@ -133,6 +138,13 @@ def wrong_mood(kind: str, ev: dict, text: str) -> str:
     for th in themes_of(text):
         if th in used:
             return f"“{th}”这个话题刚聊过，换个别的"
+    if kind == "session_start" and OPENING_FAKE_RE.search(text):
+        return "刚进游戏，什么都还没打，别说通关、恭喜"
+    mins = ev.get("_minutes")
+    if mins is not None:
+        m = HOURS_RE.search(text)
+        if m and mins < (25 if "半" in m.group() else 50):
+            return f"这局才玩了 {mins} 分钟，别说“{m.group()}”"
     if kind == "ambient" and "听说" in text:
         return "别用“听说”编传闻，只说眼前的事"
     hp, boss, names = ev.get("_hp"), ev.get("_boss") or "", ev.get("_boss_names") or []

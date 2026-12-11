@@ -35,6 +35,15 @@ def test_state_checks():
     assert not wrong_mood("big_hit", {}, "听说这招很疼？")
 
 
+def test_round4_checks():
+    assert wrong_mood("session_start", {}, "恭喜零伤通关，本萤先给你磕头！")
+    assert not wrong_mood("session_start", {}, "大侠来啦，今天打哪儿？")
+    assert wrong_mood("ambient", {"_minutes": 6}, "这半小时里你死了两次")
+    assert wrong_mood("ambient", {"_minutes": 30}, "玩了一个多小时了，歇会儿？")
+    assert not wrong_mood("ambient", {"_minutes": 70}, "玩了一个多小时了，歇会儿？")
+    assert not wrong_mood("ambient", {"_minutes": 6}, "这地方真安静。")
+
+
 def test_ambient_backs_off():
     """一直没人理：找话题越来越稀，最长不超过 90 秒；不会一小时说 99 句。"""
     import sim_session
@@ -66,6 +75,7 @@ def test_no_idle_when_hurt():
 if __name__ == "__main__":
     test_mood_checks()
     test_state_checks()
+    test_round4_checks()
     test_no_idle_when_hurt()
     test_ambient_backs_off()
     print("test_playtest_hour OK")

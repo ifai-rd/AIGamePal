@@ -111,7 +111,7 @@ EVENT_RULES = {
     "wander": (6, 0.9, 420),
     "low_stamina": (6, 0.6, 60),
     "recovered": (2, 0.25, 90),
-    "map_changed": (5, 0.8, 60),
+    "map_changed": (5, 1.0, 60),
     "idle_long": (4, 1.0, 10),     # 75 秒、3 分钟、6 分钟各来一次（mod 发），玩家自己会注意到，一定说
     "combat_start": (1, 0.15, 90),
     "combat_end": (2, 0.3, 60),
@@ -380,7 +380,8 @@ class Brain:
         mem = self.memory.data
         names = sorted(set((mem.get("bosses") or {}).keys()) | set((mem.get("boss_log") or {}).keys()) | {s.get("boss") or ""})
         return {"_calm": calm, "_recent": recent, "_themes": themes, "_hp": hp, "_boss": s.get("boss") or "",
-                "_boss_names": [n for n in names if n]}
+                "_boss_names": [n for n in names if n], "_minutes": int(s.get("sessionMinutes") or 0),
+                "_deaths": int(s.get("deaths") or self.session.get("deaths", 0) or 0)}
 
     def say_now(self):
         """按“现在说一句”键：不管冷却和话痨程度，马上看一眼游戏状态说一句（拍视频补镜头用）。"""
@@ -434,7 +435,8 @@ class Brain:
         if now - self._last_event.get(kind, 0) < cooldown:
             log.debug("事件 %s 不说：冷却中", kind)
             return
-        if kind not in ("session_start", "poke"):
+        # 换地图、复活：回放里刚打完招呼就换地图，被“离上一句太近 / 正在说话”整个丢了。这两个只看冷却，排队等着说
+        if kind not in ("session_start", "poke") and kind not in INSTANT_KINDS:
             if now - self._last_spoke < self.min_gap * (1.4 - self.chattiness) and prio < 9:
                 log.debug("事件 %s 不说：离上一句太近", kind)
                 return
@@ -917,7 +919,8 @@ class Brain:
         if "_hp" in ev:  # 找话题 / 快捷键 / 发呆：把现在的状态说死，别编“残血”“Boss 快没血”
             st = "血量未知" if ev["_hp"] is None else f"血量 {round(ev['_hp'] * 100)}%" + (
                 "（满血）" if ev["_hp"] >= 0.95 else "（残血）" if ev["_hp"] < 0.3 else "")
-            desc += f"（他现在的状态：{st}；" + (f"正在打 Boss {ev['_boss']}" if ev["_boss"] else "现在没有 Boss") + "）"
+            desc += (f"（他现在的状态：{st}；" + (f"正在打 Boss {ev['_boss']}" if ev["_boss"] else "现在没有 Boss")
+                     + f"；这局才玩了 {_duration(ev['_minutes']) if ev['_minutes'] else '不到一分钟'}，死了 {ev['_deaths']} 次）")
         if kind in ("ambient", "poke") and "_recent" in ev:
             desc += f"（最近五分钟发生的事：{ev['_recent']}。只能说这些和【游戏实时状态】里有的，不准编以前或刚才的经历"
             if ev.get("_calm"):
@@ -1004,7 +1007,9 @@ class Brain:
             c = _bare(r)[:4]
             if len(c) >= 2 and c not in heads:
                 heads.append(c)
-        return ("开头不要用：" + "、".join(f"“{h}”" for h in heads) + "。") if heads else ""
+        # 回放第 4 轮：“大和尚站桩发呆”——称呼跑偏了
+        call = f"称呼他只用“{self.persona.names['call']}”或“你”。"
+        return (("开头不要用：" + "、".join(f"“{h}”" for h in heads) + "。") if heads else "") + call
 
     def _remember_line(self, text: str):
         t = _bare(text)
