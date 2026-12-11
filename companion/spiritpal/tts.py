@@ -239,12 +239,23 @@ class GptSovitsTTS(TTS):
         self.client = httpx.Client(timeout=60)
         self.cfg = cfg
         self.speed = float(voice.get("speed", 1.1))
+        # 角色自己的克隆录音（设置页“克隆声音”）优先；没勾“已同意”就不用
+        self.ref, self.prompt = cfg.get("ref_audio_path", ""), cfg.get("prompt_text", "")
+        if voice.get("clone_audio"):
+            from .voice_clone import check
+
+            why = check(voice)
+            if why:
+                raise RuntimeError(f"克隆声音不能用：{why}")
+            self.ref, self.prompt = str(Path(voice["clone_audio"]).resolve()), voice["clone_text"].strip()
+        if not self.ref:
+            raise RuntimeError("GPT-SoVITS 没有参考录音：在设置页“声音”里选一段录音")
 
     def synth(self, text):
         params = {
             "text": text, "text_lang": "zh",
-            "ref_audio_path": self.cfg.get("ref_audio_path", ""),
-            "prompt_text": self.cfg.get("prompt_text", ""),
+            "ref_audio_path": self.ref,
+            "prompt_text": self.prompt,
             "prompt_lang": self.cfg.get("prompt_lang", "zh"),
             "media_type": "wav", "streaming_mode": False, "speed_factor": self.speed,
         }

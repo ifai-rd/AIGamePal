@@ -18,7 +18,7 @@ from pathlib import Path
 from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal, Property
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QIcon, QKeySequence, QLinearGradient, QPainter,
                            QPainterPath, QPen, QPixmap, QRadialGradient)
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QColorDialog, QComboBox, QFileDialog,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QFileDialog,
                                QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget,
                                QVBoxLayout, QWidget)
@@ -1380,7 +1380,7 @@ class SettingsWindow(QWidget):
     # ---------------------------------------------------------- 声音
     def _voice_card(self):
         c = Card("⑤ 声音", "voice")
-        self.seg_tts = Segmented([("kokoro", "Kokoro 本地"), ("qwen3tts", "Qwen3-TTS 高音质"), ("sapi", "Windows 语音"), ("none", "静音")], "kokoro")
+        self.seg_tts = Segmented([("kokoro", "Kokoro 本地"), ("qwen3tts", "Qwen3-TTS 高音质"), ("gptsovits", "克隆声音"), ("sapi", "Windows 语音"), ("none", "静音")], "kokoro")
         self.seg_tts.changed.connect(lambda k: (self._dirty(), self._voice_vis()))
         c.lay.addWidget(row("引擎", self.seg_tts, "Kokoro：默认，CPU 就能跑。Qwen3-TTS：更自然，但要占 2~4GB 显存，显卡紧张时别开。"))
         self.cb_kokoro = QComboBox()
@@ -1395,6 +1395,36 @@ class SettingsWindow(QWidget):
         self.cb_qwen.currentTextChanged.connect(lambda _: self._dirty_if_user())
         self.row_qwen = row("Qwen 音色", self.cb_qwen, "Vivian：明亮少女音；Serena：温柔少女音")
         c.lay.addWidget(self.row_qwen)
+        # 克隆声音：拍了室友做成角色，再让他录 10 秒，角色就用他的声音说话（要先装好并启动 GPT-SoVITS）
+        self.clone_audio = ""
+        cw = QWidget()
+        cl = QVBoxLayout(cw)
+        cl.setContentsMargins(0, 0, 0, 0)
+        r1 = QHBoxLayout()
+        self.lb_clone = QLabel("还没有录音")
+        r1.addWidget(self.lb_clone, 1)
+        self.btn_rec = QPushButton("🎙 录 10 秒")
+        self.btn_rec.clicked.connect(self._clone_record)
+        r1.addWidget(self.btn_rec)
+        b_pick = QPushButton("选 wav 文件…")
+        b_pick.clicked.connect(self._clone_pick)
+        r1.addWidget(b_pick)
+        cl.addLayout(r1)
+        r2 = QHBoxLayout()
+        self.f_clone_text = QLineEdit()
+        self.f_clone_text.setPlaceholderText("录音里说的话（一字不差）")
+        self.f_clone_text.textChanged.connect(lambda _: self._dirty_if_user())
+        r2.addWidget(self.f_clone_text, 1)
+        self.btn_asr = QPushButton("自动听写")
+        self.btn_asr.clicked.connect(self._clone_transcribe)
+        r2.addWidget(self.btn_asr)
+        cl.addLayout(r2)
+        self.cb_consent = QCheckBox("这是我本人的声音，或录音的人知道并同意用在这里")
+        self.cb_consent.toggled.connect(lambda _: self._dirty_if_user())
+        cl.addWidget(self.cb_consent)
+        self.row_clone = row("克隆录音", cw, "让他照着念一句（比如“大侠，又躺了？起来，我给你打气！”），5~10 秒最好。"
+                                          "录音只存在这台电脑的 my_voices 文件夹，不上传。要先启动 GPT-SoVITS 的 api_v2（端口 9880）")
+        c.lay.addWidget(self.row_clone)
         self.s_speed = LabeledSlider(0.7, 1.5, 1.1, 0.02, "{:.2f}×")
         self.s_speed.changed.connect(lambda _: self._dirty_if_user())
         c.lay.addWidget(row("语速", self.s_speed))
@@ -1420,11 +1450,99 @@ class SettingsWindow(QWidget):
         eng = self.seg_tts.value()
         self.row_kokoro.setVisible(eng == "kokoro")
         self.row_qwen.setVisible(eng == "qwen3tts")
+        self.row_clone.setVisible(eng == "gptsovits")
+
+    def _clone_dest(self) -> Path:
+        return APP_DIR / "my_voices" / f"{self.pkey}.wav"
+
+    def _clone_set(self, path: Path, secs: float):
+        self.clone_audio = str(path)
+        self.lb_clone.setText(f"{path.name}（{secs:.1f} 秒）")
+        self._dirty_if_user()
+
+    def _clone_pick(self):
+        fn, _ = QFileDialog.getOpenFileName(self, "选择录音", str(Path.home()), "录音 (*.wav)")
+        if not fn:
+            return
+        from .voice_clone import make_reference, read_wav
+        try:
+            a, sr = read_wav(Path(fn))
+            path, secs = make_reference(a, sr, self._clone_dest())
+        except Exception as e:  # noqa: BLE001
+            self._set_status(f"这段录音用不了：{e}", warn=True)
+            return
+        self._clone_set(path, secs)
+        self._clone_transcribe()
+
+    def _clone_record(self):
+        self.btn_rec.setEnabled(False)
+        self.btn_rec.setText("● 录音中…")
+        self._set_status("请对着麦克风念一句话，10 秒后自动停")
+
+        def work():
+            msg, res = "", None
+            try:
+                import sounddevice as sd
+                from .voice_clone import make_reference
+                sr = 32000
+                a = sd.rec(int(10 * sr), samplerate=sr, channels=1, dtype="float32")
+                sd.wait()
+                res = make_reference(a[:, 0], sr, self._clone_dest())
+            except Exception as e:  # noqa: BLE001
+                msg = f"录音失败：{e}"
+            QTimer.singleShot(0, self, lambda: self._clone_recorded(res, msg))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _clone_recorded(self, res, msg):
+        self.btn_rec.setEnabled(True)
+        self.btn_rec.setText("🎙 录 10 秒")
+        if msg or not res:
+            self._set_status(msg or "录音失败", warn=True)
+            return
+        self._clone_set(*res)
+        self._clone_transcribe()
+
+    def _clone_transcribe(self):
+        """用语音识别把录音转成文字，填进“录音里说的话”。"""
+        if not self.clone_audio:
+            return
+        self.btn_asr.setEnabled(False)
+        self.btn_asr.setText("听写中…")
+        cfg = copy.deepcopy(self.store.get("stt", {}) or {})
+        path = self.clone_audio
+
+        def work():
+            text, msg = "", ""
+            try:
+                import numpy as np
+                from .stt import build_stt
+                from .voice_clone import read_wav
+                a, sr = read_wav(Path(path))
+                n = int(len(a) * 16000 / sr)
+                a16 = np.interp(np.linspace(0, len(a) - 1, n), np.arange(len(a)), a).astype(np.float32)
+                text = (build_stt(cfg).transcribe(a16) or "").strip()
+            except Exception as e:  # noqa: BLE001
+                msg = f"自动听写失败（可以手动填）：{e}"
+            QTimer.singleShot(0, self, lambda: self._clone_heard(text, msg))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _clone_heard(self, text, msg):
+        self.btn_asr.setEnabled(True)
+        self.btn_asr.setText("自动听写")
+        if text:
+            self.f_clone_text.setText(text)
+            self._set_status("听写好了，看一眼文字对不对，再勾上“已同意”，点试听")
+        elif msg:
+            self._set_status(msg, warn=True)
 
     def _voice_cfg(self):
         voice = dict(self.pdata.get("voice", {}) or {})
         voice.update(kokoro_voice=self.cb_kokoro.currentText(), qwen_speaker=self.cb_qwen.currentText(),
-                     speed=round(self.s_speed.value(), 2), pitch=round(self.s_pitch.value(), 1))
+                     speed=round(self.s_speed.value(), 2), pitch=round(self.s_pitch.value(), 1),
+                     clone_audio=self.clone_audio, clone_text=self.f_clone_text.text().strip(),
+                     clone_consent=self.cb_consent.isChecked())
         tts = copy.deepcopy(self.store.get("tts", {}))
         tts["engine"] = self.seg_tts.value()
         tts["volume"] = round(self.s_vol.value(), 2)
@@ -1447,7 +1565,8 @@ class SettingsWindow(QWidget):
                 import sounddevice as sd
                 from .tts import build_tts, clean_for_speech
 
-                key = (tts_cfg["engine"], voice.get("kokoro_voice"), voice.get("qwen_speaker"), voice.get("speed"), voice.get("pitch"))
+                key = (tts_cfg["engine"], voice.get("kokoro_voice"), voice.get("qwen_speaker"), voice.get("speed"), voice.get("pitch"),
+                       voice.get("clone_audio"), voice.get("clone_text"), voice.get("clone_consent"))
                 if getattr(self, "_tts_key", None) != key:
                     self._tts = build_tts(tts_cfg, voice)
                     self._tts_key = key
@@ -1724,6 +1843,10 @@ class SettingsWindow(QWidget):
         self.cb_qwen.setCurrentText(voice.get("qwen_speaker", "Vivian"))
         self.s_speed.set_value(voice.get("speed", 1.1))
         self.s_pitch.set_value(voice.get("pitch", 0))
+        self.clone_audio = voice.get("clone_audio", "") or ""
+        self.lb_clone.setText(Path(self.clone_audio).name if self.clone_audio else "还没有录音")
+        self.f_clone_text.setText(voice.get("clone_text", "") or "")
+        self.cb_consent.setChecked(bool(voice.get("clone_consent", False)))
         self.s_vol.set_value(st.get("tts.volume", 1.0))
         self._voice_vis()
 
@@ -1776,7 +1899,8 @@ class SettingsWindow(QWidget):
         if self.f_avatar.text():
             pl.setdefault("avatar", {})["file"] = self.f_avatar.text()
         _, voice = self._voice_cfg()
-        pl.setdefault("voice", {}).update({k: voice[k] for k in ("kokoro_voice", "qwen_speaker", "speed", "pitch")})
+        pl.setdefault("voice", {}).update({k: voice[k] for k in ("kokoro_voice", "qwen_speaker", "speed", "pitch",
+                                                                   "clone_audio", "clone_text", "clone_consent")})
 
     def _collect_app(self):
         st = self.store
