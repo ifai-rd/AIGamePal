@@ -117,6 +117,39 @@ def test_launch_and_stop():
     assert not t._alive()
 
 
+def test_adopt_orphan_from_last_run():
+    """上次陪伴程序被强关、服务漏在后台：这次启动认出来接手，退出时一起关；用户自己开的（没记录）不动。"""
+    import socket, sys as _s, time
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        port = so.getsockname()[1]
+    d = pathlib.Path(tempfile.mkdtemp())
+    (d / "ref.wav").write_bytes(b"")
+    old_pid_file = ttsmod.PID_FILE
+    ttsmod.PID_FILE = d / "pid"
+    try:
+        cfg = {"url": f"http://127.0.0.1:{port}/tts", "ref_audio_path": str(d / "ref.wav"), "prompt_text": "你好",
+               "quiet_hours": "", "launch": f'"{_s.executable}" -m http.server {port} --bind 127.0.0.1', "launch_timeout": 20}
+        first = ttsmod.GptSovitsTTS(cfg, {})
+        assert ttsmod.PID_FILE.exists()
+        first.proc = None                       # 模拟：陪伴程序被强关，没来得及关服务
+        second = ttsmod.GptSovitsTTS(cfg, {})
+        assert second.proc is None and second._orphan > 0
+        second.stop_server()
+        for _ in range(20):
+            if not second._alive():
+                break
+            time.sleep(0.25)
+        assert not second._alive() and not ttsmod.PID_FILE.exists()
+        # 没有记录的服务（用户自己开的）：不接手
+        third = ttsmod.GptSovitsTTS.__new__(ttsmod.GptSovitsTTS)
+        third.proc, third._orphan = None, 0
+        third._adopt_orphan()
+        assert third._orphan == 0
+    finally:
+        ttsmod.PID_FILE = old_pid_file
+
+
 def test_settings_saves_clone():
     if importlib.util.find_spec("PySide6") is None:
         print("SKIP 设置页克隆声音（没装 PySide6）")
@@ -140,6 +173,7 @@ def test_settings_saves_clone():
 
 
 if __name__ == "__main__":
+    test_adopt_orphan_from_last_run()
     test_consent_required()
     test_quiet_hours()
     test_launch_and_stop()
