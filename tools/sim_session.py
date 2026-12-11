@@ -83,7 +83,7 @@ def script(minutes: int):
     return ev
 
 
-def run(minutes=10, director=False, quiet=None, chattiness=None, verbose=False):
+def run(minutes=10, director=False, quiet=None, chattiness=None, verbose=False, cutscene=False):
     brain_mod.time = CLOCK
     spoken = []
 
@@ -113,6 +113,8 @@ def run(minutes=10, director=False, quiet=None, chattiness=None, verbose=False):
         phase = sec % 300
         link.s = {"inGame": True, "combat": 20 <= phase < 48 or 120 <= phase < 190,
                   "boss": "魔渊" if 120 <= phase < 190 else None, "dead": 150 <= phase < 156}
+        if cutscene and 60 <= phase < 100:   # 每 5 分钟一段 40 秒的过场动画
+            link.s["cutscene"] = True
         for e in ev.get(sec, []):
             b.game_event(dict(e))
         t0 = _real_time.time()

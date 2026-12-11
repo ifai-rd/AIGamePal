@@ -140,9 +140,14 @@ auto_tips = true
 enabled = true
 # 位置：right_bottom / left_bottom / right_top / left_top
 anchor = "right_bottom"
-size = 220
-margin_x = 40
-margin_y = 120
+# round = 角落里的小圆头像，说话时上面冒字幕（不挡画面）；full = 老的大立绘
+style = "round"
+# 头像直径（像素）。round 建议 70–120，full 建议 220
+size = 84
+# 不说话时头像的透明度（1 = 不透明）
+idle_opacity = 0.55
+margin_x = 24
+margin_y = 90
 opacity = 0.96
 
 [perf]

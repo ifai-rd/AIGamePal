@@ -21,6 +21,14 @@ from .lines import (POOL_DESC, POOL_SIZE, allowed_numbers, bad_numbers, event_fa
 
 log = logging.getLogger("spiritpal.brain")
 
+# 过场动画、暂停时不说话（游戏那边算好的：mod 自己的精灵也会藏起来）。开场、收尾和玩家按键要她说的照说
+CUTSCENE_REASONS = {"cinematic", "viewtarget", "player_hidden", "paused"}
+ALWAYS_EVENTS = {"session_start", "session_end", "poke"}
+
+
+def _cutscene(s: dict | None) -> bool:
+    return bool(s) and bool(s.get("cutscene") or s.get("hiddenReason") in CUTSCENE_REASONS)
+
 EMOTE_TAGS = {
     "开心": "happy", "得意": "smug", "惊讶": "surprised", "生气": "angry",
     "难过": "sad", "平静": "neutral", "激动": "excited",
@@ -299,6 +307,10 @@ class Brain:
         "嘲讽一下眼前的敌人，短一点",
     )
 
+    def in_cutscene(self) -> bool:
+        link = getattr(self, "link", None)
+        return _cutscene(link.state() if link else {})
+
     def _maybe_ambient(self) -> bool:
         """太久没说话（在游戏里、不在说话、不在打 Boss），主动找个话题。录视频时最怕她一直不吭声。"""
         if not (self.banter_on and self.quiet_seconds > 0) or self.speaker.busy:
@@ -308,7 +320,7 @@ class Brain:
         if now - max(self._last_spoke, self._user_last, self._last_ambient) < quiet:
             return False
         s = self.link.state() if self.link else {}
-        if not s or not s.get("inGame") or s.get("dead"):
+        if not s or not s.get("inGame") or s.get("dead") or _cutscene(s):
             return False
         if (s.get("idleSeconds") or 0) > 200:
             return False  # 站了三分多钟，多半人不在，别对着空气说
@@ -352,6 +364,9 @@ class Brain:
             ev.setdefault("days_away", int((time.time() - last) / 86400) if last else -1)
             self.memory.data["last_seen"] = time.time()
             self.memory.save()
+        if kind not in ALWAYS_EVENTS and self.in_cutscene():
+            log.debug("事件 %s 不说：在过场动画或暂停", kind)
+            return
         rule = EVENT_RULES.get(kind)
         if not rule or not self.banter_on:
             log.debug("事件 %s 不说：%s", kind, "没有规则" if not rule else "主动吐槽关了")
@@ -797,6 +812,9 @@ class Brain:
     def _react(self, ev: dict):
         cancel_id = self._cancel
         kind = ev.get("type")
+        if kind not in ALWAYS_EVENTS and self.in_cutscene():
+            log.debug("事件 %s 不说：排队时进了过场动画", kind)
+            return
         prompts = self.persona.get("events", default={}) or {}
         tmpl = self._p(prompts.get(kind) or DEFAULT_EVENTS.get(kind, ""))
         greet = self.greeting_text() if kind == "session_start" else ""

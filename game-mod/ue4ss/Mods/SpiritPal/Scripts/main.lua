@@ -243,6 +243,8 @@ local function frame()
     local v0 = U.vec(U.call(ctx.pawn, "GetVelocity"))
     S.playerActive = v0 ~= nil and (v0.X * v0.X + v0.Y * v0.Y) > 2500 and U.field(ctx.pc, "bCinematicMode") ~= true
     local reason = hiddenReason(ctx, cam)
+    -- 过场动画 / 暂停：陪伴程序不说话，也不算“站着发呆”（只用上面已经算好的原因，不多调引擎）
+    S.gs.quiet = reason == "cinematic" or reason == "viewtarget" or reason == "player_hidden" or reason == "paused"
 
     -- 换形象（设置页改了 Skin）
     if S.pendingSkin then
@@ -317,7 +319,7 @@ local function frame()
             map = s.map, hp = s.hp, hpMax = s.hpMax, dead = s.dead, combat = s.combat,
             boss = s.boss, bossHp = s.bossHp, bossHpMax = s.bossHpMax,
             deaths = s.deaths, idleSeconds = s.idleSeconds, sessionMinutes = s.sessionMinutes,
-            petVisible = reason == nil, hiddenReason = reason, mode = S.follow.mode,
+            petVisible = reason == nil, hiddenReason = reason, cutscene = S.gs.quiet == true, mode = S.follow.mode,
             speed = math.floor(math.sqrt(pvel.X * pvel.X + pvel.Y * pvel.Y)),
             updateHz = S.updateHz, gameFps = S.gameFps and math.floor(S.gameFps) or nil, loop = S.loopKind,
         })

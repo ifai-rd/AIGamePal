@@ -1398,6 +1398,9 @@ class SettingsWindow(QWidget):
         self.s_speed = LabeledSlider(0.7, 1.5, 1.1, 0.02, "{:.2f}×")
         self.s_speed.changed.connect(lambda _: self._dirty_if_user())
         c.lay.addWidget(row("语速", self.s_speed))
+        self.s_pitch = LabeledSlider(-4, 6, 0, 0.5, "{:+.1f}")
+        self.s_pitch.changed.connect(lambda _: self._dirty_if_user())
+        c.lay.addWidget(row("音调", self.s_pitch, "往右声音更尖、更像卡通角色（2~4 比较可爱，太高像花栗鼠）。只对 Kokoro 有效，不占显卡"))
         self.s_vol = LabeledSlider(0.2, 1.5, 1.0, 0.05, "{:.0%}")
         self.s_vol.changed.connect(lambda _: self._dirty_if_user())
         c.lay.addWidget(row("音量", self.s_vol))
@@ -1421,7 +1424,7 @@ class SettingsWindow(QWidget):
     def _voice_cfg(self):
         voice = dict(self.pdata.get("voice", {}) or {})
         voice.update(kokoro_voice=self.cb_kokoro.currentText(), qwen_speaker=self.cb_qwen.currentText(),
-                     speed=round(self.s_speed.value(), 2))
+                     speed=round(self.s_speed.value(), 2), pitch=round(self.s_pitch.value(), 1))
         tts = copy.deepcopy(self.store.get("tts", {}))
         tts["engine"] = self.seg_tts.value()
         tts["volume"] = round(self.s_vol.value(), 2)
@@ -1444,7 +1447,7 @@ class SettingsWindow(QWidget):
                 import sounddevice as sd
                 from .tts import build_tts, clean_for_speech
 
-                key = (tts_cfg["engine"], voice.get("kokoro_voice"), voice.get("qwen_speaker"), voice.get("speed"))
+                key = (tts_cfg["engine"], voice.get("kokoro_voice"), voice.get("qwen_speaker"), voice.get("speed"), voice.get("pitch"))
                 if getattr(self, "_tts_key", None) != key:
                     self._tts = build_tts(tts_cfg, voice)
                     self._tts_key = key
@@ -1515,6 +1518,11 @@ class SettingsWindow(QWidget):
         self.t_director = Toggle(False)
         self.t_director.toggled.connect(lambda _: self._dirty_if_user())
         c2.lay.addWidget(row("导演模式", self.t_director, "拍视频用：话最多、间隔最短、所有提醒全开；每句话带时间记进“台词记录”文件夹，剪辑时按时间找镜头"))
+        self.cb_overlay = QComboBox()
+        for label, val in (("小圆头像（右下角，不挡画面）", "round"), ("完整立绘", "full"), ("不显示", "off")):
+            self.cb_overlay.addItem(label, val)
+        self.cb_overlay.currentIndexChanged.connect(lambda _: self._dirty_if_user())
+        c2.lay.addWidget(row("桌面头像", self.cb_overlay, "游戏用“无边框窗口”时盖在画面上；过场动画时自动藏起来。改了要重启陪伴程序"))
         self.t_web = Toggle(True)
         self.t_web.toggled.connect(lambda _: self._dirty_if_user())
         c2.lay.addWidget(row("联网查攻略", self.t_web, "只把搜索关键词发给搜索引擎，AI 仍在本地运行"))
@@ -1715,6 +1723,7 @@ class SettingsWindow(QWidget):
         self.cb_kokoro.setCurrentText(voice.get("kokoro_voice", "zf_001"))
         self.cb_qwen.setCurrentText(voice.get("qwen_speaker", "Vivian"))
         self.s_speed.set_value(voice.get("speed", 1.1))
+        self.s_pitch.set_value(voice.get("pitch", 0))
         self.s_vol.set_value(st.get("tts.volume", 1.0))
         self._voice_vis()
 
@@ -1735,6 +1744,8 @@ class SettingsWindow(QWidget):
         self.t_nogpu.setChecked(not bool(st.get("llm.enabled", True)))
         self.t_director.setChecked(bool(st.get("banter.director", False)))
         self.t_web.setChecked(bool(st.get("guides.web_search", True)))
+        ov = "off" if not st.get("overlay.enabled", True) else (st.get("overlay.style", "round") or "round")
+        self.cb_overlay.setCurrentIndex(max(0, self.cb_overlay.findData(ov)))
 
         hk = st.get("hotkeys", {}) or {}
         self.k_ptt.value = hk.get("push_to_talk", "`")
@@ -1765,7 +1776,7 @@ class SettingsWindow(QWidget):
         if self.f_avatar.text():
             pl.setdefault("avatar", {})["file"] = self.f_avatar.text()
         _, voice = self._voice_cfg()
-        pl.setdefault("voice", {}).update({k: voice[k] for k in ("kokoro_voice", "qwen_speaker", "speed")})
+        pl.setdefault("voice", {}).update({k: voice[k] for k in ("kokoro_voice", "qwen_speaker", "speed", "pitch")})
 
     def _collect_app(self):
         st = self.store
@@ -1785,6 +1796,15 @@ class SettingsWindow(QWidget):
         st.set("llm.enabled", not self.t_nogpu.isChecked())
         st.set("banter.director", self.t_director.isChecked())
         st.set("guides.web_search", self.t_web.isChecked())
+        ov = self.cb_overlay.currentData()
+        st.set("overlay.enabled", ov != "off")
+        if ov != "off":
+            st.set("overlay.style", ov)
+            # 换样式时头像大小跟着换成合适的默认值
+            if ov == "round" and int(st.get("overlay.size", 84) or 84) > 140:
+                st.set("overlay.size", 84)
+            elif ov == "full" and int(st.get("overlay.size", 220) or 220) < 160:
+                st.set("overlay.size", 220)
         st.set("hotkeys.push_to_talk", self.k_ptt.value)
         for k, f in (("type_chat", self.f_type), ("stop_talking", self.f_stop), ("toggle_banter", self.f_banter), ("look", self.f_look),
                      ("say_now", self.f_saynow)):

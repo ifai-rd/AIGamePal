@@ -350,7 +350,7 @@ def run_gui(cfg, persona):
     app.bus = bus
     app.player.on_level = bus.level
 
-    win = AvatarWindow(persona, cfg["overlay"], bus) if cfg["overlay"].get("enabled", True) else None
+    win = AvatarWindow(persona, cfg["overlay"], bus, state_fn=lambda: app.link.state() if app.link else {}) if cfg["overlay"].get("enabled", True) else None
     if win:
         win.show()
     chat = ChatInput(app.typed)

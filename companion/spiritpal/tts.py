@@ -38,6 +38,16 @@ def clean_for_speech(text: str) -> str:
     return text.strip()
 
 
+def pitch_shift(audio: np.ndarray, semitones: float) -> np.ndarray:
+    """简单变调：重采样让声音整体变尖（连共振峰一起，听起来更“小”、更像卡通角色），时长会一起变短。
+    调用方先把语速放慢同样倍数，时长就抵消了。几毫秒的事，不占显卡。"""
+    if not semitones or audio.size < 2:
+        return audio
+    f = 2 ** (semitones / 12)
+    n = max(2, int(round(audio.size / f)))
+    return np.interp(np.linspace(0, audio.size - 1, n), np.arange(audio.size), audio).astype(np.float32)
+
+
 class TTS:
     rate = 24000
 
@@ -122,9 +132,11 @@ class KokoroTTS(TTS):
             log.warning("音色 %s 不存在，改用 zf_001（可选：%s…）", self.voice, ", ".join(KOKORO_ZH_FEMALE[:6]))
             self.voice = "zf_001"
         self.speed = float(voice.get("speed", 1.1))
+        # 音调（半音，0 = 原声；2~4 更像卡通角色，太高会像花栗鼠）
+        self.pitch = max(-6.0, min(8.0, float(voice.get("pitch", 0) or 0)))
 
     def synth(self, text):
-        base = self.speed
+        base = self.speed / (2 ** (self.pitch / 12))  # 先放慢，变调后时长正好还原
 
         def speed(len_ps):  # 长句放慢一点，防止赶
             s = 1.0 if len_ps <= 83 else (1 - (len_ps - 83) / 500 if len_ps < 183 else 0.8)
@@ -137,7 +149,7 @@ class KokoroTTS(TTS):
         if not parts:
             return np.zeros(0, dtype=np.float32), 24000
         audio = np.concatenate([p.cpu().numpy() if hasattr(p, "cpu") else np.asarray(p) for p in parts])
-        return audio.astype(np.float32), 24000
+        return pitch_shift(audio.astype(np.float32), self.pitch), 24000
 
 
 class QwenTTS(TTS):

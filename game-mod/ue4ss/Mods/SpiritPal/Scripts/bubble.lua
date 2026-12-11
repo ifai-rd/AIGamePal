@@ -144,6 +144,22 @@ function Bubble:_applyFont()
     self.lastFontKey = fkey
 end
 
+-- 气泡（底部中点对齐）推回屏幕里，四边各留 margin。纯计算，方便测试
+local function clampBubble(x, y, w, h, vw, vh, margin)
+    margin = margin or 12
+    w, h = w or 0, h or 0
+    if vw and vw > 0 then
+        x = math.max(w / 2 + margin, math.min(vw - w / 2 - margin, x))
+    end
+    if vh and vh > 0 then
+        -- 头顶放不下：翻到精灵下面（气泡底边对齐，所以往下挪一个气泡高再加精灵身高）
+        if y - h < margin then y = y + h + 70 end
+        y = math.max(h + margin, math.min(vh - margin, y))
+    end
+    return x, y
+end
+Bubble.clampBubble = clampBubble
+
 -- 每帧调用。worldPos = 精灵头顶的世界坐标；hidden = 精灵是否隐藏
 function Bubble:update(pc, world, worldPos, hidden)
     if not self.cfg.ShowBubble and not self.cfg.ShowNameTag then return end
@@ -163,13 +179,35 @@ function Bubble:update(pc, world, worldPos, hidden)
                 local scale = layout and layout:GetViewportScale(world) or 1
                 if type(scale) ~= "number" or scale <= 0 then scale = 1 end
                 sx, sy = screen.X / scale, screen.Y / scale
+                -- 屏幕大小每 2 秒读一次就够（窗口很少变）
+                if showMsg and (not self.viewW or now >= (self.nextViewAt or 0)) then
+                    self.nextViewAt = now + 2
+                    local vs = layout and U.vec(layout:GetViewportSize(world))
+                    if vs and vs.X > 0 then self.viewW, self.viewH = vs.X / scale, vs.Y / scale end
+                end
             end
         end
-        if not sx then showMsg, showTag = false, false end
+        local offscreen = false
+        if not sx then
+            showTag = false
+            -- 精灵转到镜头后面：话照说，字幕改放屏幕下方中间（以前直接不显示，说了却看不到字）
+            if showMsg and self.viewW then
+                sx, sy, offscreen = self.viewW / 2, self.viewH - 110, true
+            else
+                showMsg = false
+            end
+        end
         if showMsg then
             local wrapped = U.wrap(self.message, self.cfg.BubbleMaxCharsPerLine, 6)
             self:_setText(self.text, wrapped, nil, "lastText")
-            self.slot:SetPosition({ X = sx, Y = sy - 18 })
+            -- 实玩反馈：精灵飞高了气泡会出画。按气泡实际大小把它推回屏幕里（大小每 0.5 秒量一次）
+            if now >= (self.nextSizeAt or 0) then
+                self.nextSizeAt = now + 0.5
+                local ds = U.vec(U.call(self.border, "GetDesiredSize"))
+                if ds and ds.X > 0 then self.bw, self.bh = ds.X, ds.Y end
+            end
+            local bx, by = clampBubble(sx, offscreen and sy or sy - 18, self.bw, self.bh, self.viewW, self.viewH)
+            self.slot:SetPosition({ X = bx, Y = by })
             self.border:SetVisibility(VIS_HIT_TEST_INVISIBLE)
         else
             self.border:SetVisibility(VIS_COLLAPSED)

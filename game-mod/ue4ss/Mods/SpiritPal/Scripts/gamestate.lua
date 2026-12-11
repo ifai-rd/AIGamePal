@@ -214,7 +214,7 @@ function GS:update(ctx)
     local pos = U.vec(pawn:K2_GetActorLocation())
     if pos and self.lastPos then
         local d = math.abs(pos.X - self.lastPos.X) + math.abs(pos.Y - self.lastPos.Y) + math.abs(pos.Z - self.lastPos.Z)
-        if d > 30 or combat then
+        if d > 30 or combat or self.quiet then  -- 过场动画、暂停时不算发呆
             self.idleSince = now
             self.idleFired = 0
             self.lastPos = pos
