@@ -166,9 +166,40 @@ def test_retest_findings():
     assert "本萤掐指" in rules and "哎哟喂" in rules, rules
 
 
+def test_round1_replay_findings():
+    """PC 第 1 轮回放（PR #24 评论）发现的几处。"""
+    # 0.08 不再放行“八层”；“八圈”也查
+    ok = allowed_numbers({"minutes": 3, "meters": 80})
+    assert bad_numbers("转了八圈还在原地打转？", ok) == [8]
+    # 打 Boss 时冷场：只喊战斗里的话，不聊闲天
+    llm = ScriptLLM(["【激动】稳住！"] * 3)
+    b, _ = make_brain(llm, in_game=True)
+    b.link = type("L", (FakeLink,), {"state": lambda self: {"inGame": True, "combat": True, "boss": "魔渊"}})()
+    b._last_spoke = b._user_last = b._last_ambient = 0
+    assert b._maybe_ambient()
+    settle(b)
+    assert "正在打架" in llm.calls[-1][0][-1]["content"]
+    # 不打架时：话题 10 分钟内不重复
+    b.link = FakeLink(True)
+    topics = []
+    for _ in range(len(b.AMBIENT_TOPICS)):
+        b._last_spoke = b._user_last = b._last_ambient = 0
+        b._maybe_ambient(); settle(b)
+        ask = next(m["content"] for c in reversed(llm.calls) for m in c[0] if "这次的话题" in m.get("content", ""))
+        topics.append(next(t for t in b.AMBIENT_TOPICS if t in ask))
+    assert len(set(topics)) == len(topics), topics
+    # 查不到攻略：只说一句
+    llm2 = ScriptLLM(["【难过】这个本萤没查到。不过一般来说要看准前摇再出刀。"])
+    b2, spoken = make_brain(llm2)
+    b2.guides = FakeGuides("")
+    b2._reply("新娘阿花怎么打")
+    settle(b2)
+    assert spoken == ["这个本萤没查到。"], spoken
+
+
 class FakeGuides:
     def __init__(self, text): self.text = text
-    def lookup_scored(self, q): return self.text, True
+    def lookup_scored(self, q): return self.text, bool(self.text)
     def lookup(self, q): return self.text
 
 

@@ -14,7 +14,7 @@ CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 
 CN_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000}
 NUM = r"[0-9零〇一二两三四五六七八九十百千万]+(?:\.[0-9]+)?"
 # 只抓“像在报数”的地方：第 N、N 次 / 回 / 米 / 分钟……；“一起”“一下子”“万一”这种不算
-COUNT_RE = re.compile(rf"第\s*({NUM})|({NUM})\s*(?:次|回|米|分钟|分|小时|个小时|天|%|％|成|条|层|秒|个|只|下|刀|瓶|级|年|的血|血|点血|滴血|口血)")
+COUNT_RE = re.compile(rf"第\s*({NUM})|({NUM})\s*(?:次|回|米|分钟|分|小时|个小时|天|%|％|成|条|层|秒|个|只|下|刀|瓶|级|年|的血|血|点血|滴血|口血|圈|遍|趟|招|拳|剑|步|瓶药)")
 
 
 def cn2int(s: str) -> int | None:
@@ -59,9 +59,8 @@ def allowed_numbers(*sources) -> set[int]:
         if isinstance(v, (int, float)):
             ok.add(int(round(v)))
             ok.add(int(v))
-            if 0 < v <= 1:            # 比例 → 百分数、几成
+            if 0 < v < 1:             # 比例 → 百分数（不再给“几成”：0.08 会放行“八层”）
                 ok.add(int(round(v * 100)))
-                ok.add(int(round(v * 10)))
         elif isinstance(v, str):
             for m in re.finditer(r"[0-9]+(?:\.[0-9]+)?", v):
                 ok.add(int(float(m.group())))

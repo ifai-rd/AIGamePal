@@ -34,7 +34,8 @@ GUIDE_WORDS = re.compile(r"攻略|怎么打|怎么过|打不过|打不赢|卡关
 STRAY_TAG_RE = re.compile(r"【[^】]{1,8}】|\[[^\]]{1,8}\]")
 # 一句“完整的话”至少这么多字；“哎哟喂？”这种短感叹不算数
 FULL_SENTENCE_CHARS = 6
-MAX_SENTENCES = {"chat": 2, "guide": 3, "event": 1}   # 攻略实测四五句要说十几秒，太长
+MAX_SENTENCES = {"nofound": 2, "chat": 2, "guide": 3, "event": 1}   # 攻略实测四五句要说十几秒，太长
+NOFOUND_ADVICE = re.compile(r"不过|但是|但|一般|通常|记得|要看|可以先|试试|建议|技巧|躲|闪|格挡|弹反|出刀")
 EVENT_TEMPERATURE = 0.9   # 实机试过：0.9 比默认的 0.8 少重复，又不至于胡说
 THINK_RE = re.compile(r"<think>.*?(</think>|$)", re.S)
 
@@ -123,7 +124,8 @@ EVENT_NAMES = {
 DEFAULT_EVENTS = {
     "ambient": "你们有一会儿没说话了，你主动找个话题说一句。这次的话题：{topic}。可以参考【游戏实时状态】和【Boss 挑战档案】。"
                "别重复刚才说过的，也别说“我好久没说话了”。",
-    "poke": "{call}按了快捷键，要你现在马上说一句：看看【游戏实时状态】，挑眼下最有意思的一点吐槽或者夸一句。",
+    "poke": "{call}按了快捷键，要你现在马上说一句。现在没发生什么特别的事，别编刚发生了什么；"
+            "就看【游戏实时状态】（血量、在不在打架、在打哪个 Boss）和【Boss 挑战档案】，挑一点吐槽或者夸一句。",
     "title_earned": "你刚给{call}封了个江湖称号「{title}」，因为{why}。用你的风格郑重其事地宣布，一两句话，要好笑。",
 }
 
@@ -213,6 +215,7 @@ class Brain:
         self.llm_on = bool(cfg["llm"].get("enabled", True))   # False = 省显卡模式：不用大模型，念写好的台词
         self._cur_kind = ""
         self._last_ambient = time.time()
+        self._topic_used: dict[str, float] = {}
         self._apply_director(cfg["banter"])
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
 
@@ -284,10 +287,17 @@ class Brain:
         except OSError as e:
             log.warning("写台词记录失败：%s", e)
 
+    # 多用游戏里的事，少聊和游戏无关的（实测“晚饭”8 分钟说了 3 次）；10 分钟内同一个话题不重复
     AMBIENT_TOPICS = (
         "点评他刚才打得怎么样", "吐槽一下眼前这个地方", "翻翻 Boss 挑战档案，挑一个说说", "给他打打气",
-        "问他一个轻松的问题（今天心情怎么样、晚饭吃了没、最喜欢哪把武器）", "自夸一下自己", "讲个和江湖有关的冷笑话",
-        "聊聊他今天死了几次（没死就夸他）", "提醒他注意身后、别贪刀之类的小技巧",
+        "问他最喜欢用哪把武器、哪招", "自夸一下自己", "讲个和江湖有关的冷笑话",
+        "聊聊他今天死了几次（没死就夸他）", "提醒一个通用的小技巧（别贪刀、留着药、看准前摇）",
+        "猜猜前面会遇到什么", "回忆一下他今天最狼狈的一下", "问他今天打算打到哪儿",
+    )
+    # 在打架 / 打 Boss 时冷场：不闲聊，只喊战斗里的话
+    COMBAT_TOPICS = (
+        "给他喊一句战斗打气，短一点", "提醒他看准敌人出招再动手，短一点", "提醒他血量和药，短一点（血多就别提药）",
+        "嘲讽一下眼前的敌人，短一点",
     )
 
     def _maybe_ambient(self) -> bool:
@@ -303,11 +313,18 @@ class Brain:
             return False
         if (s.get("idleSeconds") or 0) > 200:
             return False  # 站了三分多钟，多半人不在，别对着空气说
+        fighting = bool(s.get("boss") or s.get("combat"))
         if s.get("boss") and now - self._last_spoke < quiet * 2:
             return False  # 打 Boss 时让人专心，间隔放宽一倍
         self._last_ambient = now
         self._cur_kind = "ambient"
-        self._react({"type": "ambient", "topic": random.choice(self.AMBIENT_TOPICS)})
+        if fighting:
+            topic = random.choice(self.COMBAT_TOPICS) + "。正在打架，不要聊和战斗无关的事"
+        else:
+            fresh = [t for t in self.AMBIENT_TOPICS if now - self._topic_used.get(t, -1e9) > 600]
+            topic = random.choice(fresh or self.AMBIENT_TOPICS)
+            self._topic_used[topic] = now
+        self._react({"type": "ambient", "topic": topic, "fighting": fighting})
         return True
 
     def say_now(self):
@@ -453,7 +470,8 @@ class Brain:
                 s += f"，但这次把它打到 {pct(ev['bossHpRatio'])}，比之前最好的 {pct(ev['_prevBest'])} 有进步，可以夸一句"
             return s + "）"
         if kind == "boss_gone" and rec.get("beaten_at"):
-            s = f"（一共挑战了 {rec['beaten_at']} 次、死了 {rec['deaths']} 次才打过"
+            s = (f"（一共挑战了 {rec['beaten_at']} 次、死了 {rec['deaths']} 次才打过，不是一次就过的" if rec["deaths"]
+                 else "（第一次挑战就打过了，一条命都没丢")
             if rec.get("bet"):
                 b, a = rec["bet"], rec["beaten_at"]
                 s += (f"。你当初赌他第 {b} 次才能过，结果第 {a} 次就过了：你赌输了，愿赌服输夸他一句" if a < b else
@@ -567,7 +585,9 @@ class Brain:
         sent = STRAY_TAG_RE.sub("", sent).strip()
         if not sent:
             return True
-        if state["count"] >= state["limit"] or len(state["said"]) >= state["limit"] + 2:
+        if state.get("nofound") and state["said"] and NOFOUND_ADVICE.search(sent) and not re.search(r"B ?站|搜|攻略站", sent):
+            return False  # 查不到还接着给打法：实测“没查到……不过一般要看准前摇再出刀”，前后矛盾
+        if state["count"] >= state["limit"] or len(state["said"]) >= state["limit"] + state.get("slack", 2):
             return False  # 短句不算整句，但总句数也得有个头（实测讲攻略能说到六句）
         self.speaker.say(sent, emote)
         state["said"].append(sent)
@@ -577,7 +597,8 @@ class Brain:
 
     def _speak_stream(self, chunks, cancel_id: int, mode: str = "chat") -> str:
         """边生成边按句子送去说，超过句数上限就截断。返回实际说出的文本。"""
-        state = {"count": 0, "limit": MAX_SENTENCES.get(mode, 2), "said": []}
+        state = {"count": 0, "limit": MAX_SENTENCES.get(mode, 2), "said": [], "slack": 0 if mode == "nofound" else 2,
+                 "nofound": mode == "nofound"}
         buf, full, emote, first = "", "", None, True
         in_think = False
         for c in chunks:
@@ -705,7 +726,7 @@ class Brain:
             else:
                 # 查不到就不让模型说任何具体内容（实测会编出不存在的招式和宝箱位置）
                 msgs[0]["content"] = self._system(NO_GUIDE_EXTRA)
-                mode = "chat"
+                mode = "nofound"   # 只准说一句“没查到”：实测第二句就开始给泛泛的打法，前后矛盾
         answer = ""
         calls = []
 
@@ -801,7 +822,9 @@ class Brain:
         except (KeyError, IndexError, ValueError):
             desc = tmpl
         if kind == "player_died" and ev.get("boss") and ev.get("bossHpRatio") is not None:
-            desc += f"（死在 Boss {ev['boss']} 手里，Boss 还剩 {100 * ev['bossHpRatio']:.0f}% 血）"
+            rr = ev["bossHpRatio"]   # 不给比例数字：实测 0.08 被说成“连打八层血”
+            left = ("只剩一丝血，差一点点就赢了" if rr < 0.15 else "还剩不到一半血" if rr < 0.5 else "还剩一大半血")
+            desc += f"（死在 Boss {ev['boss']} 手里，Boss {left}）"
         if kind == "player_died" and ev.get("cause") == "fall":
             desc += "（是从高处摔死的，不是被打死的）"
         desc += self.boss_note(kind, ev)
@@ -841,7 +864,7 @@ class Brain:
             if extra:
                 answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=260), cancel_id, "guide")
             else:
-                ok = allowed_numbers(ev, rec, self.memory.data.get("total_deaths", 0), self.session.get("deaths", 0),
+                ok = allowed_numbers({k: v for k, v in ev.items() if k != "bossHpRatio"}, rec, self.memory.data.get("total_deaths", 0), self.session.get("deaths", 0),
                                      numbers_in(desc), desc)
                 line = self._gen_line(msgs, ok)
                 if cancel_id != self._cancel:
