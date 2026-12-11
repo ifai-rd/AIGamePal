@@ -47,12 +47,20 @@ def default_dir() -> Path:
     return base / "灵伴战报"
 
 
+NO_LINE_START = set("，。！？、；：”’）》」』…—,.!?;:)")
+
+
 def _wrap(draw, text: str, font, width: int) -> list[str]:
     lines, cur = [], ""
     for ch in text:
         if draw.textlength(cur + ch, font=font) > width:
-            lines.append(cur)
-            cur = ch
+            if ch in NO_LINE_START and cur:
+                # 标点不放行首：把上一行最后一个字带下来（实测“。”和“”一起单独掉到第二行）
+                lines.append(cur[:-1])
+                cur = cur[-1] + ch
+            else:
+                lines.append(cur)
+                cur = ch
         else:
             cur += ch
     if cur:
