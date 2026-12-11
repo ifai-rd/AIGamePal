@@ -47,7 +47,7 @@ GUIDE_WORDS = re.compile(r"攻略|怎么打|怎么过|打不过|打不赢|卡关
 STRAY_TAG_RE = re.compile(r"【[^】]{1,8}】|\[[^\]]{1,8}\]")
 # 一句“完整的话”至少这么多字；“哎哟喂？”这种短感叹不算数
 FULL_SENTENCE_CHARS = 6
-MAX_SENTENCES = {"nofound": 2, "chat": 2, "guide": 3, "event": 1}   # 攻略实测四五句要说十几秒，太长
+MAX_SENTENCES = {"nofound": 2, "chat": 2, "guide": 3, "event": 1, "look_fight": 1, "look": 2}   # 攻略实测四五句要说十几秒，太长
 NOFOUND_OK = re.compile(r"没(?:查|找|搜|翻)到|查不到|找不到|不知道|不清楚|没写|没记|没有记载|没资料|没有资料|没这|B ?站|搜|攻略站|论坛|问问")
 NOFOUND_ADVICE = re.compile(r"不过|但是|但|一般|通常|记得|要看|可以先|试试|建议|技巧|躲|闪|格挡|弹反|出刀")
 EVENT_TEMPERATURE = 0.9   # 实机试过：0.9 比默认的 0.8 少重复，又不至于胡说
@@ -73,6 +73,15 @@ def _duration(minutes) -> str:
     hs = cn[h] if h <= 10 else str(h)
     return f"{hs}个" + ("" if rest < 15 else ("半" if rest < 45 else "多")) + "小时"
 
+# 看一眼：站长要先说怪和接下来会发生什么，别描述风景（#35）
+LOOK_ORDER = (
+    "【看画面】玩家给你看了一张游戏截图（附在这句话里）。按这个顺序挑最要紧的说，没有的就跳过：\n"
+    "1. 怪：几个、是不是 Boss、Boss 血条大概还剩多少（只按画面说“剩一半左右”这种，不说具体数字）；\n"
+    "2. 危险：敌人在蓄力或身上亮红光蓝光、地上有红圈、有远程怪、身后有人；\n"
+    "3. 玩家自己：血量、杀气条，该不该喝药；\n"
+    "4. 预判接下来会发生什么、该怎么应对。下面【攻略】里写了的可以用；攻略里没有的，只按画面说“看着要冲过来了，准备闪”这种，不准编招式名。\n"
+    "只说图里真的有的东西，看不清就直说。不要描述风景。{limit}"
+)
 LOOK_EXTRA = ("【看画面】玩家给你看了一张游戏截图（附在这句话里）。只说你在图里真的看到的东西：血量、敌人、地形、菜单上的字等。"
               "看不清或不确定就直说看不清，别编图里没有的内容。和玩家的问题有关的先说。")
 
@@ -238,6 +247,7 @@ class Brain:
         self._ambient_streak = 0                   # 连着几句找话题都没人理（没事件、玩家没说话）
         self._events: deque = deque(maxlen=40)     # 最近的游戏事件 (时间, 类型)，找话题时告诉模型
         self._last_fight = 0.0
+        self._half_seen: set = set()   # 哪些 Boss 已经在半血时自动看过一眼
         self._ended = False                        # 退出小结说过了：不再找话题
         self._apply_director(cfg["banter"])
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
@@ -425,6 +435,10 @@ class Brain:
         if kind not in ALWAYS_EVENTS and self.in_cutscene():
             log.debug("事件 %s 不说：在过场动画或暂停", kind)
             return
+        if kind == "boss_appeared":
+            self.__dict__.setdefault("_half_seen", set()).discard(ev.get("boss"))
+            if self.auto_look(f"Boss {ev.get('boss') or ''}出场了，看看画面，预判它会怎么打、该注意什么。"):
+                return
         rule = EVENT_RULES.get(kind)
         if not rule or not self.banter_on:
             log.debug("事件 %s 不说：%s", kind, "没有规则" if not rule else "主动吐槽关了")
@@ -581,6 +595,7 @@ class Brain:
                 _, _, (kind, payload) = self._jobs.get(timeout=3)
             except queue.Empty:
                 try:
+                    self._check_boss_half()
                     if self._maybe_ambient():
                         continue
                     self._fill_pool()
@@ -593,6 +608,8 @@ class Brain:
                     self._reply(payload)
                 elif kind == "look":
                     self._reply(payload, look=True)
+                elif kind == "autolook":
+                    self._reply(payload, look=True, auto=True)
                 else:
                     self._react(payload)
             except Exception as e:
@@ -753,7 +770,7 @@ class Brain:
             return None
         return img
 
-    def _reply(self, text: str, look: bool = False):
+    def _reply(self, text: str, look: bool = False, auto: bool = False):
         from .vision import LOOK_WORDS
 
         cancel_id = self._cancel
@@ -764,11 +781,13 @@ class Brain:
             return
         if self.ui:
             self.ui.status("思考中…")
-            self.ui.user_text(text)
+            if not auto:
+                self.ui.user_text(text)
         msgs = [{"role": "system", "content": self._system()}, *self.history,
                 {"role": "user", "content": text}]
         vc = self.cfg.get("vision", {}) or {}
         img = None
+        fight_look = False
         if look or (vc.get("auto_on_words", True) and LOOK_WORDS.search(text)):
             if self.ui:
                 self.ui.status("看一眼…")
@@ -779,7 +798,8 @@ class Brain:
                     self.ui.status("")
                 return
             if img:
-                msgs[0]["content"] = self._system(LOOK_EXTRA)
+                fight_look, brief = self._look_brief()
+                msgs[0]["content"] = self._system(brief)
                 msgs = self.llm.with_image(msgs, img, self.llm.provider)
         tools = TOOLS if self.llm.tools_supported else None
         mode = "chat"
@@ -810,7 +830,7 @@ class Brain:
 
         if img:
             tools = None
-            mode = "guide"   # 描述画面允许多说两句
+            mode = "look_fight" if fight_look else "look"   # 打架时只说一句，先说最要紧的
 
         def gen():
             for c in self.llm.stream(msgs, tools):
@@ -846,6 +866,55 @@ class Brain:
             self.ui.status("")
         self.history.append({"role": "user", "content": text})
         self.history.append({"role": "assistant", "content": answer})
+
+    def _look_brief(self) -> tuple[bool, str]:
+        """看一眼时给模型的说明：先说什么、游戏现在的状态、正在打的 Boss 的攻略。返回 (是否在打架, 说明)。"""
+        s = (self.link.state() if self.link else {}) or {}
+        boss = s.get("boss") or ""
+        fighting = bool(boss or s.get("combat"))
+        limit = ("\n正在打架：只说一句，三十字以内，先说最要紧的。" if fighting
+                 else "\n没在打架：最多两句。")
+        bits = [LOOK_ORDER.format(limit=limit)]
+        state = []
+        cn = (self.persona.get("map_names", default={}) or {}).get(s.get("map") or "")
+        if cn:
+            state.append(f"所在区域：{cn}")
+        if boss:
+            bh = ""
+            if s.get("bossHp") is not None and s.get("bossHpMax"):
+                bh = f"，Boss 血量{_hp_words(s['bossHp'] / max(1, s['bossHpMax']))}"
+            state.append(f"正在打 Boss：{boss}{bh}")
+        elif s.get("combat"):
+            state.append("正在和小怪打")
+        if s.get("hp") is not None and s.get("hpMax"):
+            state.append(f"玩家血量{_hp_words(s['hp'] / max(1, s['hpMax']))}")
+        state.append(f"这次死了 {s.get('deaths', 0)} 次")
+        bits.append("【游戏状态】" + "；".join(state) + "。")
+        if boss:
+            ref, ok = self._lookup_scored(f"{boss} 打法")
+            if ref and ok and boss in ref:
+                bits.append("【攻略，只能用这里写的招式】\n" + ref[:900])
+        return fighting, "\n".join(bits)
+
+    def auto_look(self, why: str):
+        """Boss 出场、Boss 掉到半血时自动看一眼说一句预判（设置里打开才会用，看图要占显卡几秒）。"""
+        vc = (getattr(self, "cfg", None) or {}).get("vision", {}) or {}
+        if not (vc.get("auto_boss", False) and vc.get("enabled", True) and self.llm_on and self.banter_on):
+            return False
+        if self.in_cutscene():
+            return False
+        self._push(1, ("autolook", why))
+        return True
+
+    def _check_boss_half(self):
+        s = (self.link.state() if self.link else {}) or {}
+        boss = s.get("boss")
+        if not boss or not s.get("bossHpMax") or s.get("bossHp") is None:
+            return
+        seen = self.__dict__.setdefault("_half_seen", set())
+        if s["bossHp"] / max(1, s["bossHpMax"]) <= 0.5 and boss not in seen:
+            seen.add(boss)
+            self.auto_look(f"{boss}掉到半血了，看看画面，预判它接下来会干什么、该怎么应对。")
 
     def _bosses_in(self, text: str) -> set[str]:
         mem = self.memory.data
