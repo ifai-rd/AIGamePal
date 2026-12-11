@@ -24,6 +24,12 @@ def test_reference():
     a, sr = _voice(15)
     _, secs = make_reference(a, sr, d / "y.wav")
     assert secs <= 10, secs                    # 太长截到 10 秒以内
+    # 两句话中间有 0.5 秒停顿（在 6 秒处）：要切在停顿上，不是硬切在 9.5 秒的半句话上
+    s1, _ = _voice(6, lead=0)
+    s2, _ = _voice(7, lead=0)
+    gap = np.zeros(int(0.5 * sr), dtype=np.float32)
+    _, secs = make_reference(np.concatenate([s1, gap, s2]), sr, d / "w.wav")
+    assert 5.8 <= secs <= 6.5, secs
     a, sr = _voice(1.5)
     try:
         make_reference(a, sr, d / "z.wav")
@@ -47,6 +53,25 @@ def test_consent_required():
     t = ttsmod.GptSovitsTTS({}, v)
     assert t.ref.endswith(".wav") and t.prompt == "大侠，又躺了？"
     assert "填上" in check({**v, "clone_text": " "})
+    # 克隆时切回底模：会去调 set_gpt_weights / set_sovits_weights
+    calls = []
+
+    class C:
+        def get(self, url, params=None):
+            calls.append((url, params))
+            return type("R", (), {"raise_for_status": lambda s: None})()
+
+        def post(self, *a, **k):
+            raise RuntimeError("服务没开")
+    import httpx
+    real = httpx.Client
+    httpx.Client = lambda **k: C()
+    try:
+        t = ttsmod.GptSovitsTTS({"base_gpt_weights": "g.ckpt", "base_sovits_weights": "s.pth"}, v)
+        t.warmup()   # 服务没开也不报错
+    finally:
+        httpx.Client = real
+    assert [u.rsplit("/", 1)[1] for u, _ in calls] == ["set_gpt_weights", "set_sovits_weights"], calls
 
 
 def test_settings_saves_clone():

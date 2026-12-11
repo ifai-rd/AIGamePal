@@ -90,6 +90,9 @@ url = "http://127.0.0.1:9880/tts"
 ref_audio_path = ""
 prompt_text = ""
 prompt_lang = "zh"
+# 克隆真人声音时切回的通用底模（GPT-SoVITS 自带的，填它在你电脑上的路径）。留空 = 不切换
+base_gpt_weights = ""
+base_sovits_weights = ""
 
 [guides]
 # 本地攻略库：把 .md / .txt 攻略放进 companion/guides/ 文件夹

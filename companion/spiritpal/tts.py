@@ -248,8 +248,27 @@ class GptSovitsTTS(TTS):
             if why:
                 raise RuntimeError(f"克隆声音不能用：{why}")
             self.ref, self.prompt = str(Path(voice["clone_audio"]).resolve()), voice["clone_text"].strip()
+            # 克隆真人时先切回通用底模：实测要是还挂着别的角色权重，克隆出来会混进那个角色的音色
+            self._set_weights(cfg.get("base_gpt_weights", ""), cfg.get("base_sovits_weights", ""))
         if not self.ref:
             raise RuntimeError("GPT-SoVITS 没有参考录音：在设置页“声音”里选一段录音")
+
+    def _set_weights(self, gpt: str, sovits: str):
+        base = self.cfg.get("url", "http://127.0.0.1:9880/tts").rsplit("/", 1)[0]
+        for ep, path in (("set_gpt_weights", gpt), ("set_sovits_weights", sovits)):
+            if not path:
+                continue
+            try:
+                self.client.get(f"{base}/{ep}", params={"weights_path": path}).raise_for_status()
+            except Exception as e:  # noqa: BLE001
+                log.warning("GPT-SoVITS 切换底模失败（%s）：%s", ep, e)
+
+    def warmup(self):
+        """第一句要等二十多秒（模型冷启动）：启动时先在后台念一句不播放的，玩家第一次听到时就快了。"""
+        try:
+            self.synth("嗯。")
+        except Exception as e:  # noqa: BLE001
+            log.info("GPT-SoVITS 预热没成功（服务可能还没开）：%s", e)
 
     def synth(self, text):
         params = {

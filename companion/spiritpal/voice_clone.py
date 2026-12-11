@@ -42,14 +42,26 @@ def trim_silence(audio: np.ndarray, rate: int, thresh: float = 0.02) -> np.ndarr
     return audio[max(0, loud[0] - pad): loud[-1] + pad]
 
 
+def pause_cut(audio: np.ndarray, rate: int, lo: float = 4.0, hi: float = 9.8) -> int:
+    """在 lo~hi 秒之间找最安静的 0.1 秒（多半是句子之间的停顿），返回切点。
+    实测：直接在 9.5 秒硬切会切在半句话上，克隆出来的声音会怪。"""
+    win = int(0.1 * rate)
+    a, b = int(lo * rate), min(len(audio), int(hi * rate))
+    if b - a <= win:
+        return b
+    seg = np.abs(audio[a:b])
+    energy = np.convolve(seg, np.ones(win) / win, mode="valid")
+    return a + int(np.argmin(energy)) + win // 2
+
+
 def make_reference(audio: np.ndarray, rate: int, dest: Path) -> tuple[Path, float]:
-    """去掉头尾静音，超过 10 秒就截前面 9.5 秒，存成 16 位 wav。太短（不到 3 秒）报错。"""
+    """去掉头尾静音；超过 10 秒就在 4~9.8 秒之间找个停顿切开；存成 16 位 wav。太短（不到 3 秒）报错。"""
     a = trim_silence(np.asarray(audio, dtype=np.float32), rate)
     sec = len(a) / rate
     if sec < MIN_SEC:
         raise ValueError(f"录音太短（有声音的部分只有 {sec:.1f} 秒），至少要 3 秒，最好 5~10 秒")
     if sec > MAX_SEC:
-        a = a[: int(9.5 * rate)]
+        a = trim_silence(a[: pause_cut(a, rate)], rate)
     peak = float(np.max(np.abs(a))) or 1.0
     a = a * min(1.0, 0.9 / peak) if peak > 0.9 else a
     write_wav(dest, a, rate)

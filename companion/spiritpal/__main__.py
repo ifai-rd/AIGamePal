@@ -133,6 +133,8 @@ class App:
                 log.error("语音识别加载失败（只能打字聊天）：%s", e)
             if ui: ui.status("加载语音合成…")
             tts = build_tts(self.cfg["tts"], self.persona.get("voice", default={}) or {})
+            if hasattr(tts, "warmup"):  # GPT-SoVITS 冷启动第一句要二十多秒，后台先念一句
+                threading.Thread(target=tts.warmup, daemon=True, name="tts-warmup").start()
             self.speaker = Speaker(tts, self.player, self.link, ui)
             llm = LLM(self.cfg["llm"])
             llm_on = bool(self.cfg["llm"].get("enabled", True))
@@ -288,6 +290,8 @@ class App:
                 from .tts import build_tts
                 try:
                     self.speaker.tts = build_tts(cfg["tts"], persona.get("voice", default={}) or {})
+                    if hasattr(self.speaker.tts, "warmup"):
+                        threading.Thread(target=self.speaker.tts.warmup, daemon=True, name="tts-warmup").start()
                     self.player.volume = float(cfg["tts"].get("volume", 1.0))
                     log.info("声音已换好")
                 except Exception as e:  # noqa: BLE001
