@@ -21,6 +21,7 @@ class Speaker:
         self._busy = 0
         self._lock = threading.Lock()
         self.muted = False
+        self.cache: dict = {}   # 提前合成好的短句（“让我瞅瞅”这类应声），说的时候不用等合成
         threading.Thread(target=self._synth_loop, daemon=True, name="tts").start()
         threading.Thread(target=self._play_loop, daemon=True, name="play").start()
 
@@ -35,6 +36,23 @@ class Speaker:
         with self._lock:
             self._busy += 1
         self._text_q.put((self._gen, text, emote))
+
+    def precache(self, texts):
+        """后台把几句常用短句先合成好（克隆声音一句要一秒多，应声要马上出来）。"""
+        tts = self.tts
+
+        def run():
+            for t in texts:
+                spoken = clean_for_speech(t)
+                key = (id(tts), spoken)
+                if not spoken or key in self.cache:
+                    continue
+                try:
+                    self.cache[key] = tts.synth(spoken)
+                except Exception as e:  # noqa: BLE001
+                    log.debug("预合成失败：%s", e)
+                    return
+        threading.Thread(target=run, daemon=True, name="tts-precache").start()
 
     def stop(self):
         """立刻闭嘴（按下说话键时打断自己）。"""
@@ -64,7 +82,8 @@ class Speaker:
             audio, rate = None, 24000
             if spoken and not self.muted:
                 try:
-                    audio, rate = self.tts.synth(spoken)
+                    hit = self.cache.get((id(self.tts), spoken))
+                    audio, rate = hit if hit else self.tts.synth(spoken)
                 except Exception as e:
                     log.warning("语音合成失败：%s", e)
             self._audio_q.put((gen, text, emote, audio, rate))

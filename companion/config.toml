@@ -200,3 +200,5 @@ enabled = true
 auto_on_words = true
 # 截图缩小到最长边多少像素再给模型（越小越快、越省显存）
 max_side = 1024
+# Boss 出场、Boss 掉到半血时自动看一眼，说一句预判（看一次图要占显卡几秒，显存紧就别开）
+auto_boss = false
