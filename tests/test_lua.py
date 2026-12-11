@@ -120,6 +120,41 @@ def test_gamestate():
     for e in ["big_hit", "combat_start", "low_hp", "player_died", "player_respawned", "map_changed"]:
         assert e in events, e
 
+def test_gamestate_pbz_attrs():
+    """影之刃零实机：最大血量叫 Health_Max（没有 MaxHealth）；血量会停在 0.x；站着不动分三次说。"""
+    L = new_lua()
+    out = L.execute(r'''
+    _G.FindAllOf = function() return {} end
+    local clock = 0
+    os.clock = function() return clock end
+    local cfg = require("config")
+    local ev, data = {}, {}
+    local GS = require("gamestate")
+    local g = GS.new(cfg, function(n, d) ev[#ev+1] = n; data[n] = d end)
+    local function obj(t) t.IsValid = function() return true end; return t end
+    local pawn = obj({ K2_GetActorLocation=function() return {X=0,Y=0,Z=0} end })
+    pawn.AttributeSetBase = obj({ Health={CurrentValue=500}, Health_Max={CurrentValue=500} })
+    local statics = { GetCurrentLevelName=function() return "PBZ_Xigu_WP" end }
+    local function tick(h, dt)
+        clock = clock + (dt or 0.1)
+        pawn.AttributeSetBase.Health.CurrentValue = h; g.nextBossScan = 0
+        g:update({pawn=pawn, world={}, statics=statics})
+    end
+    tick(500); tick(100); tick(0.4); tick(500)
+    local died = data.player_died and data.player_died.deaths or 0
+    local maxSeen = g.hpMax
+    -- 站着不动 7 分钟（不在打架）
+    ev = {}
+    local stages = {}
+    for i = 1, 4300 do tick(500, 0.1); if data.idle_long and data.idle_long.stage ~= stages[#stages] then stages[#stages+1] = data.idle_long.stage end end
+    return table.concat({tostring(maxSeen), tostring(died), table.concat(stages, "/")}, "|")
+    ''')
+    mx, died, stages = out.split("|")
+    assert float(mx) == 500, out
+    assert died == "1", out
+    assert stages == "1/2/3", out
+
+
 def test_antics():
     L = new_lua()
     out = L.execute(r'''

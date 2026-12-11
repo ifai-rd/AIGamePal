@@ -100,6 +100,14 @@ LINES: dict[str, list[str]] = {
         "【开心】站着不动，是在看风景吗？",
         "【难过】好无聊啊，{call}陪{me}说说话嘛。",
     ],
+    "idle_long:2": [
+        "【平静】站了好一会儿了，{call}，该去下一个存档点了吧？",
+        "【得意】再站下去 Boss 都要睡着了，走吧{call}。",
+    ],
+    "idle_long:3": [
+        "【平静】{call}是不是离开电脑了？{me}在这儿等你。",
+        "【开心】歇会儿也好，喝口水再回来。",
+    ],
     "combat_start": [
         "【激动】来了来了，准备动手！",
     ],
@@ -142,6 +150,8 @@ def line_key(kind: str, ev: dict) -> str:
             return "healed:wasted"
         if ev.get("wasLow"):
             return "healed:timely"
+    if kind == "idle_long" and int(ev.get("stage") or 1) >= 2:
+        return f"idle_long:{min(3, int(ev['stage']))}"
     if kind == "session_start" and ev.get("days_away", -1) >= 2:
         return "session_start:back"
     return kind

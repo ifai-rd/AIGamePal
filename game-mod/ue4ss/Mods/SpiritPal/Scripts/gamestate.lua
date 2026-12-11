@@ -13,10 +13,11 @@ function GS.new(cfg, emit)
         cfg = cfg, emit = emit,
         map = nil, hp = nil, hpMax = nil, dead = false, lowWarned = false,
         lastHitAt = -1e9, combat = false, boss = nil, bossHp = nil, bossHpMax = nil,
-        idleSince = os.clock(), idleFired = false, lastPos = nil,
+        idleSince = os.clock(), idleFired = 0, lastPos = nil,
         deaths = 0, bossesSeen = {}, sessionStart = os.time(),
         nextBossScan = 0, lastSnapshot = {},
         antics = Antics.new(cfg, emit), attrFails = 0,
+        idleStages = cfg.IdleChatStages or { cfg.IdleChatSeconds or 75, 180, 360 },
     }, GS)
 end
 
@@ -26,8 +27,12 @@ local function readHealth(pawn)
         local a = pawn.AttributeSetBase
         if U.valid(a) then
             hp = U.num(a.Health.CurrentValue)
-            local okm, m = pcall(function() return a.MaxHealth.CurrentValue end)
-            if okm then mx = U.num(m) end
+            -- 影之刃零里最大血量叫 Health_Max（实机属性列表：Level,Health,Health_Max,...）；MaxHealth 留作兼容
+            for _, name in ipairs({ "Health_Max", "MaxHealth" }) do
+                local okm, m = pcall(function() return a[name].CurrentValue end)
+                local v = okm and U.num(m) or nil
+                if v and v > 0 and (not hp or v >= hp) then mx = v; break end
+            end
         end
     end)
     return hp, mx
@@ -145,7 +150,8 @@ function GS:update(ctx)
                     self.emit("big_hit", { lost = math.floor(drop), hp = math.floor(hp), max = math.floor(maxv) })
                 end
             end
-            if hp <= 0 and not self.dead then
+            -- 实机见过血量停在 0.x：按不到 1 点血算死
+            if hp < 1 and not self.dead then
                 self.dead = true
                 self.deaths = self.deaths + 1
                 local p = U.vec(pawn:K2_GetActorLocation())
@@ -153,7 +159,7 @@ function GS:update(ctx)
                 self.emit("player_died", { deaths = self.deaths, boss = self.boss and self.boss.name or nil,
                     cause = fellCm >= (cfg.FallHeight or 1200) * 0.5 and "fall" or nil,
                     bossHpRatio = (self.boss and self.boss.hp and self.boss.max and self.boss.max > 0) and (self.boss.hp / self.boss.max) or nil })
-            elseif hp > 0 and self.dead then
+            elseif hp >= 1 and self.dead then
                 self.dead = false
                 self.lowWarned = false
                 self.emit("player_respawned", { deaths = self.deaths })
@@ -210,15 +216,18 @@ function GS:update(ctx)
         local d = math.abs(pos.X - self.lastPos.X) + math.abs(pos.Y - self.lastPos.Y) + math.abs(pos.Z - self.lastPos.Z)
         if d > 30 or combat then
             self.idleSince = now
-            self.idleFired = false
+            self.idleFired = 0
             self.lastPos = pos
         end
     elseif pos then
         self.lastPos = pos
     end
-    if not self.idleFired and now - self.idleSince > cfg.IdleChatSeconds then
-        self.idleFired = true
-        self.emit("idle_long", { seconds = math.floor(now - self.idleSince) })
+    -- 站着不动：75 秒、3 分钟、6 分钟各说一次，一次比一次升级（闲聊 → 提醒去干正事 → 劝休息）
+    local stage = self.idleFired + 1
+    local due = self.idleStages[stage]
+    if due and now - self.idleSince > due then
+        self.idleFired = stage
+        self.emit("idle_long", { seconds = math.floor(now - self.idleSince), stage = stage })
     end
 
     -- 整活检测（摔、卡墙、绕圈、喝药、体力）。移动输入每 0.25 秒读一次，不是每帧。

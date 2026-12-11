@@ -92,12 +92,12 @@ def test_brain_retries_bad_numbers():
     assert "".join(spoken) == "又躺了？这回挺有创意。", spoken
     assert len(llm.calls) == 2 and llm.calls[0][1] == 0.9           # 事件台词用 0.9
     assert "资料里没有的数字 7" in llm.calls[1][0][-1]["content"]
-    # 两次都不行：宁可不说
+    # 两次都不行：不说乱报数字的那句，改念写好的台词（不沉默）
     llm.answers = ["【得意】第九次了！", "【得意】第九次了！"]
     spoken.clear()
     b._react({"type": "idle_long", "seconds": 90})
     settle(b)
-    assert spoken == [], spoken
+    assert spoken and "第九" not in "".join(spoken), spoken
     assert "没有死" in llm.calls[-2][0][-1]["content"]
 
 
@@ -127,6 +127,7 @@ def test_line_pool():
     b._last_spoke = 0
     b.pool.clear()
     for _ in range(3):
+        b._pool_next = 0          # 正常每 20 秒最多备一句
         b._fill_pool()
     lines = [x for v in b.pool.values() for x in v]
     assert "【开心】这一跤摔得有排面。" in lines and len(lines) == 2, b.pool   # 带数字的那句被扔掉
@@ -140,6 +141,11 @@ def test_line_pool():
     # 换角色 / 改性格后，旧的备用台词作废
     b.reload(load_config(), load_persona("ayin"))
     assert b.pool == {}
+    # 打架时不备（显卡留给游戏）
+    b.pool.clear(); b._pool_next = 0; n = len(llm.calls)
+    b.link = type("L", (FakeLink,), {"state": lambda self: {"inGame": True, "combat": True}})()
+    b._fill_pool()
+    assert len(llm.calls) == n and b.pool == {}
     # 不在游戏里不备
     b2, _ = make_brain(ScriptLLM([]), in_game=False)
     b2.line_pool = True; b2._last_spoke = 0

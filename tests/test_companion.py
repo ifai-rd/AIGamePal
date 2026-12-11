@@ -86,7 +86,7 @@ def main():
     print("闲聊:", spoken)
     assert spoken[0] == "哎哟喂，大侠你终于理我啦！" and spoken[1] == "今天想去哪儿挨揍？"
     sysmsg = REQUESTS[-1]["messages"][0]["content"]
-    assert "30%" in sysmsg and "阿萤" in sysmsg and "PBZ_Test" in sysmsg
+    assert "30%" in sysmsg and "阿萤" in sysmsg and "PBZ_Test" not in sysmsg   # 不给地图代号：实测她会念出来
     assert REQUESTS[-1]["think"] is False and REQUESTS[-1]["tools"]
 
     spoken.clear()
@@ -166,6 +166,8 @@ def main():
     while len(REQUESTS) == n_req and time.time() - t0 < 10: time.sleep(0.05)
     assert "八成血以上还喝药：是" in REQUESTS[n_req]["messages"][-1]["content"], (len(REQUESTS) - n_req, REQUESTS[n_req]["messages"][-1]["content"])
     assert "吐槽他浪费药" in REQUESTS[n_req]["messages"][-1]["content"]  # 程序先下结论，不让小模型自己读“是/否”
+    while sp.busy or not brain._jobs.empty(): time.sleep(0.05)   # 等这句（假模型两次都报错数，改念写好的台词）说完
+    time.sleep(0.3)
     # 血快空：秒喊
     brain._urgent_last = 0; brain._last_event.clear()
     spoken.clear(); n_req = len(REQUESTS)
