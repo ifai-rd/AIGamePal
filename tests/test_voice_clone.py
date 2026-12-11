@@ -44,20 +44,25 @@ def test_consent_required():
     v = {"clone_audio": str(p), "clone_text": "大侠，又躺了？", "clone_consent": False}
     assert "同意" in check(v)
     try:
-        ttsmod.GptSovitsTTS({}, v)
+        ttsmod.GptSovitsTTS({"quiet_hours": ""}, v)
         raise AssertionError("没同意不该用")
     except RuntimeError as e:
         assert "同意" in str(e)
     v["clone_consent"] = True
     assert check(v) == ""
-    t = ttsmod.GptSovitsTTS({}, v)
+    t = ttsmod.GptSovitsTTS({"quiet_hours": "00:00-23:59"}, v)   # 安静时段：不连服务也能建
     assert t.ref.endswith(".wav") and t.prompt == "大侠，又躺了？"
+    try:
+        ttsmod.GptSovitsTTS({"quiet_hours": "", "url": "http://127.0.0.1:9/tts"}, v)
+        raise AssertionError("服务没开又没填 launch，应该报错（好让程序退回 Kokoro）")
+    except RuntimeError as e:
+        assert "没开" in str(e)
     assert "填上" in check({**v, "clone_text": " "})
     # 克隆时切回底模：会去调 set_gpt_weights / set_sovits_weights
     calls = []
 
     class C:
-        def get(self, url, params=None):
+        def get(self, url, params=None, **k):
             calls.append((url, params))
             return type("R", (), {"raise_for_status": lambda s: None})()
 
@@ -67,11 +72,49 @@ def test_consent_required():
     real = httpx.Client
     httpx.Client = lambda **k: C()
     try:
-        t = ttsmod.GptSovitsTTS({"base_gpt_weights": "g.ckpt", "base_sovits_weights": "s.pth"}, v)
+        t = ttsmod.GptSovitsTTS({"base_gpt_weights": "g.ckpt", "base_sovits_weights": "s.pth", "quiet_hours": "",
+                                 "gpt_weights": "role.ckpt", "sovits_weights": "role.pth"}, v)
         t.warmup()   # 服务没开也不报错
+        sw = [(u.rsplit("/", 1)[1], p["weights_path"]) for u, p in calls if p]
+        assert sw == [("set_gpt_weights", "g.ckpt"), ("set_sovits_weights", "s.pth")], sw   # 克隆：切底模
+        calls.clear()
+        cfg = {"ref_audio_path": "ref.wav", "prompt_text": "你好", "quiet_hours": "",
+               "gpt_weights": "role.ckpt", "sovits_weights": "role.pth"}
+        ttsmod.GptSovitsTTS(cfg, {})
+        sw = [(u.rsplit("/", 1)[1], p["weights_path"]) for u, p in calls if p]
+        assert sw == [("set_gpt_weights", "role.ckpt"), ("set_sovits_weights", "role.pth")], sw   # 角色：切角色权重
     finally:
         httpx.Client = real
-    assert [u.rsplit("/", 1)[1] for u, _ in calls] == ["set_gpt_weights", "set_sovits_weights"], calls
+
+
+def test_quiet_hours():
+    import time
+    at = lambda h, m=0: time.struct_time((2026, 12, 11, h, m, 0, 0, 345, 0))  # noqa: E731
+    q = ttsmod.in_quiet_hours
+    assert q("00:00-08:00", at(3)) and not q("00:00-08:00", at(8)) and not q("00:00-08:00", at(23, 59))
+    assert q("23:00-07:00", at(23, 30)) and q("23:00-07:00", at(6)) and not q("23:00-07:00", at(12))
+    assert not q("", at(3))
+
+
+def test_launch_and_stop():
+    """服务没开：按 launch 拉起来，等它能用；关的时候只关自己拉起的。"""
+    import socket, sys as _s
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        port = so.getsockname()[1]
+    d = pathlib.Path(tempfile.mkdtemp())
+    (d / "ref.wav").write_bytes(b"")
+    cfg = {"url": f"http://127.0.0.1:{port}/tts", "ref_audio_path": str(d / "ref.wav"), "prompt_text": "你好",
+           "quiet_hours": "", "launch": f'"{_s.executable}" -m http.server {port} --bind 127.0.0.1', "launch_timeout": 20}
+    t = ttsmod.GptSovitsTTS(cfg, {})
+    assert t.proc is not None and t._alive()
+    t.stop_server()
+    import time
+    for _ in range(20):
+        if not t._alive():
+            break
+        time.sleep(0.25)
+    assert not t._alive()
 
 
 def test_settings_saves_clone():
@@ -98,5 +141,7 @@ def test_settings_saves_clone():
 
 if __name__ == "__main__":
     test_consent_required()
+    test_quiet_hours()
+    test_launch_and_stop()
     test_settings_saves_clone()
     print("test_voice_clone OK")

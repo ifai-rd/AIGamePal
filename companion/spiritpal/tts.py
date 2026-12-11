@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import tempfile
+import time
 import wave
 from pathlib import Path
 
@@ -230,15 +231,35 @@ class SapiTTS(TTS):
         return _wav_bytes_to_np(tmp.read_bytes())
 
 
+def in_quiet_hours(spec: str, now: time.struct_time | None = None) -> bool:
+    """spec 形如 "00:00-08:00"（本机时间）；跨零点的 "23:00-07:00" 也行。空 = 不限制。"""
+    m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*", spec or "")
+    if not m:
+        return False
+    h1, m1, h2, m2 = map(int, m.groups())
+    t = now or time.localtime()
+    cur, a, b = t.tm_hour * 60 + t.tm_min, h1 * 60 + m1, h2 * 60 + m2
+    return a <= cur < b if a <= b else (cur >= a or cur < b)
+
+
 class GptSovitsTTS(TTS):
-    """调用自己部署的 GPT-SoVITS api_v2（/tts）。请只用你有权使用的声音。"""
+    """调用自己部署的 GPT-SoVITS api_v2（/tts）。请只用你有权使用的声音。
+
+    填了 launch（启动脚本），服务没开时会自己在后台拉起来，退出时关掉自己拉起的那个。
+    quiet_hours 时段（默认 00:00-08:00，站长规定这段时间显卡给别的程序用）不拉起，已经拉起的也关掉，
+    这段时间改用 Kokoro（CPU）说话。"""
 
     def __init__(self, cfg: dict, voice: dict):
         import httpx
 
         self.client = httpx.Client(timeout=60)
         self.cfg = cfg
+        self.voice = voice
         self.speed = float(voice.get("speed", 1.1))
+        self.url = cfg.get("url", "http://127.0.0.1:9880/tts")
+        self.quiet = cfg.get("quiet_hours", "00:00-08:00")
+        self.proc = None          # 自己拉起的 api_v2 进程
+        self._kokoro = None
         # 角色自己的克隆录音（设置页“克隆声音”）优先；没勾“已同意”就不用
         self.ref, self.prompt = cfg.get("ref_audio_path", ""), cfg.get("prompt_text", "")
         if voice.get("clone_audio"):
@@ -249,9 +270,70 @@ class GptSovitsTTS(TTS):
                 raise RuntimeError(f"克隆声音不能用：{why}")
             self.ref, self.prompt = str(Path(voice["clone_audio"]).resolve()), voice["clone_text"].strip()
             # 克隆真人时先切回通用底模：实测要是还挂着别的角色权重，克隆出来会混进那个角色的音色
-            self._set_weights(cfg.get("base_gpt_weights", ""), cfg.get("base_sovits_weights", ""))
+            self._weights = (cfg.get("base_gpt_weights", ""), cfg.get("base_sovits_weights", ""))
+        else:
+            # 用专门训练的角色权重：每次启动都切过去。实测 api_v2 会把最后一次切换写回 tts_infer.yaml，
+            # 克隆过一次（切了底模）以后，下次启动角色声音就没了
+            self._weights = (cfg.get("gpt_weights", ""), cfg.get("sovits_weights", ""))
         if not self.ref:
             raise RuntimeError("GPT-SoVITS 没有参考录音：在设置页“声音”里选一段录音")
+        if not in_quiet_hours(self.quiet):
+            self._ensure_server()
+            self._set_weights(*self._weights)
+
+    # ---------------------------------------------------------- 服务的启动和关闭
+    def _alive(self) -> bool:
+        base = self.url.rsplit("/", 1)[0]
+        try:
+            self.client.get(base + "/docs", timeout=2)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _ensure_server(self):
+        if self._alive():
+            return
+        launch = self.cfg.get("launch", "")
+        if not launch:
+            raise RuntimeError(f"GPT-SoVITS 服务没开（{self.url}）。在 [tts.gptsovits] 填 launch 可以让程序自己拉起来")
+        import subprocess
+
+        log.info("GPT-SoVITS 服务没开，后台启动：%s", launch)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self.proc = subprocess.Popen(launch, cwd=str(Path(launch).parent) if Path(launch).exists() else None,
+                                     shell=True, creationflags=flags, start_new_session=os.name != "nt",
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import atexit
+
+        atexit.register(self.stop_server)
+        deadline = time.time() + float(self.cfg.get("launch_timeout", 60))
+        while time.time() < deadline:
+            if self._alive():
+                log.info("GPT-SoVITS 服务起来了")
+                return
+            if self.proc.poll() is not None:
+                break
+            time.sleep(1)
+        self.stop_server()
+        raise RuntimeError("GPT-SoVITS 服务没能启动起来（看看 launch 脚本能不能单独运行）")
+
+    def stop_server(self):
+        """只关自己拉起的那个（连同它开的子进程），别人开的不动。"""
+        p, self.proc = self.proc, None
+        if not p or p.poll() is not None:
+            return
+        import subprocess
+
+        log.info("关掉自己拉起的 GPT-SoVITS 服务")
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+            else:
+                import signal
+
+                os.killpg(p.pid, signal.SIGTERM)   # 连同 shell 开的子进程一起关
+        except Exception as e:  # noqa: BLE001
+            log.warning("关 GPT-SoVITS 服务失败：%s", e)
 
     def _set_weights(self, gpt: str, sovits: str):
         base = self.cfg.get("url", "http://127.0.0.1:9880/tts").rsplit("/", 1)[0]
@@ -261,7 +343,7 @@ class GptSovitsTTS(TTS):
             try:
                 self.client.get(f"{base}/{ep}", params={"weights_path": path}).raise_for_status()
             except Exception as e:  # noqa: BLE001
-                log.warning("GPT-SoVITS 切换底模失败（%s）：%s", ep, e)
+                log.warning("GPT-SoVITS 切换权重失败（%s）：%s", ep, e)
 
     def warmup(self):
         """第一句要等二十多秒（模型冷启动）：启动时先在后台念一句不播放的，玩家第一次听到时就快了。"""
@@ -270,7 +352,19 @@ class GptSovitsTTS(TTS):
         except Exception as e:  # noqa: BLE001
             log.info("GPT-SoVITS 预热没成功（服务可能还没开）：%s", e)
 
+    def _quiet_fallback(self, text):
+        """0–8 点：关掉自己拉起的服务，改用 Kokoro（CPU）说。"""
+        self.stop_server()
+        if self._kokoro is None:
+            self._kokoro = KokoroTTS(self.cfg.get("_kokoro", {}) or {}, self.voice)
+        return self._kokoro.synth(text)
+
     def synth(self, text):
+        if in_quiet_hours(self.quiet):
+            return self._quiet_fallback(text)
+        if self.proc is None and self.cfg.get("launch") and not self._alive():
+            self._ensure_server()   # 过了安静时段，重新拉起
+            self._set_weights(*self._weights)
         params = {
             "text": text, "text_lang": "zh",
             "ref_audio_path": self.ref,
@@ -296,6 +390,8 @@ def build_tts(cfg: dict, voice: dict) -> TTS:
             continue
         try:
             sub = cfg.get(name, {}) if isinstance(cfg.get(name), dict) else {}
+            if name == "gptsovits":
+                sub = {**sub, "_kokoro": cfg.get("kokoro", {}) or {}}   # 安静时段改用 Kokoro
             t = cls(sub, voice) if name != "none" else NoTTS()
             if name != engine:
                 log.warning("语音引擎 %s 不可用，已改用 %s", engine, name)
