@@ -8,6 +8,8 @@ def run():
     tmp = pathlib.Path(tempfile.mkdtemp()) / "SpiritPal"
     shutil.copytree(SRC, tmp)
     (tmp / "runtime").mkdir(exist_ok=True)
+    # 这里测的是“看得见时每帧调几次引擎”：挨打进战斗后默认会飞走藏起来，测的时候让她躲到一边、一直看得见
+    (tmp / "runtime/settings.txt").write_text("CombatBehavior\tdodge\n", encoding="utf-8")
     L = lua54.LuaRuntime(unpack_returned_tuples=True)
     L.execute(f'package.path = [[{(tmp/"Scripts").as_posix()}/?.lua;]] .. package.path')
     L.execute(r'''
