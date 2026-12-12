@@ -116,6 +116,10 @@ return {
     HDBreath = 0.03,            -- 呼吸缩放 ±3%
     HDBob = 4,                  -- 上下浮动 ±4cm
     HDSwayDeg = 8,              -- 左右摇摆 ±8 度（飞得快时再大一点）
+    HDParts = true,             -- 拆块动：模型在 Blender 里拆成头、手、翅膀、裙摆、尾巴等几块并命名的，每块单独摆动
+    HDMaxParts = 6,             -- 最多几块单独动（多了每帧引擎调用变多；部件多时隔一帧动一半）
+    HDPartAmp = 1.0,            -- 部件摆动幅度倍数
+    HDWingFlap = 0.9,           -- 翅膀部件跟着扇翅角度扇多少
     HDRoughness = 0.85,         -- 受光照材质的粗糙度（越大越哑光、越不发白）
     HDSpecular = 0.2,
     HDTextureSRGB = true,       -- 贴图按 sRGB 颜色读（颜色发白时就是这个不对）；"keep"＝不改游戏读进来的设置

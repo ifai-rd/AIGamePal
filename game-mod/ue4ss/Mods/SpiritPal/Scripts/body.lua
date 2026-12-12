@@ -162,6 +162,7 @@ end
 
 function Body:_build()
     self.lightScale = nil
+    self.hdPartCount = nil
     local material = firstMaterial()
     self.report.material = material and "ok" or "missing"
     local override = self.cfg.BodyMeshOverride
@@ -180,9 +181,13 @@ function Body:_build()
         end
     end
     if self.report.override ~= "ok" and self.skin and self.skin.hd and self.cfg.HDModel ~= false then
-        local okh, comp, note, textured = pcall(function() return require("hdmesh").build(self, self.skin, self.world, self.cfg) end)
+        local okh, comp, note, textured, hdParts = pcall(function() return require("hdmesh").build(self, self.skin, self.world, self.cfg) end)
         if okh and comp then
             self.parts[#self.parts + 1] = { def = { name = "hd", loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { 1, 1, 1 } }, comp = comp, hd = true }
+            for _, pt in ipairs(hdParts or {}) do
+                self.parts[#self.parts + 1] = { def = { name = "hd_" .. pt.role, loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { 1, 1, 1 } },
+                    comp = pt.comp, hdPart = pt.role, pivot = pt.pivot }
+            end
             self.report.hd = "ok"
             self.lightScale = self.cfg.HDLightScale or 0.15  -- 高清模型离自带的点光太近容易照白、染色，调弱
             self.report.skin = self.skin.id
@@ -361,15 +366,72 @@ function Body.hdMotion(t, w, hs, cfg)
     }, roll, pitch
 end
 
+-- 拆块动：每个部件绕自己的关节转（角度，度）。t：秒，w：扇翅角度，hs：说话挤压，flap 0~1：飞得多快
+-- 虚幻的转角：Pitch 绕左右轴（抬头为正）、Yaw 绕竖轴、Roll 绕前后轴（正值让右边 +Y 一侧往下）
+function Body.partMotion(role, t, w, hs, cfg)
+    cfg = cfg or {}
+    local amp = cfg.HDPartAmp or 1
+    local pi2 = 2 * math.pi
+    local flap = math.min(1, math.abs(w or 0) / 40)
+    local talk = hs and ((hs.Z or 1) - 1) or 0                  -- 说话挤压时为负
+    local kind, sideCh = role:match("^(%a+)_([lr])$")
+    kind = kind or role
+    local side = sideCh == "l" and -1 or 1                       -- 左边 -1，右边 +1
+    local p, y, r = 0, 0, 0
+    if kind == "wing" then
+        r = side * (w or 0) * (cfg.HDWingFlap or 0.9)            -- 和方块版翅膀一样扇
+    elseif kind == "arm" then
+        local ph = side > 0 and 0 or math.pi                      -- 两只手一前一后
+        p = math.sin(t * pi2 * 0.5 + ph) * (8 + 10 * flap)
+        r = -side * (4 + 3 * math.sin(t * pi2 * 0.31) + 10 * flap)   -- 微微张开，飞得快张得多
+    elseif kind == "leg" then
+        local ph = side > 0 and 0 or math.pi
+        p = math.sin(t * pi2 * 0.4 + ph) * (5 + 6 * flap)
+    elseif kind == "head" then
+        p = math.sin(t * pi2 * 0.25) * 3 - talk * 40              -- 说话时点头
+        r = math.sin(t * pi2 * 0.18 + 0.8) * 5
+        y = math.sin(t * pi2 * 0.11 + 2.1) * 6                    -- 偶尔左右看看
+    elseif kind == "skirt" then
+        r = math.sin(t * pi2 * 0.6 + 0.5) * 3
+        p = math.sin(t * pi2 * 0.45) * 2 - 4 * flap               -- 飞快时裙摆往后飘
+    elseif kind == "tail" then
+        y = math.sin(t * pi2 * 0.7) * 14
+        p = math.sin(t * pi2 * 0.35 + 1) * 4
+    elseif kind == "ear" then
+        r = side * (math.sin(t * pi2 * 0.3 + (side > 0 and 0 or 1.7)) * 5)
+    elseif kind == "hair" then
+        r = math.sin(t * pi2 * 0.4 + 1.2) * 3
+        p = -3 * flap
+    end
+    return { Pitch = p * amp, Yaw = y * amp, Roll = r * amp }
+end
+
 -- 每帧调用：翅膀角度、头部挤压
 function Body:applyTransforms(wing, headScale, glow, dt)
     self.hdTime = (self.hdTime or 0) + (dt or 1 / 60)
-    for _, p in ipairs(self.parts) do
+    self.hdFrame = (self.hdFrame or 0) + 1
+    if self.hdPartCount == nil then
+        local n = 0
+        for _, p in ipairs(self.parts) do if p.hdPart then n = n + 1 end end
+        self.hdPartCount = n
+    end
+    for pi_, p in ipairs(self.parts) do
         local d = p.def
         if p.hd then
             if U.valid(p.comp) and self.cfg.HDAnimate ~= false then
                 local h = Body.hdMotion(self.hdTime or 0, wing, headScale, self.cfg)
                 U.ok(p.comp, "K2_SetRelativeTransform", h, false, {}, true)   -- 每帧 1 次引擎调用
+            end
+            goto continue
+        end
+        if p.hdPart then
+            -- 部件多的时候隔一帧动一半（摆动很慢，看不出来），每帧引擎调用不会翻倍
+            if U.valid(p.comp) and self.cfg.HDAnimate ~= false then
+                p.slot = p.slot or (pi_ % 2)
+                if self.hdPartCount <= 2 or (self.hdFrame % 2) == p.slot then
+                    local rot = Body.partMotion(p.hdPart, self.hdTime or 0, wing, headScale, self.cfg)
+                    U.ok(p.comp, "K2_SetRelativeLocationAndRotation", p.pivot, rot, false, {}, true)
+                end
             end
             goto continue
         end
