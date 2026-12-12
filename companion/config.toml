@@ -79,8 +79,12 @@ base_url = "http://127.0.0.1:11434"
 keep_alive = "30m"
 # 默认 qwen3.5:4b：和游戏（4K 下约占 5.7GB 显存）一起跑最稳。显存 16GB 以上或开了 DLSS 可换 qwen3.5:9b（人设效果更好）
 model = "qwen3.5:4b"
-# 上下文长度，越大越占显存。陪聊 8192 足够
-num_ctx = 8192
+# 上下文长度，越大越占显存。陪聊 4096 够用（12GB 显卡上 8192 和游戏一起跑把显存撑爆过，12-12）
+num_ctx = 4096
+# 显存保护：问大模型前看一眼显卡还剩多少（MB）。低于 vram_image_min_mb 不带截图，低于 vram_min_mb 这句先不问。
+# 大模型抢不到显存会直接崩，还会把游戏一起带崩。填 0 关掉
+vram_image_min_mb = 1500
+vram_min_mb = 600
 temperature = 0.85
 # 对推理模型关闭思考，回答更快
 think = false

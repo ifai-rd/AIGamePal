@@ -879,6 +879,12 @@ class Brain:
                 else:
                     self._react(payload)
             except Exception as e:
+                from .llm import LowVRAM
+                if isinstance(e, LowVRAM):
+                    if kind == "user":   # 玩家问的不能一声不吭
+                        self.speaker.say(self._p("显卡这会儿太忙啦，{me}缓一下，你过几秒再问我~").replace(
+                            "{me}", self.persona.names["me"]), "neutral")
+                    continue
                 log.exception("处理失败")
                 if self.ui:
                     self.ui.status(f"出错了：{e}")

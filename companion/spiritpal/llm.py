@@ -11,6 +11,10 @@ import httpx
 log = logging.getLogger("spiritpal.llm")
 
 
+class LowVRAM(RuntimeError):
+    """显存太紧，这次先不问大模型（免得它分配失败崩掉、连带游戏一起崩）。"""
+
+
 @dataclass
 class Chunk:
     text: str = ""
@@ -29,10 +33,39 @@ class LLM:
         self.keep_alive = str(cfg.get("keep_alive", "30m"))
         self.think = bool(cfg.get("think", False))
         self.api_key = cfg.get("api_key", "")
-        self.num_ctx = int(cfg.get("num_ctx", 8192))
+        self.num_ctx = int(cfg.get("num_ctx", 4096))
         self.client = httpx.Client(timeout=httpx.Timeout(120, connect=5))
         self.tools_supported = True
         self._vision: bool | None = None
+        # 显存保护（只对本地 Ollama）：剩余显存低于这两个数（MB）时，不带截图 / 先不问。0 = 关
+        self.vram_image_min = int(cfg.get("vram_image_min_mb", 1500))
+        self.vram_min = int(cfg.get("vram_min_mb", 600))
+        self.vram_free = None   # 测试时可以换成假函数
+
+    def _vram_guard(self, messages: list[dict]) -> list[dict]:
+        if self.provider != "ollama" or not self.base.split("//")[-1].startswith(("127.0.0.1", "localhost")):
+            return messages
+        if not (self.vram_image_min or self.vram_min):
+            return messages
+        if self.vram_free is None:
+            from .vram import free_mb
+            self.vram_free = free_mb
+        free = self.vram_free()
+        if free is None:
+            return messages
+        if self.vram_min and free < self.vram_min:
+            log.warning("显存只剩 %d MB，这句先不问大模型（免得显存不够崩掉，连带游戏一起崩）", free)
+            raise LowVRAM(f"显存只剩 {free} MB")
+        if self.vram_image_min and free < self.vram_image_min and any(m.get("images") for m in messages):
+            log.info("显存只剩 %d MB，这次不带截图（看图要多占显存）", free)
+            out = []
+            for m in messages:
+                if m.get("images"):
+                    m = {k: v for k, v in m.items() if k != "images"}
+                    m["content"] = str(m.get("content", "")) + "\n（这次没看画面：显卡太忙了。别假装看到了画面，只按文字回答。）"
+                out.append(m)
+            return out
+        return messages
 
     def check(self) -> str | None:
         """返回 None 表示正常，否则返回给人看的错误说明。"""
@@ -87,6 +120,7 @@ class LLM:
         if tools and not self.tools_supported:
             tools = None
         temp = self.temperature if temperature is None else float(temperature)
+        messages = self._vram_guard(messages)
         try:
             if self.provider == "ollama":
                 yield from self._ollama(messages, tools, max_tokens, temp)
