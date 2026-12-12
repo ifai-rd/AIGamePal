@@ -68,6 +68,10 @@ class Speaker:
 
     def stop(self):
         """立刻闭嘴（按下说话键时打断自己）。"""
+        if log.isEnabledFor(logging.DEBUG):
+            import traceback
+            n = self._text_q.qsize() + self._audio_q.qsize() + (1 if self._synthing else 0)
+            log.debug("闭嘴：丢掉排队的 %d 句（%s）", n, " ← ".join(f.name for f in traceback.extract_stack(limit=5)[:-1][::-1]))
         self._gen += 1
         self._playing = self._synthing = None
         self.player.stop()
@@ -124,6 +128,7 @@ class Speaker:
             gen, text, emote, audio, rate = self._audio_q.get()
             try:
                 if gen != self._gen:
+                    log.debug("作废的句子不念（已合成）：%s", text)
                     continue
                 n = len(audio) if audio is not None else 0
                 dur = n / rate if n else max(1.8, len(text) * 0.2)
