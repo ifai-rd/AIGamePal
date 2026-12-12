@@ -77,7 +77,7 @@ def make_card(name: str, call: str, session: dict, memory: dict, line: str = "",
     d = ImageDraw.Draw(img)
     # 顶部朱砂笔触 + 大标题
     d.rectangle([0, 0, W, 10], fill=RED)
-    d.text((72, 70), "灵伴战报", font=_font(76), fill=BONE)
+    d.text((72, 70), "零伴战报", font=_font(76), fill=BONE)
     d.text((76, 170), time.strftime("%Y.%m.%d") + f" · {name} 记录", font=_font(30), fill=MUTED)
     # 她的形象
     if portrait is not None:
@@ -131,7 +131,7 @@ def make_card(name: str, call: str, session: dict, memory: dict, line: str = "",
     said = (line or f"{call}今天辛苦了。").strip()
     for i, ln in enumerate(_wrap(d, f"「{said}」", f, W - 220)[:3]):
         d.text((110, y + 26 + i * 48), ln, font=f, fill=BONE)
-    d.text((W - 72 - 420, H - 60), "灵伴 SpiritPal · 原创 AI 陪伴精灵", font=_font(24), fill=MUTED)
+    d.text((W - 72 - 420, H - 60), "零伴 SpiritPal · 原创 AI 陪伴精灵", font=_font(24), fill=MUTED)
 
     out = Path(out_dir) if out_dir else default_dir()
     out.mkdir(parents=True, exist_ok=True)

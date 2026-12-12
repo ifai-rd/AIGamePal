@@ -1,4 +1,4 @@
-"""SpiritPal 灵伴 · 桌面陪伴程序入口。
+"""SpiritPal 零伴 · 桌面陪伴程序入口。
 
 python -m spiritpal            正常启动（悬浮立绘 + 托盘 + 按键说话）
 python -m spiritpal --check    检查环境（Ollama、模型、麦克风、游戏目录）
@@ -563,7 +563,7 @@ def run_gui(cfg, persona):
         win.attach_menu(show_avatar_menu)
     tray = make_tray(qapp, persona, {}, on_show=fill_menu)
     apply_quick(cfg)
-    tray.showMessage("灵伴 SpiritPal", f"{persona.name}正在醒来…按住 {hk.get('push_to_talk')} 跟她说话")
+    tray.showMessage("零伴 SpiritPal", f"{persona.name}正在醒来…按住 {hk.get('push_to_talk')} 跟她说话")
 
     def stop_voice_server():
         # 托盘“退出”也要关掉自己拉起的语音服务（不全靠 atexit）
