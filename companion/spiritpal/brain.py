@@ -130,7 +130,15 @@ EVENT_RULES = {
     "title_earned": (9, 1.0, 0),
     "poke": (10, 1.0, 0),          # 按“现在说一句”键
     "ambient": (1, 1.0, 0),        # 太久没说话，主动找个话题（不是游戏发的，brain 自己发）
+    "story_done": (8, 1.0, 30),    # 看完一段剧情过场（brain 自己按过场时长判断）
+    "item_got": (7, 1.0, 20),      # 拿到关键道具（等 mod 能认出来再发）
+    "elite_down": (8, 1.0, 30),    # 打倒精英怪（等 mod 能认出来再发）
 }
+# “有事才说”模式（默认）：只在这些时刻主动开口，不定时找话、不发呆搭话、不对每一刀都评论（站长：太吵，说的还不相关）
+MOMENT_EVENTS = {"boss_appeared", "boss_gone", "player_died", "story_done", "item_got", "elite_down", "map_changed",
+                 "title_earned", "session_start", "session_end", "long_session", "critical_hp", "need_heal", "poke"}
+# 过场至少这么长才算“看完一段剧情”（短的镜头切换、开门动画不算）
+STORY_MIN_SECONDS = 12
 # 台词记录里写的事件名（给剪视频的人看）
 EVENT_NAMES = {
     "player_died": "死亡", "boss_appeared": "遇到Boss", "boss_gone": "Boss血条消失", "player_respawned": "复活",
@@ -139,6 +147,7 @@ EVENT_NAMES = {
     "map_changed": "换地图", "idle_long": "发呆", "combat_start": "开打", "combat_end": "打完",
     "session_start": "打招呼", "session_end": "今日小结", "long_session": "休息提醒", "title_earned": "封称号",
     "poke": "快捷键", "user": "聊天", "look": "看一眼", "ambient": "找话题",
+    "story_done": "看完剧情", "item_got": "拿到道具", "elite_down": "打倒精英",
 }
 
 # 人设文件里没写的事件用这里的默认提示（{call} 换成对玩家的称呼）
@@ -147,6 +156,9 @@ DEFAULT_EVENTS = {
                "只聊刚发生的事、档案里有的事，或者跟他闲聊；别编游戏设定（不要说“听说……”），别重复刚才说过的，也别说“我好久没说话了”。",
     "poke": "{call}按了快捷键，要你现在马上说一句。现在没发生什么特别的事，别编刚发生了什么；"
             "就看【游戏实时状态】（血量、在不在打架、在打哪个 Boss）和【Boss 挑战档案】，挑一点吐槽或者夸一句。",
+    "item_got": "{call}刚拿到了关键道具「{item}」。说一句跟这个道具有关的话：名字里看得出什么就说什么，"
+                "不知道它有什么用就别编用途和来历。",
+    "elite_down": "{call}刚打倒了一个厉害的敌人「{name}」。针对这一仗说一句：夸他、或者损一句他打得狼狈，别扯别的。",
     "title_earned": "你刚给{call}封了个江湖称号「{title}」，因为{why}。用你的风格郑重其事地宣布，一两句话，要好笑。",
 }
 
@@ -313,6 +325,11 @@ class Brain:
         """按“看一眼”键：截图让她看看现在的画面。"""
         self.user_said(text or "你看看我现在这个画面，说说你的看法。", look=True)
 
+    def moments(self) -> bool:
+        """“有事才说”模式：默认开；导演模式（拍视频要她多说）或 [banter] mode = "chatty" 时是原来的话多模式。"""
+        mode = str(((getattr(self, "cfg", None) or {}).get("banter") or {}).get("mode", "moments") or "moments")
+        return mode != "chatty" and not getattr(self, "director", False)
+
     def _apply_director(self, b: dict):
         """导演模式（拍视频用）：话最多、间隔最短、所有提醒都开，每句话带时间记进“台词记录”，剪辑时好找。"""
         self.director = bool(b.get("director", False))
@@ -366,6 +383,8 @@ class Brain:
 
     def _maybe_ambient(self) -> bool:
         """太久没说话（在游戏里、不在说话、不在打 Boss），主动找个话题。录视频时最怕她一直不吭声。"""
+        if self.moments():
+            return False  # 有事才说：不定时找话题
         if not (self.banter_on and self.quiet_seconds > 0) or self.speaker.busy or self.paused():
             return False
         now = time.time()
@@ -400,6 +419,76 @@ class Brain:
         self._ambient_streak += 1
         self._react({"type": "ambient", "topic": topic, "fighting": fighting, **self._ambient_ctx(now)})
         return True
+
+    def _is_moment(self, kind: str, ev: dict) -> bool:
+        if kind not in MOMENT_EVENTS:
+            return False
+        if kind == "boss_gone":
+            return bool(ev.get("likelyDefeated"))  # 打赢了才说；跑出范围、血条闪没不说
+        if kind == "map_changed":
+            seen = self.__dict__.setdefault("_maps_seen", set())
+            m = ev.get("map") or ""
+            if m in seen:
+                return False  # 这局来过的地方，来回跑不用每次都说
+            seen.add(m)
+        return True
+
+    def _watch_story(self) -> None:
+        """看完一段剧情过场后说一句跟剧情有关的话。过场里每 5 秒截一张图（只留最后两张），结束后让模型看着最后的画面说。
+        截图只在本机，不上传。没开看图或模型看不了图：不说（宁可不说，也不说跟剧情无关的胡话）。"""
+        now = time.time()
+        d = self.__dict__
+        s = self.link.state() if getattr(self, "link", None) else {}
+        cut = self.in_cutscene() and s.get("hiddenReason") != "paused"   # 按 ESC 暂停不是剧情
+        if cut:
+            if not d.get("_story_t0"):
+                d["_story_t0"], d["_story_imgs"], d["_story_shot"] = now, [], 0.0
+            d["_story_last"] = now
+            if now - d["_story_t0"] > 2 and now - d["_story_shot"] > 5 and self._story_can_see():
+                d["_story_shot"] = now
+                from .vision import grab_screen
+                img, _why = grab_screen(int((self.cfg.get("vision", {}) or {}).get("max_side", 1024)))
+                if img:
+                    d["_story_imgs"] = (d["_story_imgs"] + [img])[-2:]
+            return
+        t0 = d.get("_story_t0")
+        if not t0 or now - d.get("_story_last", now) < 2:
+            return  # 过场中间闪一下回到游戏画面（2 秒内）不算结束
+        dur = d["_story_last"] - t0
+        imgs = d.get("_story_imgs") or []
+        d["_story_t0"], d["_story_imgs"] = None, []
+        if dur >= STORY_MIN_SECONDS:
+            self.game_event({"type": "story_done", "seconds": int(dur), "_img": imgs[-1] if imgs else None})
+
+    def _story_can_see(self) -> bool:
+        vc = self.cfg.get("vision", {}) or {}
+        if not (self.llm_on and vc.get("enabled", True) and vc.get("story", True)):
+            return False
+        try:
+            return bool(self.llm.can_see())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _react_story(self, ev: dict, cancel_id: int) -> None:
+        img = ev.get("_img")
+        if not img or not self.llm_on:
+            log.info("看完一段剧情（%s 秒），没截到画面，不说：免得说跟剧情无关的话", ev.get("seconds"))
+            return
+        call = self.persona.names["call"]
+        desc = (f"[游戏事件，不是玩家说的话] {call}刚看完一段大约 {ev.get('seconds')} 秒的剧情过场，图是过场快结束时的画面。"
+                "只根据画面里看得到的人物、场景、字幕，说一句感想或吐槽（三十字以内）。"
+                "画面里没有的人名、情节、来历一律不编；看不清就只说画面里看得到的东西。")
+        msgs = [{"role": "system", "content": self._system()}, *list(self.history)[-2:],
+                {"role": "user", "content": desc + self._style_rules()}]
+        msgs = self.llm.with_image(msgs, img, self.llm.provider)
+        try:
+            answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=120), cancel_id, "event")
+        except Exception as e:  # noqa: BLE001
+            log.warning("看完剧情想说一句，大模型没响应：%s", e)
+            return
+        if answer:
+            self.history.append({"role": "assistant", "content": "（看完剧情）" + answer})
+            self._remember_line(answer)
 
     def _ambient_ctx(self, now: float) -> dict:
         """找话题 / 快捷键时给模型的“最近发生了什么”，以及最近聊过的主题（别再说）。"""
@@ -451,6 +540,9 @@ class Brain:
         if kind not in ALWAYS_EVENTS and self.in_cutscene():
             log.debug("事件 %s 不说：在过场动画或暂停", kind)
             return
+        if self.moments() and not self._is_moment(kind, ev):
+            log.debug("事件 %s 不说：有事才说模式，这不算大事", kind)
+            return
         rule = EVENT_RULES.get(kind)
         if not rule or not self.banter_on:
             log.debug("事件 %s 不说：%s", kind, "没有规则" if not rule else "主动吐槽关了")
@@ -463,6 +555,8 @@ class Brain:
         if kind in URGENT_EVENTS and self._quick_line(ev):
             return
         prio, prob, cooldown = rule
+        if self.moments():
+            prob = 1.0  # 有事才说：剩下的都是大事，不再随机抽（话多少调低后 Boss 出场都常常不说）
         now = time.time()
         if now - self._last_event.get(kind, 0) < cooldown:
             log.debug("事件 %s 不说：冷却中", kind)
@@ -610,6 +704,7 @@ class Brain:
                 _, _, (kind, payload) = self._jobs.get(timeout=3)
             except queue.Empty:
                 try:
+                    self._watch_story()
                     if self._maybe_ambient():
                         continue
                     self._fill_pool()
@@ -989,6 +1084,9 @@ class Brain:
             self._ended = True
         elif kind == "session_start":
             self._ended = False
+        if kind == "story_done":
+            self._react_story(ev, cancel_id)
+            return
         prompts = self.persona.get("events", default={}) or {}
         tmpl = self._p(prompts.get(kind) or DEFAULT_EVENTS.get(kind, ""))
         greet = self.greeting_text() if kind == "session_start" else ""

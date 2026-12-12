@@ -83,7 +83,8 @@ def script(minutes: int):
     return ev
 
 
-def run(minutes=10, director=False, quiet=None, chattiness=None, verbose=False, cutscene=False, no_events=False):
+def run(minutes=10, director=False, quiet=None, chattiness=None, verbose=False, cutscene=False, no_events=False,
+        mode="chatty"):
     brain_mod.time = CLOCK
     spoken = []
 
@@ -97,6 +98,7 @@ def run(minutes=10, director=False, quiet=None, chattiness=None, verbose=False, 
 
     cfg = load_config()
     cfg["banter"]["director"] = director
+    cfg["banter"]["mode"] = mode   # 默认按“话多”模拟（老测试测的是它）；mode="moments" 模拟有事才说
     if quiet is not None:
         cfg["banter"]["quiet_seconds"] = quiet
     if chattiness is not None:

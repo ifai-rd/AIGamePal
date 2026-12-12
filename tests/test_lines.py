@@ -44,6 +44,7 @@ def make_brain(llm, in_game=False):
         def status(self, t): pass
         def user_text(self, t): pass
     cfg = load_config()
+    cfg["banter"]["mode"] = "chatty"   # 这里测的是话多模式下的事件和找话题
     link = FakeLink(in_game)
     sp = Speaker(NoTTS(), FakePlayer(), link, UI())
     b = Brain(cfg, load_persona("ayin"), llm, None, link, sp, pathlib.Path(tempfile.mkdtemp()), UI())
@@ -139,7 +140,7 @@ def test_line_pool():
     assert len(llm.calls) == n, "备好的台词不用再问 AI"
     assert spoken == ["这一跤摔得有排面。"], spoken
     # 换角色 / 改性格后，旧的备用台词作废
-    b.reload(load_config(), load_persona("ayin"))
+    b.reload({**load_config(), "banter": {**load_config()["banter"], "mode": "chatty"}}, load_persona("ayin"))
     assert b.pool == {}
     # 打架时不备（显卡留给游戏）
     b.pool.clear(); b._pool_next = 0; n = len(llm.calls)
