@@ -280,9 +280,9 @@ def test_talk_shot_is_reference_only():
     """站长：按的这一次对话，就给这一次的截图，不要给上次的。截图跟着这一句走，按下说话键那一刻截。"""
     import spiritpal.vision as vision
     b, link, sent = _sim_brain(can_see=True, no_worker=True)
-    old = vision.grab_screen_with_thumb
+    old = vision.grab_screen
     shots = iter(["SHOT1", "SHOT2", "SHOT3", "SHOT4"])
-    vision.grab_screen_with_thumb = lambda side=1024: (next(shots), "ok", None)
+    vision.grab_screen = lambda side=1024: (next(shots), "ok")
     try:
         # 连着说两句：按键截 SHOT1 → 说第一句；按键截 SHOT2 → 说第二句。两句还在排队
         b.talk_key_down(); b.user_said("你少说两句吧")
@@ -309,7 +309,7 @@ def test_talk_shot_is_reference_only():
         b.cfg["vision"]["on_talk"] = False
         assert b._talk_shot_now() is None
     finally:
-        vision.grab_screen_with_thumb = old
+        vision.grab_screen = old
 
 
 if __name__ == "__main__":
