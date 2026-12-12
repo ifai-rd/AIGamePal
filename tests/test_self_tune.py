@@ -122,7 +122,46 @@ def test_events_never_change_settings():
     assert saved == []
 
 
+def test_promise_without_tag_gets_confirmed():
+    # 第一次只嘴上答应；程序再问一次，她给出标记
+    b, llm, spoken = make(["【平静】好好好，本萤这就收一收。", "【设置 暂停说话=15】"])
+    b.user_said("好吵啊")
+    settle(b)
+    assert b.paused(), "嘴上答应了就得真做"
+    assert len(llm.msgs) == 2 and "只输出对应的设置标记" in llm.msgs[1][-1]["content"]
+    assert all("设置" not in t for t in spoken)
+    # 没答应什么的普通回答不会多问一次
+    b2, llm2, _ = make(["【开心】这个 Boss 先闪红光再打。"])
+    b2.user_said("这个 Boss 怎么打")
+    settle(b2)
+    assert len(llm2.msgs) == 1
+
+
+def test_lower_chattiness_really_lengthens_gaps():
+    b, *_ = make([])
+    b.quiet_seconds, b.chattiness = 35, 0.8
+    now = time.time()
+    b._last_spoke = b._last_ambient = b._user_last = now - 40
+    b._ambient_streak = 0
+    b.chattiness = 0.3
+    b._last_spoke = b._last_ambient = b._user_last = now - 40
+    assert b._maybe_ambient() is False, "话多少降到 0.3 后，40 秒不该再找话"
+
+
+def test_user_speaking_drops_queued_chatter():
+    b, llm, spoken = make([])
+    b._push(5, ("event", {"type": "ambient"}))
+    b._push(5, ("event", {"type": "map_changed", "map": "X", "from": "Y"}))
+    b._drop_chatter()
+    assert all(j[2][0] in ("user", "look") for j in list(b._jobs.queue))
+    from spiritpal.brain import ACTION_RE
+    assert ACTION_RE.sub("", "（压低声音凑近）大侠，小心后面。") == "大侠，小心后面。"
+
+
 if __name__ == "__main__":
+    test_promise_without_tag_gets_confirmed()
+    test_lower_chattiness_really_lengthens_gaps()
+    test_user_speaking_drops_queued_chatter()
     test_extract_and_clamp()
     test_model_decides_and_it_really_happens()
     test_chattiness_saved_and_synced()

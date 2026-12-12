@@ -49,6 +49,7 @@ GUIDE_WORDS = re.compile(r"攻略|怎么打|怎么过|打不过|打不赢|卡关
 STRAY_TAG_RE = re.compile(r"【[^】]{1,8}】|\[[^\]]{1,8}\]")
 # 一句“完整的话”至少这么多字；“哎哟喂？”这种短感叹不算数
 FULL_SENTENCE_CHARS = 6
+ACTION_RE = re.compile(r"（[^（）0-9]{1,24}）|\([^()0-9]{1,24}\)|\*[^*]{1,24}\*")
 MAX_SENTENCES = {"nofound": 2, "chat": 2, "guide": 3, "event": 1, "look_fight": 1, "look": 2}   # 攻略实测四五句要说十几秒，太长
 NOFOUND_OK = re.compile(r"没(?:查|找|搜|翻)到|查不到|找不到|不知道|不清楚|没写|没记|没有记载|没资料|没有资料|没这|B ?站|搜|攻略站|论坛|问问")
 NOFOUND_ADVICE = re.compile(r"不过|但是|但|一般|通常|记得|要看|可以先|试试|建议|技巧|躲|闪|格挡|弹反|出刀")
@@ -313,9 +314,26 @@ class Brain:
                     total_deaths=self.memory.data.get("total_deaths", 0)).strip()
 
     # ------------------------------------------------------------ 外部调用
+    def _drop_chatter(self):
+        """玩家一开口：排队的闲话、正在想的闲话都不要了（#41 实测：玩家刚开口，她先冒一句不相干的，4 秒后才回）。"""
+        kept = []
+        try:
+            while True:
+                job = self._jobs.get_nowait()
+                if job[2][0] in ("user", "look"):
+                    kept.append(job)
+        except queue.Empty:
+            pass
+        for job in kept:
+            self._jobs.put(job)
+        if self._cur_kind and not getattr(self, "_answering", False):
+            self._cancel += 1          # 正在想 / 正在说的是闲话或事件吐槽：作废
+            self.speaker.stop()
+
     def user_said(self, text: str, emotion: str | None = None, look: bool = False):
         self._user_last = time.time()
         self._ambient_streak = 0
+        self._drop_chatter()
         payload = f"{text}\n（语音里听得出玩家的语气：{emotion}）" if emotion else text
         self._push(0, ("look" if look else "user", payload))
 
@@ -380,7 +398,9 @@ class Brain:
             return False
         now = time.time()
         # 连着 3 句没人理就把间隔翻倍（15 → 30 → 60，最多 90 秒）；有事件或玩家说话就恢复。实玩一小时找话题 99 句，太吵
-        quiet = self.quiet_seconds * (2 ** max(0, self._ambient_streak - 2))
+        # 话多少也管间隔：0.8 是原样，调到 0.3 间隔翻倍，0 是 2.6 倍（#41 实测：只降话多少，间隔还是 37 秒一句）
+        quiet = self.quiet_seconds * min(3.0, max(0.6, 1 + 2 * (0.8 - self.chattiness)))
+        quiet *= 2 ** max(0, self._ambient_streak - 2)
         # 导演模式（录视频）最多停 45 秒：回放里 90 秒不说话太长
         quiet = min(quiet, max(45 if self.director else 90, self.quiet_seconds))
         if now - max(self._last_spoke, self._user_last, self._last_ambient) < quiet:
@@ -716,6 +736,23 @@ class Brain:
                 pass
         return cur
 
+    def _confirm_setting(self, said: str) -> list:
+        """她答应了改说话方式（“这就收一收”）却没打标记：小模型常这样。再问她一次，只要标记。"""
+        msgs = [{"role": "system", "content": self_tune.describe(self._tune_now())},
+                {"role": "user", "content": f"玩家说：「{self._last_user_text}」\n你回答：「{said}」\n"
+                                            "你答应了的事要真的做到。现在只输出对应的设置标记（可以多个），不用说别的话；"
+                                            "如果你其实没答应改什么，就只输出【设置 无】。"}]
+        try:
+            out = "".join(c.text or "" for c in self.llm.stream(msgs, None, max_tokens=60, temperature=0.2))
+        except TypeError:
+            out = "".join(c.text or "" for c in self.llm.stream(msgs, None))
+        except Exception as e:  # noqa: BLE001
+            log.warning("确认设置失败：%s", e)
+            return []
+        changes = self_tune.extract(out)[1]
+        log.info("她答应了却没打标记，再确认一次：%s → %s", said[:30], changes or "不调")
+        return changes
+
     def _apply_setting(self, name: str, value, minutes):
         old = self._tune_now().get(name)
         if name == "暂停说话":
@@ -749,6 +786,7 @@ class Brain:
     def _say_limited(self, sent: str, emote, state: dict) -> bool:
         """送一句去说，按句数上限截断。返回 False 表示已到上限，后面的不要了。"""
         sent = self_tune.TAG_RE.sub("", sent)
+        sent = ACTION_RE.sub("", sent)   # “（压低声音凑近）”这种动作描写不念
         sent = STRAY_TAG_RE.sub("", sent).strip()
         if not sent:
             return True
@@ -828,7 +866,10 @@ class Brain:
         self._last_spoke = time.time()
         said = "".join(state["said"]).strip()
         if cancel_id == self._cancel and mode == "chat":   # 只认回答玩家闲聊时的设置标记
-            for name, value, minutes in self_tune.extract(full)[1]:
+            changes = self_tune.extract(full)[1]
+            if not changes and self_tune.PROMISE_RE.search(said):
+                changes = self._confirm_setting(said)   # 嘴上答应了却没打标记：让她再确认一次该调什么
+            for name, value, minutes in changes:
                 self._apply_setting(name, value, minutes)
         self._log_line(said)
         return said
