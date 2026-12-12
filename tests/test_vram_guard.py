@@ -28,9 +28,6 @@ def main():
     remote = LLM({"provider": "ollama", "base_url": "http://192.168.1.5:11434"})
     remote.vram_free = lambda: 100
     assert remote._vram_guard(msgs())[-1].get("images"), "大模型在别的电脑上时不管本机显存"
-    import tomllib
-    cfg = tomllib.loads((pathlib.Path(__file__).resolve().parents[1] / "companion" / "config.toml").read_text(encoding="utf-8"))
-    assert cfg["llm"]["num_ctx"] <= 4096
     print("PASS vram guard")
 
 

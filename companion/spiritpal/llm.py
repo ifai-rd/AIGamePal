@@ -33,7 +33,7 @@ class LLM:
         self.keep_alive = str(cfg.get("keep_alive", "30m"))
         self.think = bool(cfg.get("think", False))
         self.api_key = cfg.get("api_key", "")
-        self.num_ctx = int(cfg.get("num_ctx", 4096))
+        self.num_ctx = int(cfg.get("num_ctx", 8192))
         self.client = httpx.Client(timeout=httpx.Timeout(120, connect=5))
         self.tools_supported = True
         self._vision: bool | None = None
