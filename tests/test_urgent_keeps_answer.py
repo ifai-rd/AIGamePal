@@ -95,7 +95,41 @@ def test_low_hp_does_not_swallow_answer():
     assert "完全有机会。" in text, f"回答后半段被扔了：{spoken}"
 
 
+def test_alert_after_answer_generated_but_still_speaking():
+    # #39 PC 日志：真模型 0.14 秒就把 3 句都送进 speaker，回答“想完”了但还在念；这时残血提醒不能清空队列
+    spoken = []
+
+    class UI:
+        def subtitle(self, t, s): spoken.append(t)
+        def speaking(self, on): pass
+        def status(self, t): pass
+        def user_text(self, t): pass
+
+    class FastLLM(LLM):
+        def stream(self, msgs, tools=None, max_tokens=0, temperature=None):
+            yield Chunk(text="【平静】这局你才死一次，之前不算。按记录你是摔死的。再问本喵就去蹭鱼干了。", done=True)
+    sp = Speaker(SlowTTS(), Player(), Link(), UI())
+    b = Brain(load_config(), load_persona("ayin"), FastLLM(), None, Link(), sp, pathlib.Path(tempfile.mkdtemp()), UI())
+    b.line_pool = False
+    b.cfg["banter"]["acks"] = False
+    b.quick_urgent = True
+    b.persona.data.setdefault("quick_lines", {})["critical_hp"] = ["【激动】喝药喝药！"]
+    b.user_said("我上次怎么死的？")
+    t0 = time.time()
+    while not spoken and time.time() - t0 < 3:
+        time.sleep(0.02)
+    time.sleep(0.1)
+    assert not b._answering                  # 回答已经想完了，只是还在念
+    b.game_event({"type": "critical_hp", "hp": 50, "max": 1000, "combat": True})
+    t0 = time.time()
+    while sp.busy and time.time() - t0 < 6:
+        time.sleep(0.05)
+    text = "".join(spoken)
+    assert "喝药喝药！" in text and "按记录你是摔死的。" in text, spoken
+
+
 if __name__ == "__main__":
+    test_alert_after_answer_generated_but_still_speaking()
     test_speaker_urgent_keeps_rest()
     test_low_hp_does_not_swallow_answer()
     print("test_urgent_keeps_answer OK")
