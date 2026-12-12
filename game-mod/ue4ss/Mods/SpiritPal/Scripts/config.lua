@@ -60,13 +60,16 @@ return {
         "/Script/Engine.GameplayStatics:SpawnDialogueAtLocation",
         "/Script/Engine.GameplayStatics:SpawnDialogueAttached",
     },
-    DialogueAkHooks = {         -- Wwise 播声音的函数（游戏没用 Wwise 就挂不上，不影响）
+    -- Wwise 播声音的函数。默认关：#48 打 Boss 时游戏崩溃（UE4SS 里读 0x18），嫌疑最大的就是挂了这个——
+    -- 打架时每秒几十上百个音效都要进 Lua。要试的话改成 true，先在不打架的地方试，确认不崩再说
+    DialogueAkEnabled = false,
+    DialogueAkHooks = {
         "/Script/AkAudio.AkGameplayStatics:PostEvent",
         "/Script/AkAudio.AkComponent:PostAkEvent",
     },
     DialogueAkPatterns = { "^vo_", "_vo_", "^vo%-", "vox", "dialog", "conversation", "subtitle", "^dlg", "_dlg" },
     DialogueAkExclude = { "attack", "hit", "pain", "grunt", "effort", "breath", "death", "jump", "dodge", "footstep" },
-    DialogueDebug = true,       -- 把见到的声音事件名写进日志（最多 200 个），方便在游戏电脑上调上面的关键词
+    DialogueDebug = false,      -- 把见到的声音事件名写进日志（最多 200 个），方便在游戏电脑上调上面的关键词（只在 DialogueAkEnabled 时有用）
 
     ---------------------------------------------------------------- 动画
     BobHz = 0.55, BobAmplitude = 7,
