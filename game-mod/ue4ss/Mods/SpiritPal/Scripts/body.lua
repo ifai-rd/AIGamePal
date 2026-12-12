@@ -161,6 +161,7 @@ function Body:spawn(world, player)
 end
 
 function Body:_build()
+    self.lightScale = nil
     local material = firstMaterial()
     self.report.material = material and "ok" or "missing"
     local override = self.cfg.BodyMeshOverride
@@ -183,6 +184,7 @@ function Body:_build()
         if okh and comp then
             self.parts[#self.parts + 1] = { def = { name = "hd", loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { 1, 1, 1 } }, comp = comp, hd = true }
             self.report.hd = "ok"
+            self.lightScale = self.cfg.HDLightScale or 0.4   -- 高清模型离自带的点光太近容易照白，调弱
             self.report.skin = self.skin.id
             U.log("高清模型 " .. tostring(self.skin.id) .. "：" .. tostring(note))
         else
@@ -220,7 +222,7 @@ function Body:_build()
         local light = self:_addComponent("/Script/Engine.PointLightComponent")
         if light then
             U.ok(light, "SetMobility", 2)
-            U.ok(light, "SetIntensity", self.cfg.LightIntensity)
+            U.ok(light, "SetIntensity", self.cfg.LightIntensity * (self.lightScale or 1))
             local c = self.cfg.LightColor
             U.ok(light, "SetLightColor", { R = c.R / 255, G = c.G / 255, B = c.B / 255, A = 1 }, true)
             U.ok(light, "SetAttenuationRadius", self.cfg.LightRadius)
@@ -407,7 +409,7 @@ function Body:applyTransforms(wing, headScale, glow)
         ::continue::
     end
     if glow and U.valid(self.light) then
-        U.ok(self.light, "SetIntensity", (self.cfg.LightIntensity or 0) * (0.55 + glow * 0.6))
+        U.ok(self.light, "SetIntensity", (self.cfg.LightIntensity or 0) * (self.lightScale or 1) * (0.55 + glow * 0.6))
     end
 end
 
