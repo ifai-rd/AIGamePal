@@ -70,7 +70,9 @@ def test_consent_required():
             raise RuntimeError("服务没开")
     import httpx
     real = httpx.Client
+    real_alive = ttsmod.GptSovitsTTS._alive
     httpx.Client = lambda **k: C()
+    ttsmod.GptSovitsTTS._alive = lambda self: True   # 假装服务开着（现在按端口判断）
     try:
         t = ttsmod.GptSovitsTTS({"base_gpt_weights": "g.ckpt", "base_sovits_weights": "s.pth", "quiet_hours": "",
                                  "gpt_weights": "role.ckpt", "sovits_weights": "role.pth"}, v)
@@ -85,6 +87,7 @@ def test_consent_required():
         assert sw == [("set_gpt_weights", "role.ckpt"), ("set_sovits_weights", "role.pth")], sw   # 角色：切角色权重
     finally:
         httpx.Client = real
+        ttsmod.GptSovitsTTS._alive = real_alive
 
 
 def test_quiet_hours():
