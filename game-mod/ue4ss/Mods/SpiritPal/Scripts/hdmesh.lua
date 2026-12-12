@@ -253,7 +253,9 @@ function M.build(body, skin, world, cfg)
     for i, sec in ipairs(mesh.sections) do
         local idx = i - 1
         local ok, e = pcall(function()
-            comp:CreateMeshSection_LinearColor(idx, sec.verts, sec.tris, sec.normals, sec.uvs, {}, {}, {}, {}, {}, false, false)
+            -- 贴图坐标四个通道都填同一份：有的游戏材质从第 2、3 套坐标取底色，空着就会整只一个颜色（12-12 实机纯白）
+            local extra = cfg.HDAllUVChannels ~= false and sec.uvs or {}
+            comp:CreateMeshSection_LinearColor(idx, sec.verts, sec.tris, sec.normals, sec.uvs, extra, extra, extra, {}, {}, false, false)
         end)
         if not ok then
             U.ok(comp, "K2_DestroyComponent", comp)
