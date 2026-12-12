@@ -12,12 +12,81 @@ local M = {}
 M.MAX_TRIS = 60000
 M.MAX_SECTIONS = 8
 
--- 能贴图片的引擎材质：{ 路径, 贴图参数名 }。按顺序试，第一个真把贴图挂上的就用它。
-M.MATERIALS = {
-    { "/Paper2D/DefaultLitSpriteMaterial.DefaultLitSpriteMaterial", "SpriteTexture" },    -- 受光照，有明暗
-    { "/Engine/EngineMaterials/Widget3DPassThrough.Widget3DPassThrough", "SlateUI" },      -- 不受光照，颜色原样
+-- 能贴图片的材质，按顺序试，第一个真把贴图挂上的就用它：
+--   1. 受光照的（有明暗，和游戏场景融在一起）：Paper2D 的精灵材质（游戏没带 Paper2D 就没有），再在游戏自己已加载的材质里找
+--      “不透明 / 遮罩、受光照、有一个底色贴图参数”的通用材质；
+--   2. 都没有才用不受光照的 Widget3DPassThrough（颜色原样，但在亮处会显得发白，12-12 实机就是这样）。
+M.LIT = {
+    { "/Paper2D/DefaultLitSpriteMaterial.DefaultLitSpriteMaterial", "SpriteTexture" },
+}
+M.UNLIT = {
+    { "/Engine/EngineMaterials/Widget3DPassThrough.Widget3DPassThrough", "SlateUI" },
     { "/Paper2D/MaskedUnlitSpriteMaterial.MaskedUnlitSpriteMaterial", "SpriteTexture" },
 }
+-- 游戏材质里“底色贴图”参数常见的名字（只试这些，免得把颜色贴进法线、粗糙度之类的参数）
+M.BASE_PARAMS = { "BaseColor", "Base Color", "BaseColorTexture", "BaseColorMap", "BaseColor_Texture", "Albedo",
+    "AlbedoTexture", "Diffuse", "DiffuseTexture", "DiffuseMap", "Base_Color", "BaseTexture", "Tex_BaseColor",
+    "T_BaseColor", "ColorTexture", "MainTex", "Texture" }
+-- 名字里有这些的材质不用（地形、植被、水、头发眼睛、贴花、界面、后处理之类要特殊网格或会很怪）
+M.SKIP_WORDS = { "landscape", "terrain", "foliage", "grass", "tree", "water", "ocean", "sky", "cloud", "hair", "eye",
+    "decal", "ui", "widget", "hud", "post", "pp_", "font", "text", "particle", "fx", "niagara", "cascade", "volume",
+    "fog", "glass", "translucent", "skin", "debug", "editor", "preview", "wireframe" }
+M.MAX_SCAN = 400       -- 最多看多少个已加载的材质
+M.MAX_TRY = 30         -- 最多真去试多少个
+
+local function lower(s) return type(s) == "string" and s:lower() or "" end
+
+local function skipName(name)
+    local n = lower(name)
+    for _, w in ipairs(M.SKIP_WORDS) do
+        if n:find(w, 1, true) then return true end
+    end
+    return false
+end
+
+-- 在游戏已加载的材质里挑候选：表面材质、不透明或遮罩、默认受光照模型；名字像“通用 / 母材质”的排前面
+function M.scanLit()
+    if M._scanned then return M._scanned end
+    local out = {}
+    M._scanned = out
+    if type(FindAllOf) ~= "function" then return out end
+    local ok, all = pcall(FindAllOf, "Material")
+    if not ok or type(all) ~= "table" then return out end
+    local scored = {}
+    for i, m in ipairs(all) do
+        if i > M.MAX_SCAN then break end
+        if U.valid(m) then
+            local path = U.str(U.call(m, "GetFullName")) or ""
+            local domain = tonumber(U.field(m, "MaterialDomain")) or 0
+            local blend = tonumber(U.field(m, "BlendMode")) or 0
+            local shading = tonumber(U.field(m, "ShadingModel"))
+            if domain == 0 and (blend == 0 or blend == 1) and (shading == nil or shading == 1)
+                and path:find("/Game/", 1, true) and not skipName(path) then
+                local n = lower(path)
+                local score = 0
+                for _, w in ipairs({ "master", "base", "standard", "std", "prop", "general", "common", "opaque", "simple", "default" }) do
+                    if n:find(w, 1, true) then score = score + 1 end
+                end
+                scored[#scored + 1] = { m = m, path = path, score = score }
+            end
+        end
+    end
+    table.sort(scored, function(a, b) if a.score ~= b.score then return a.score > b.score end return a.path < b.path end)
+    for i = 1, math.min(#scored, M.MAX_TRY) do out[#out + 1] = scored[i] end
+    return out
+end
+
+-- 试着把贴图挂到某个材质的某个参数上：成功返回动态材质
+local function tryParent(comp, index, parent, params, tex)
+    local mid = U.call(comp, "CreateDynamicMaterialInstance", index, parent, FName("None"))
+    if not U.valid(mid) then return nil end
+    for _, p in ipairs(params) do
+        U.ok(mid, "SetTextureParameterValue", FName(p), tex)
+        local got = U.call(mid, "K2_GetTextureParameterValue", FName(p))
+        if U.valid(got) and (U.addr(got) == nil or U.addr(got) == U.addr(tex)) then return mid, p end
+    end
+    return nil
+end
 
 -- 读 .spm。返回 { sections = { { tex = 文件名, verts = {...}, normals = {...}, uvs = {...}, tris = {...} } }, tris = 总数 }
 -- 出错返回 nil, 原因。纯 Lua，测试里可以直接跑。
@@ -82,22 +151,39 @@ local function safeFile(name)
     return type(name) == "string" and name ~= "" and #name <= 200 and not name:find("[/\\:]") and not name:find("%.%.")
 end
 
--- 给一段网格找一个能贴图的材质，返回 动态材质, 材质名
+-- 给一段网格找一个能贴图的材质，返回 动态材质, 材质名, 是否受光照。找到的组合记下来，后面几段和下次生成直接用
 local function texturedMaterial(comp, index, tex, cfg)
-    local list = M.MATERIALS
     if type(cfg.HDMaterial) == "string" and cfg.HDMaterial ~= "" and cfg.HDMaterial ~= "auto" then
-        list = { { cfg.HDMaterial, cfg.HDMaterialParam or "Texture" } }
+        local parent = U.load(cfg.HDMaterial)
+        local mid = parent and tryParent(comp, index, parent, { cfg.HDMaterialParam or "Texture" }, tex)
+        if mid then return mid, cfg.HDMaterial, cfg.HDMaterialLit ~= false end
+        return nil
     end
-    for _, m in ipairs(list) do
-        local parent = U.load(m[1])
-        if parent then
-            local mid = U.call(comp, "CreateDynamicMaterialInstance", index, parent, FName("None"))
-            if U.valid(mid) then
-                U.ok(mid, "SetTextureParameterValue", FName(m[2]), tex)
-                local got = U.call(mid, "K2_GetTextureParameterValue", FName(m[2]))
-                if U.valid(got) then return mid, m[1] end
+    if M.chosen then
+        local mid = tryParent(comp, index, M.chosen.parent, { M.chosen.param }, tex)
+        if mid then return mid, M.chosen.path, M.chosen.lit end
+    end
+    local function remember(mid, parent, param, path, lit)
+        M.chosen = { parent = parent, param = param, path = path, lit = lit }
+        return mid, path, lit
+    end
+    if cfg.HDPreferLit ~= false then
+        for _, m in ipairs(M.LIT) do
+            local parent = U.load(m[1])
+            local mid = parent and tryParent(comp, index, parent, { m[2] }, tex)
+            if mid then return remember(mid, parent, m[2], m[1], true) end
+        end
+        if cfg.HDScanGameMaterials ~= false then
+            for _, c in ipairs(M.scanLit()) do
+                local mid, p = tryParent(comp, index, c.m, M.BASE_PARAMS, tex)
+                if mid then return remember(mid, c.m, p, c.path .. "（" .. p .. "）", true) end
             end
         end
+    end
+    for _, m in ipairs(M.UNLIT) do
+        local parent = U.load(m[1])
+        local mid = parent and tryParent(comp, index, parent, { m[2] }, tex)
+        if mid then return remember(mid, parent, m[2], m[1], false) end
     end
     return nil
 end
@@ -117,6 +203,8 @@ function M.build(body, skin, world, cfg)
     U.ok(comp, "SetCastShadow", false)
     local rl = U.find("/Script/Engine.Default__KismetRenderingLibrary")
     local used, plain = nil, 0
+    local srgbNote = nil
+    local usedLit = nil
     for i, sec in ipairs(mesh.sections) do
         local idx = i - 1
         local ok, e = pcall(function()
@@ -131,9 +219,21 @@ function M.build(body, skin, world, cfg)
             local okt, t = pcall(function() return rl:ImportFileAsTexture2D(world, skin.dir .. sec.tex) end)
             if okt and U.valid(t) then tex = t end
         end
-        local mid, name = nil, nil
-        if tex then mid, name = texturedMaterial(comp, idx, tex, cfg) end
-        if mid then used = name else plain = plain + 1 end
+        if tex then
+            -- 颜色发白多半是贴图的 sRGB 标记不对（颜色被当成线性值，中间调整体变亮）。记下来，并按配置改
+            local was = U.field(tex, "SRGB")
+            srgbNote = "贴图 sRGB=" .. tostring(was)
+            local want = cfg.HDTextureSRGB
+            if want == nil then want = true end
+            if want ~= "keep" and was ~= nil and was ~= want then
+                local okw = pcall(function() tex.SRGB = want end)
+                U.ok(tex, "UpdateResource")
+                srgbNote = srgbNote .. (okw and ("→" .. tostring(want)) or "（改不了）")
+            end
+        end
+        local mid, name, lit = nil, nil, nil
+        if tex then mid, name, lit = texturedMaterial(comp, idx, tex, cfg) end
+        if mid then used, usedLit = name, lit else plain = plain + 1 end
     end
     local n = U.call(comp, "GetNumSections")
     if n == 0 then
@@ -141,8 +241,9 @@ function M.build(body, skin, world, cfg)
         return nil, "网格段数是 0"
     end
     local note = string.format("%d 段、%d 个三角形，用时 %.1f 秒，材质 %s", #mesh.sections, mesh.tris, os.clock() - t0,
-        used and used:match("([^/.]+)$") or "（没有能贴图的材质，显示成灰色）")
+        used and ((used:match("([^/.]+)$") or used) .. (usedLit and "（受光照）" or "（不受光照）")) or "（没有能贴图的材质，显示成灰色）")
     if plain > 0 and used then note = note .. "，" .. plain .. " 段没贴上图" end
+    if srgbNote then note = note .. "，" .. srgbNote end
     return comp, note, used ~= nil
 end
 

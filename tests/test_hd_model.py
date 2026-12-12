@@ -119,7 +119,7 @@ local function obj(name, extra)
   for k, v in pairs(extra or {}) do o[k] = v end
   return o
 end
-local tex = obj("tex")
+local tex = obj("tex", { SRGB = false, UpdateResource = function() calls[#calls+1] = "update" end })
 local params = {}
 local mid = obj("mid", {
   SetTextureParameterValue = function(self, p, t) params[p] = t end,
@@ -151,13 +151,14 @@ local c, note, textured = HD.build(body, skin, "world", { HDDoubleSided = true }
 local c2, why = HD.build(body, { id = "y", hd = "../x.spm", dir = dir }, "world", {})
 local c3, why3 = HD.build(body, { id = "z", hd = "none.spm", dir = dir }, "world", {})
 os.remove(dir .. "x.spm")
-return c ~= nil, note, textured, table.concat(calls, " "), c2 == nil, why, c3 == nil, why3
+return c ~= nil, note .. " srgb_now=" .. tostring(tex.SRGB), textured, table.concat(calls, " "), c2 == nil, why, c3 == nil, why3
 ''', raw)
 ok, note, textured, calls, rej, why, rej3, why3 = res
 print("build：", note, "|", calls)
 assert ok and textured, note
 assert "mesh0:" in calls and "tex:" in calls and "Widget3DPassThrough" in note
 assert calls.index("mesh0") < calls.index("tex:")
+assert "sRGB=false→true" in note and "srgb_now=true" in note and "update" in calls, "贴图要按 sRGB 读，不然发白"
 assert rej and "文件名" in why
 assert rej3 and "读不到" in why3
 
@@ -169,4 +170,108 @@ import re as _re  # noqa: E402
 assert _re.fullmatch(r"\d{14}_[0-9a-f]{8}", fid), fid
 assert skins.file_id("cat 猫").isascii()
 print("文件名：", fid)
+# ---- 8) 高清模型整体动作：扇翅时左右摇摆、上下浮动；说话挤压减半；不扇时不动
+L3 = new_lua()
+B = L3.eval('require("body")')[0]
+hs = L3.eval('{X = 1, Y = 1, Z = 1}')
+still = B.hdBreath(0, hs, 0.12)
+assert abs(still.Rotation.X) < 1e-9 and abs(still.Translation.Z) < 1e-9 and still.Scale3D.Z == 1
+up = B.hdBreath(30, hs, 0.12)
+down = B.hdBreath(-30, hs, 0.12)
+import math as _m  # noqa: E402
+roll_up = _m.degrees(2 * _m.asin(up.Rotation.X / 1.0)) if abs(up.Rotation.Y) < 0.1 else None
+assert up.Rotation.X > 0 > down.Rotation.X and up.Translation.Z > 0 > down.Translation.Z
+assert 2 < abs(roll_up) < 6, roll_up
+q = up.Rotation
+assert abs(q.X ** 2 + q.Y ** 2 + q.Z ** 2 + q.W ** 2 - 1) < 1e-6
+sq = B.hdBreath(0, L3.eval('{X = 1.2, Y = 1.2, Z = 0.8}'), 0.12)
+assert abs(sq.Scale3D.X - 1.1) < 1e-6 and abs(sq.Scale3D.Z - 0.9) < 1e-6
+print(f"整体动作：扇到 30 度时摇 {roll_up:.1f} 度、浮 {up.Translation.Z:.1f}cm")
+# ---- 9) 优先找受光照的游戏材质（12-12 实机：用了不受光照的 UI 材质，整体发白）
+L4 = new_lua()
+res = L4.execute(r'''
+local function obj(name, extra)
+  local o = { name = name, IsValid = function() return true end, GetAddress = function(self) return self end }
+  for k, v in pairs(extra or {}) do o[k] = v end
+  return o
+end
+local tex = obj("tex", { SRGB = true })
+local function mat(path, domain, blend, shading, params)
+  return obj(path, { MaterialDomain = domain, BlendMode = blend, ShadingModel = shading, params = params,
+    GetFullName = function() return "Material " .. path end })
+end
+local mats = {
+  mat("/Game/Env/M_Landscape_Master.M_Landscape_Master", 0, 0, 1, { BaseColor = true }),   -- 地形：跳过
+  mat("/Game/UI/M_UI_Base.M_UI_Base", 1, 0, 0, { Texture = true }),                       -- 界面：跳过
+  mat("/Game/Props/M_Prop_Glass.M_Prop_Glass", 0, 2, 1, { BaseColor = true }),             -- 半透明：跳过
+  mat("/Game/Props/M_Rock.M_Rock", 0, 0, 1, { Normal = true }),                            -- 没有底色参数
+  mat("/Game/Master/M_Prop_Master.M_Prop_Master", 0, 0, 1, { Albedo = true, Normal = true }),
+}
+FindAllOf = function(cls) if cls == "Material" then return mats end end
+StaticFindObject = function() return nil end
+LoadAsset = function() return nil end
+local tried = {}
+local comp = obj("pmc", {
+  CreateDynamicMaterialInstance = function(self, i, parent)
+    tried[#tried+1] = parent.name
+    local set = {}
+    return obj("mid", {
+      SetTextureParameterValue = function(_, p, t) if parent.params[p] then set[p] = t end end,
+      K2_GetTextureParameterValue = function(_, p) return set[p] end,
+    })
+  end,
+})
+U = require("util")
+local HD = require("hdmesh")
+local cands = HD.scanLit()
+local names = {}
+for _, c in ipairs(cands) do names[#names+1] = c.path end
+return table.concat(names, ","), #cands
+''')
+names, n = res
+print("候选材质：", names)
+assert n == 2 and "M_Prop_Master" in names.split(",")[0] and "M_Rock" in names, names
+assert "Landscape" not in names and "UI" not in names and "Glass" not in names
+
+# ---- 10) build 真的选上受光照的游戏材质，参数是 Albedo；第二次生成直接用记下的组合
+res = L4.execute(r'''
+local spm = ...
+local HD = require("hdmesh")
+local function obj(name, extra)
+  local o = { name = name, IsValid = function() return true end }
+  for k, v in pairs(extra or {}) do o[k] = v end
+  return o
+end
+local tex = obj("tex", { SRGB = true })
+local rl = obj("rl", { ImportFileAsTexture2D = function() return tex end })
+StaticFindObject = function(p) if p == "/Script/Engine.Default__KismetRenderingLibrary" then return rl end end
+local tried = {}
+local n = 0
+local comp = obj("pmc", {
+  SetCollisionEnabled = function() end, SetCastShadow = function() end,
+  CreateMeshSection_LinearColor = function() n = n + 1 end, GetNumSections = function() return n end,
+  CreateDynamicMaterialInstance = function(self, i, parent)
+    tried[#tried+1] = parent.name:match("([^/.]+)$")
+    local set = {}
+    return obj("mid", {
+      SetTextureParameterValue = function(_, p, t) if parent.params[p] then set[p] = t end end,
+      K2_GetTextureParameterValue = function(_, p) return set[p] end,
+    })
+  end,
+})
+local dir = os.tmpname(); os.remove(dir)
+local f = io.open(dir .. "x.spm", "wb"); f:write(spm); f:close()
+local body = { _addComponent = function() return comp end }
+local c, note = HD.build(body, { id = "x", hd = "x.spm", dir = dir }, "w", {})
+local first = table.concat(tried, ",")
+tried = {}
+local c2, note2 = HD.build(body, { id = "x", hd = "x.spm", dir = dir }, "w", {})
+os.remove(dir .. "x.spm")
+return note, first, note2, table.concat(tried, ",")
+''', raw)
+note, first, note2, second = res
+print("选材质：", note, "|", first, "| 第二次：", second)
+assert "M_Prop_Master" in note and "Albedo" in note and "（受光照）" in note, note
+assert first == "M_Prop_Master", first
+assert second == "M_Prop_Master" and "M_Prop_Master" in note2
 print("PASS hd model")
