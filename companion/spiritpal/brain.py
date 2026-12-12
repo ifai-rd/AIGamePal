@@ -379,6 +379,11 @@ class Brain:
     def _apply_director(self, b: dict):
         """导演模式（拍视频用）：话最多、间隔最短、所有提醒都开，每句话带时间记进“台词记录”，剪辑时好找。"""
         self.director = bool(b.get("director", False))
+        until = float(b.get("director_until", 0) or 0)
+        if self.director and until <= time.time():
+            # 导演模式开了超过 6 小时（或者是老版本开的、没有期限）：当它已经关了。录完视频忘了关，她就一直 15 秒一句
+            log.info("导演模式已经过期（录视频时开的），按平时的说话频率来；要再开去设置页打开")
+            self.director = False
         self.quiet_seconds = 15.0 if self.director else float(b.get("quiet_seconds", 35) or 0)
         self.line_log = self.director or bool(b.get("line_log", False))
         if self.director:
@@ -440,6 +445,9 @@ class Brain:
         """太久没说话（在游戏里、不在说话、不在打 Boss），主动找个话题。录视频时最怕她一直不吭声。"""
         if not (self.banter_on and self.quiet_seconds > 0) or self.speaker.busy or self.paused():
             return False
+        conn = getattr(self.link, "connected", None) if self.link else None
+        if callable(conn) and conn() is False:
+            return False   # 游戏关了 / 崩了：别对着空气找话（12-12 实测崩溃后又说了 7 句）
         now = time.time()
         if self.moments():
             return self._moment_ambient(now)
@@ -971,6 +979,23 @@ class Brain:
         log.info("她答应了却没打标记，再确认一次：%s → %s", said[:30], changes or "不调")
         return changes
 
+    def _fix_direction(self, changes: list) -> list:
+        """玩家要少说，她却把话多少调高了（或要多说却调低）：方向反了就按玩家的意思改一截。"""
+        less = self_tune.LESS_RE.search(self._last_user_text) and not self_tune.MORE_RE.search(self._last_user_text)
+        more = self_tune.MORE_RE.search(self._last_user_text) and not less
+        out = []
+        for n, v, m in changes:
+            if n == "话多少" and less and v >= self.chattiness - 0.01:
+                v2 = round(max(0.0, self.chattiness * 0.5), 2)
+                log.info("玩家要少说，她却把话多少调成 %s：改成 %s", v, v2)
+                v = v2
+            elif n == "话多少" and more and v <= self.chattiness + 0.01:
+                v = round(min(1.0, self.chattiness + 0.3), 2)
+            elif n == "找话间隔" and less and self.quiet_seconds > 0 and v <= self.quiet_seconds:
+                v = int(min(600, max(2 * self.quiet_seconds, self.quiet_seconds + 30)))
+            out.append((n, v, m))
+        return out
+
     def _pair_interval(self, changes: list) -> list:
         """只调了话多少：找话间隔跟着变，让玩家听得出来。
         #41 复测：0.45 → 0.3 只让间隔从 62 秒变成 71 秒，“少说两句”几乎没感觉。现在调低至少翻倍，调高减半。"""
@@ -1117,6 +1142,7 @@ class Brain:
                 log.info("一句话调了好几项，只留第一件：%s", changes)
                 first = group(changes[0][0])
                 changes = [c for c in changes if group(c[0]) == first]
+            changes = self._fix_direction(changes)
             changes = self._pair_interval(changes)
             for name, value, minutes in changes:
                 self._apply_setting(name, value, minutes)

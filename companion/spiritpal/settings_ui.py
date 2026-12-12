@@ -1947,6 +1947,9 @@ class SettingsWindow(QWidget):
         st.set("banter.report_card", self.t_card.isChecked())
         st.set("llm.enabled", not self.t_nogpu.isChecked())
         st.set("banter.director", self.t_director.isChecked())
+        if self.t_director.isChecked() and not st.get("banter.director_until", 0) > time.time():
+            # 导演模式只管 6 小时：录完视频忘了关，第二天她就会一直话痨（12-12 实测：6 分钟说了 33 句）
+            st.set("banter.director_until", int(time.time() + 6 * 3600))
         st.set("guides.web_search", self.t_web.isChecked())
         ov = self.cb_overlay.currentData()
         st.set("overlay.enabled", ov != "off")

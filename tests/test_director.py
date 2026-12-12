@@ -44,7 +44,7 @@ def main():
         def status(self, t): pass
         def user_text(self, t): pass
     cfg = load_config()
-    cfg["banter"].update(director=True, chattiness=0.1, min_gap_seconds=60, off=["fell"])
+    cfg["banter"].update(director=True, director_until=time.time() + 600, chattiness=0.1, min_gap_seconds=60, off=["fell"])
     app_dir = pathlib.Path(tempfile.mkdtemp())
     llm = CountLLM()
     b = Brain(cfg, load_persona("ayin"), llm, None, FakeLink(), Speaker(NoTTS(), FakePlayer(), FakeLink(), UI()), app_dir, UI())
