@@ -101,3 +101,23 @@ class QuickSettings:
 
     def toggle(self, key: str) -> str:
         return self.set(key, not self.values()[key])
+
+    # ---- 她自己调设置（self_tune）用：按 self_tune.SETTINGS 里的“存到哪”写
+    def set_path(self, where: str, value) -> str:
+        if where.startswith("quick."):
+            return self.set(where[6:], value)
+        if where == "game.ShowBubble":
+            return self.set("bubble", value)
+        if where.startswith("banter."):
+            self.store = self.make_store()
+            self.store.set(where, value)
+            self.store.save_app()
+            return f"{where[7:]}：{value}"
+        raise KeyError(where)
+
+    def tune_values(self) -> dict:
+        """给她看的当前值（名字和 self_tune.SETTINGS 一致）。"""
+        q = self.values()
+        b = self.store.cfg.get("banter") or {}
+        return {"语速": q["speed"], "声音": q["voice"], "头像字幕": q["subtitles"], "头顶字幕": q["bubble"],
+                "话多少": b.get("chattiness"), "找话间隔": b.get("quiet_seconds"), "嘴毒": b.get("roast")}

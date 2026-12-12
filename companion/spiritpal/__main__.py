@@ -153,6 +153,8 @@ class App:
             guides = GuideFinder(self.cfg["guides"], APP_DIR)
             self.brain = Brain(self.cfg, self.persona, llm, guides, self.link, self.speaker, APP_DIR, ui)
             self.speaker.precache([x for v in self.brain.ack_lines().values() for x in v])   # 应声提前合成好
+            self.brain.on_setting = getattr(self, "on_setting", None)
+            self.brain.settings_now = getattr(self, "settings_now", None)
             if self.cfg["banter"].get("report_card", True):
                 self.brain.on_recap = self.make_report
             if llm_on and not err:
@@ -447,6 +449,30 @@ def run_gui(cfg, persona):
             bus.status(msg)
         log.info("快捷开关：%s", msg)
 
+    def on_setting(name, value, minutes):
+        """她自己调了设置（#41）：存盘并同步界面；临时的到时间改回去。返回出错说明或 None。"""
+        from .self_tune import SETTINGS
+        where = SETTINGS[name][3]
+        old = quick.tune_values().get(name)
+        done = threading.Event()
+        err = []
+
+        def run():
+            try:
+                quick.set_path(where, value)
+                apply_quick(quick.store.cfg)
+            except Exception as e:  # noqa: BLE001
+                err.append(str(e))
+            done.set()
+        bus.call_soon(run)
+        done.wait(3)
+        if minutes and not err and old is not None:
+            t = threading.Timer(60 * minutes, lambda: bus.call_soon(lambda: (quick.set_path(where, old),
+                                                                            apply_quick(quick.store.cfg))))
+            t.daemon = True
+            t.start()
+        return err[0] if err else None
+
     def quick_toggle(key):
         quick_set(key, not quick.values()[key])
 
@@ -479,6 +505,7 @@ def run_gui(cfg, persona):
         return lambda: bus.call_soon(fn)
 
     hk = cfg["hotkeys"]
+    app.on_setting, app.settings_now = on_setting, quick.tune_values
     app.on_open_mic = (lambda on: setattr(win, "open_mic", on)) if win else None
     keys = Hotkeys(hk, app.ptt_down, app.ptt_up, on_double=(lambda: threading.Thread(
         target=app.toggle_open_mic, daemon=True).start()) if (cfg.get("open_mic") or {}).get("double_tap", True) else None,
