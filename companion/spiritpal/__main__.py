@@ -28,6 +28,9 @@ def setup_logging():
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%H:%M:%S")
     root = logging.getLogger()
     root.setLevel(logging.INFO)
+    if getattr(root, "_spiritpal_handlers", False):
+        return   # 已经配过，别加第二遍（实测日志每行重复两次）
+    root._spiritpal_handlers = True
     h = logging.StreamHandler(sys.stdout)
     h.setFormatter(fmt)
     root.addHandler(h)
