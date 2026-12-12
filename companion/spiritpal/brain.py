@@ -822,12 +822,42 @@ class Brain:
             t.daemon = True
             t.start()
 
+    def _trim_for_image(self, msgs: list) -> list:
+        """带截图时只留最近两轮对话：图 + 一长串旧聊天，小模型容易偷懒照抄自己的旧回答（12-12 实测，#48）。"""
+        last = msgs[-1] if msgs else {}
+        has_img = bool(last.get("images")) or isinstance(last.get("content"), list)
+        if not has_img:
+            return msgs
+        head = [m for m in msgs[:1] if m.get("role") == "system"]
+        mid = msgs[len(head):-1]
+        if len(mid) > 4:
+            log.info("带截图回答：聊天记录只留最近 2 轮（原来 %d 条）", len(mid))
+            mid = mid[-4:]
+        return head + mid + [last]
+
+    def _is_repeat(self, sent: str) -> bool:
+        """这句和她最近 6 次回答里的某句几乎一样。"""
+        core = re.sub(r"[^\w]", "", sent)
+        if len(core) < 8:
+            return False
+        recent = [m["content"] for m in list(self.history)[-12:] if m.get("role") == "assistant" and isinstance(m.get("content"), str)]
+        for old in recent:
+            for o in SENT_END.split(old):
+                oc = re.sub(r"[^\w]", "", o)
+                if len(oc) >= 8 and (core == oc or (len(core) >= 12 and (core in oc or oc in core))):
+                    return True
+        return False
+
     def _say_limited(self, sent: str, emote, state: dict) -> bool:
         """送一句去说，按句数上限截断。返回 False 表示已到上限，后面的不要了。"""
         sent = self_tune.TAG_RE.sub("", sent)
         sent = ACTION_RE.sub("", sent)   # “（压低声音凑近）”这种动作描写不念
         sent = STRAY_TAG_RE.sub("", sent).strip()
         if not sent:
+            return True
+        if state.get("dedupe") and getattr(self, "_dedupe_on", True) and self._is_repeat(sent):
+            log.info("这句以前说过，不再说：%s", sent)
+            self._dup_skipped = getattr(self, "_dup_skipped", 0) + 1
             return True
         fake = [n for n in TITLE_NAME_RE.findall(sent) if not self._known_name(n)]
         if fake:
@@ -850,7 +880,7 @@ class Brain:
     def _speak_stream(self, chunks, cancel_id: int, mode: str = "chat") -> str:
         """边生成边按句子送去说，超过句数上限就截断。返回实际说出的文本。"""
         state = {"count": 0, "limit": MAX_SENTENCES.get(mode, 2), "said": [], "slack": 0 if mode == "nofound" else 2,
-                 "nofound": mode == "nofound"}
+                 "nofound": mode == "nofound", "dedupe": mode in ("chat", "guide", "look", "look_fight")}
         buf, full, emote, first = "", "", None, True
         in_think = False
         for c in chunks:
@@ -1010,14 +1040,26 @@ class Brain:
         if mode == "chat":
             msgs[0]["content"] += "\n" + self_tune.describe(self._tune_now())
         self._last_user_text = text
+        msgs = self._trim_for_image(msgs)
 
-        def gen():
-            for c in self.llm.stream(msgs, tools):
+        def gen(m=None):
+            for c in self.llm.stream(m or msgs, tools):
                 if c.tool_calls:
                     calls.extend(c.tool_calls)
                 yield c
 
+        self._dup_skipped = 0
+        # 玩家自己把问题又问了一遍：答案一样很正常，不查重
+        prev_q = [re.sub(r"[^\w]", "", m["content"]) for m in self.history if m.get("role") == "user" and isinstance(m.get("content"), str)]
+        self._dedupe_on = re.sub(r"[^\w]", "", text) not in prev_q
         answer = self._speak_stream(gen(), cancel_id, mode)
+        if not answer and self._dup_skipped and cancel_id == self._cancel:
+            # 整段都是照抄以前的回答（12-12 实测：同一句“这破天赋图本喵才懒得看”说了三次）：提醒她一次重新说
+            log.info("回答和之前说过的重复，让她重新说一次")
+            retry = msgs[:-1] + [{**msgs[-1], "content": (msgs[-1]["content"] if isinstance(msgs[-1]["content"], str) else text)
+                                  + "\n（别重复你前面说过的话，针对这句新问题回答。）"}]
+            self._dedupe_on = False   # 重说的这次不再拦：宁可像，也别不吭声
+            answer = self._speak_stream(gen(retry), cancel_id, mode)
         if calls and cancel_id == self._cancel:
             results = []
             for c in calls:
