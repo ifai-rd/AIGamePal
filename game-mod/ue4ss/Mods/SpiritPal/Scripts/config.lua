@@ -112,13 +112,18 @@ return {
     -- true＝游戏里能画就用高清版，画不了自动退回小方块；false＝一直用小方块。
     HDModel = true,
     HDDoubleSided = true,       -- 正反两面都画（防止模型朝向约定不同时看起来是空的）
-    HDAnimate = true,           -- 高清模型整体轻轻摇摆、浮动，说话时一缩一缩（它没有能单独扇的翅膀）
-    HDSway = 0.12,              -- 摇摆幅度（相对扇翅角度的比例，0.12 ≈ 左右 4 度）
+    HDAnimate = true,           -- 高清模型整体动：呼吸、上下浮动、左右摇摆，说话时一缩一缩（它没有能单独扇的翅膀）
+    HDBreath = 0.03,            -- 呼吸缩放 ±3%
+    HDBob = 4,                  -- 上下浮动 ±4cm
+    HDSwayDeg = 8,              -- 左右摇摆 ±8 度（飞得快时再大一点）
+    HDRoughness = 0.85,         -- 受光照材质的粗糙度（越大越哑光、越不发白）
+    HDSpecular = 0.2,
     HDTextureSRGB = true,       -- 贴图按 sRGB 颜色读（颜色发白时就是这个不对）；"keep"＝不改游戏读进来的设置
-    HDLightScale = 0.4,         -- 用高清模型时，精灵自带的点光调到多少（太亮会把模型照白）
+    HDLightScale = 0.15,        -- 用高清模型时，精灵自带的点光调到多少（太亮会把模型照白；0＝不要自带光）
+    HDLightColor = { R = 255, G = 250, B = 240 },   -- 用高清模型时自带点光的颜色（白光，不把模型染橙）
     HDPreferLit = true,         -- 优先用受光照的材质（有明暗，不发白）；找不到才用不受光照的
     HDScanGameMaterials = true, -- 在游戏自己已加载的材质里找一个能贴底色贴图的受光照材质
-    HDMaterial = "auto",        -- 贴图用的材质，auto＝自动挑；也可以填材质路径，配合 HDMaterialParam（贴图参数名）
+    HDMaterial = "auto",        -- 贴图用的材质：auto＝自动挑（受光照优先）；unlit＝不受光照（颜色原样，对比用）；也可以填材质路径，配合 HDMaterialParam（贴图参数名）
     -- 颜色（0~1）。陪伴程序换角色时会通过指令覆盖。
     BodyColor = { R = 1.00, G = 0.86, B = 0.55 },
     WingColor = { R = 0.55, G = 0.92, B = 1.00 },
