@@ -22,6 +22,8 @@ class Speaker:
         self._lock = threading.Lock()
         self.muted = False
         self.cache: dict = {}   # 提前合成好的短句（“让我瞅瞅”这类应声），说的时候不用等合成
+        self._playing = None  # 正在播的那句 (text, emote)
+        self._synthing = None  # 正在合成的那句
         threading.Thread(target=self._synth_loop, daemon=True, name="tts").start()
         threading.Thread(target=self._play_loop, daemon=True, name="play").start()
 
@@ -53,10 +55,38 @@ class Speaker:
                     log.debug("预合成失败：%s", e)
                     return
         threading.Thread(target=run, daemon=True, name="tts-precache").start()
+    def say_urgent(self, text: str, emote: str | None = None):
+        """要紧的话插到最前面（残血喊喝药）：正在播的那句掐掉，插完再把没说完的接着说，不扔。
+        #39 实测：问完 1 秒残血，回答说到一半整段被丢掉。"""
+        text = text.strip()
+        if not text:
+            return
+        with self._lock:
+            pending = [self._playing] if self._playing else []
+            for q in (self._audio_q, None, self._text_q):   # 按原来的顺序：合成好的、正在合成的、还没合成的
+                if q is None:
+                    if self._synthing:
+                        pending.append(self._synthing)
+                    continue
+                try:
+                    while True:
+                        item = q.get_nowait()
+                        self._busy = max(0, self._busy - 1)
+                        if item[0] == self._gen:
+                            pending.append((item[1], item[2]))
+                except queue.Empty:
+                    pass
+            self._playing = self._synthing = None
+            self._gen += 1
+        self.player.stop()
+        self.say(text, emote)
+        for t, e in pending:
+            self.say(t, e)
 
     def stop(self):
         """立刻闭嘴（按下说话键时打断自己）。"""
         self._gen += 1
+        self._playing = self._synthing = None
         self.player.stop()
         for q in (self._text_q, self._audio_q):
             try:
@@ -73,10 +103,19 @@ class Speaker:
 
     def _synth_loop(self):
         while True:
-            gen, text, emote = self._text_q.get()
-            if gen != self._gen:
-                with self._lock:
+            # 取出和标记“正在合成”要在同一把锁里，插队时才不会漏掉这句
+            with self._lock:
+                try:
+                    gen, text, emote = self._text_q.get_nowait()
+                except queue.Empty:
+                    gen = None
+                if gen is not None and gen != self._gen:   # 已作废（打断 / 插队时已重新排过）
                     self._busy = max(0, self._busy - 1)
+                    continue
+                if gen is not None:
+                    self._synthing = (text, emote)
+            if gen is None:
+                time.sleep(0.03)
                 continue
             spoken = clean_for_speech(text)
             audio, rate = None, 24000
@@ -86,7 +125,16 @@ class Speaker:
                     audio, rate = hit if hit else self.tts.synth(spoken)
                 except Exception as e:
                     log.warning("语音合成失败：%s", e)
-            self._audio_q.put((gen, text, emote, audio, rate))
+            while True:   # 放进待播队列和清掉“正在合成”要一起做，免得插队时这句两头都不在、被弄丢
+                with self._lock:
+                    try:
+                        self._audio_q.put_nowait((gen, text, emote, audio, rate))
+                        if gen == self._gen:
+                            self._synthing = None
+                        break
+                    except queue.Full:
+                        pass
+                time.sleep(0.05)
 
     def _play_loop(self):
         while True:
@@ -96,6 +144,7 @@ class Speaker:
                     continue
                 n = len(audio) if audio is not None else 0
                 dur = n / rate if n else max(1.8, len(text) * 0.2)
+                self._playing = (text, emote)
                 log.info("💬 %s", text)
                 self.link.say(text, dur + 1.2)
                 self.link.talking(True, dur + 1)
@@ -111,6 +160,8 @@ class Speaker:
                     while time.time() < end and gen == self._gen:
                         time.sleep(0.05)
             finally:
+                if gen == self._gen:
+                    self._playing = None
                 with self._lock:
                     self._busy = max(0, self._busy - 1)
                 if self._audio_q.empty() and self._text_q.empty():
