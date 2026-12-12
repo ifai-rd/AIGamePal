@@ -10,6 +10,8 @@ import re
 import threading
 import time
 from collections import deque
+
+from . import self_tune
 from pathlib import Path
 
 from .feats import Feats
@@ -238,6 +240,10 @@ class Brain:
         self._ambient_streak = 0                   # 连着几句找话题都没人理（没事件、玩家没说话）
         self._events: deque = deque(maxlen=40)     # 最近的游戏事件 (时间, 类型)，找话题时告诉模型
         self._last_fight = 0.0
+        self._pause_until = 0.0      # 她自己调的“暂停说话”：这之前不主动说话（要紧提醒和回答照常）
+        self.on_setting = None       # 她调了设置：界面那边存盘、同步右键菜单和设置页。(名字, 值, 临时分钟) -> 出错说明或 None
+        self.settings_now = None     # 界面那边给的当前设置值（给她看）
+        self._last_user_text = ""
         self._ended = False                        # 退出小结说过了：不再找话题
         self._apply_director(cfg["banter"])
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
@@ -342,7 +348,7 @@ class Brain:
 
     def _maybe_ambient(self) -> bool:
         """太久没说话（在游戏里、不在说话、不在打 Boss），主动找个话题。录视频时最怕她一直不吭声。"""
-        if not (self.banter_on and self.quiet_seconds > 0) or self.speaker.busy:
+        if not (self.banter_on and self.quiet_seconds > 0) or self.speaker.busy or self.paused():
             return False
         now = time.time()
         # 连着 3 句没人理就把间隔翻倍（15 → 30 → 60，最多 90 秒）；有事件或玩家说话就恢复。实玩一小时找话题 99 句，太吵
@@ -453,6 +459,9 @@ class Brain:
             if self.speaker.busy and prio < 9:
                 log.debug("事件 %s 不说：正在说话", kind)
                 return
+        if prio < 9 and self.paused():
+            log.debug("事件 %s 不说：她答应了先安静一会", kind)
+            return
         self._last_event[kind] = now
         self._push(10 - prio, ("event", ev))
 
@@ -652,8 +661,53 @@ class Brain:
             f"{extra}"
         )
 
+    # ------------------------------------------------------------ 她自己调设置（#41）
+    def paused(self) -> bool:
+        return time.time() < getattr(self, "_pause_until", 0.0)
+
+    def _tune_now(self) -> dict:
+        cur = {"话多少": self.chattiness, "找话间隔": int(self.quiet_seconds), "嘴毒": self.roast,
+               "暂停说话": max(0, int((getattr(self, "_pause_until", 0) - time.time()) / 60)) if self.paused() else 0}
+        if self.settings_now:
+            try:
+                cur.update(self.settings_now())
+            except Exception:  # noqa: BLE001
+                pass
+        return cur
+
+    def _apply_setting(self, name: str, value, minutes):
+        old = self._tune_now().get(name)
+        if name == "暂停说话":
+            self._pause_until = time.time() + 60 * value if value else 0.0
+        elif name == "话多少":
+            self.chattiness = float(value)
+        elif name == "找话间隔":
+            self.quiet_seconds = float(value)
+        elif name == "嘴毒":
+            self.roast = float(value)
+        err = None
+        if self.on_setting and name != "暂停说话":
+            try:
+                err = self.on_setting(name, value, minutes)
+            except Exception as e:  # noqa: BLE001
+                err = str(e)
+        if err:
+            log.warning("她想调设置没调成：%s=%s（%s）", name, value, err)
+            self.speaker.say("哎，这个没调成……你在右键菜单里改一下吧。", "sad")
+            return
+        log.info("她自己调了设置：%s %s → %s%s（玩家：%s）", name, old, value,
+                 f"，{minutes} 分钟后恢复" if minutes else "", self._last_user_text[:40])
+        if minutes and name in ("话多少", "找话间隔", "嘴毒"):
+            def back(n=name, v=old):
+                if v is not None:
+                    self._apply_setting(n, v, None)
+            t = threading.Timer(60 * minutes, back)
+            t.daemon = True
+            t.start()
+
     def _say_limited(self, sent: str, emote, state: dict) -> bool:
         """送一句去说，按句数上限截断。返回 False 表示已到上限，后面的不要了。"""
+        sent = self_tune.TAG_RE.sub("", sent)
         sent = STRAY_TAG_RE.sub("", sent).strip()
         if not sent:
             return True
@@ -731,6 +785,9 @@ class Brain:
             self._say_limited(f"攻略本里没写这个，{self.persona.names['call']}去 B 站或攻略站搜搜看吧。", emote, state)
         self._last_spoke = time.time()
         said = "".join(state["said"]).strip()
+        if cancel_id == self._cancel and mode == "chat":   # 只认回答玩家闲聊时的设置标记
+            for name, value, minutes in self_tune.extract(full)[1]:
+                self._apply_setting(name, value, minutes)
         self._log_line(said)
         return said
 
@@ -811,6 +868,10 @@ class Brain:
         if img:
             tools = None
             mode = "guide"   # 描述画面允许多说两句
+
+        if mode == "chat":
+            msgs[0]["content"] += "\n" + self_tune.describe(self._tune_now())
+        self._last_user_text = text
 
         def gen():
             for c in self.llm.stream(msgs, tools):
