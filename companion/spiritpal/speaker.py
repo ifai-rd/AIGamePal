@@ -24,6 +24,7 @@ class Speaker:
         self.cache: dict = {}   # 提前合成好的短句（“让我瞅瞅”这类应声），说的时候不用等合成
         self._playing = None  # 正在播的那句 (text, emote)
         self._synthing = None  # 正在合成的那句
+        self._play_t0 = 0.0
         self.hush = None  # 返回 True 时一个字都不说（过场动画）：已经在说的掐掉，排着的丢掉
         threading.Thread(target=self._hush_loop, daemon=True, name="hush").start()
         threading.Thread(target=self._synth_loop, daemon=True, name="tts").start()
@@ -64,7 +65,8 @@ class Speaker:
         if not text:
             return
         with self._lock:
-            pending = [self._playing] if self._playing else []
+            # 正在念的那句：刚开口（不到 0.8 秒）就掐掉的，提醒完重念；已经念了一大半的不重念（#39 复测：整句念两遍很怪）
+            pending = [self._playing] if self._playing and time.time() - self._play_t0 < 0.8 else []
             for q in (self._audio_q, None, self._text_q):   # 按原来的顺序：合成好的、正在合成的、还没合成的
                 if q is None:
                     if self._synthing:
@@ -173,7 +175,7 @@ class Speaker:
                     continue
                 n = len(audio) if audio is not None else 0
                 dur = n / rate if n else max(1.8, len(text) * 0.2)
-                self._playing = (text, emote)
+                self._playing, self._play_t0 = (text, emote), time.time()
                 log.info("💬 %s", text)
                 self.link.say(text, dur + 1.2)
                 self.link.talking(True, dur + 1)

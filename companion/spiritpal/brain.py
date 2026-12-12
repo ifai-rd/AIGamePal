@@ -1094,8 +1094,8 @@ class Brain:
                 stop = not self._say_limited(buf, emote, state)
                 emote, buf = None, ""
             if stop:
-                log.debug("回答到句数上限（%s 模式，上限 %d 句，已念 %d 句：%s），后面不念：%s", mode, state["limit"],
-                          len(state["said"]), " / ".join(state["said"])[:60], buf[:40])
+                log.debug("回答到句数上限（%s 模式，上限 %d 整句，已念 %d 整句 + 短句共 %d 句：%s），后面不念：%s", mode, state["limit"],
+                          state["count"], len(state["said"]), " / ".join(state["said"])[:60], buf[:40])
                 buf = ""
                 break
         if buf.strip() and cancel_id == self._cancel and state["count"] < state["limit"]:
