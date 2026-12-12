@@ -1,17 +1,18 @@
-"""#49：设置页滚轮只滚页面，不改滑块和下拉框的值；名字叫“零伴”；主色不用大红。"""
+"""#49：设置页滚轮只滚页面，不改滑块和下拉框的值；名字叫“零伴”；主色不用大红。（没装 PySide6 就跳过）"""
+import importlib.util
 import os
 import pathlib
 import sys
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "companion"))
-from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
-from PySide6.QtGui import QWheelEvent  # noqa: E402
-from PySide6.QtWidgets import QApplication, QComboBox, QSlider  # noqa: E402
 
 
 def test_wheel_scrolls_page_not_values():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication, QComboBox, QSlider
     app = QApplication.instance() or QApplication([])
     from spiritpal import settings_ui as ui
     w = ui.SettingsWindow()
@@ -29,5 +30,8 @@ def test_wheel_scrolls_page_not_values():
 
 
 if __name__ == "__main__":
-    test_wheel_scrolls_page_not_values()
-    print("test_settings_polish OK")
+    if importlib.util.find_spec("PySide6") is None:
+        print("SKIP test_settings_polish（没装 PySide6）")
+    else:
+        test_wheel_scrolls_page_not_values()
+        print("test_settings_polish OK")
