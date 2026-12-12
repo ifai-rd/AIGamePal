@@ -152,6 +152,7 @@ class App:
                 if ui: ui.status(err[:40])
             guides = GuideFinder(self.cfg["guides"], APP_DIR)
             self.brain = Brain(self.cfg, self.persona, llm, guides, self.link, self.speaker, APP_DIR, ui)
+            self.brain.on_less_chatty = getattr(self, "on_less_chatty", None)
             if self.cfg["banter"].get("report_card", True):
                 self.brain.on_recap = self.make_report
             if llm_on and not err:
@@ -445,6 +446,14 @@ def run_gui(cfg, persona):
             bus.status(msg)
         log.info("快捷开关：%s", msg)
 
+    def less_chatty():
+        # 玩家说“少说点”：话多少降一档并记住（话痨 → 正常 → 安静）
+        order = ["chatty", "normal", "quiet"]
+        cur = quick.values()["chatty"]
+        nxt = order[min(len(order) - 1, order.index(cur) + 1)]
+        bus.call_soon(lambda: quick_set("chatty", nxt))
+        return nxt
+
     def quick_toggle(key):
         quick_set(key, not quick.values()[key])
 
@@ -477,6 +486,7 @@ def run_gui(cfg, persona):
         return lambda: bus.call_soon(fn)
 
     hk = cfg["hotkeys"]
+    app.on_less_chatty = less_chatty
     app.on_open_mic = (lambda on: setattr(win, "open_mic", on)) if win else None
     keys = Hotkeys(hk, app.ptt_down, app.ptt_up, on_double=(lambda: threading.Thread(
         target=app.toggle_open_mic, daemon=True).start()) if (cfg.get("open_mic") or {}).get("double_tap", True) else None,

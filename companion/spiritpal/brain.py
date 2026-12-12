@@ -47,6 +47,12 @@ GUIDE_WORDS = re.compile(r"攻略|怎么打|怎么过|打不过|打不赢|卡关
 STRAY_TAG_RE = re.compile(r"【[^】]{1,8}】|\[[^\]]{1,8}\]")
 # 一句“完整的话”至少这么多字；“哎哟喂？”这种短感叹不算数
 FULL_SENTENCE_CHARS = 6
+# 让她少说 / 闭嘴（#41：嘴上答应“这就闭嘴”，14 秒后照说，6 分钟 12 句）。程序来做，不靠模型自觉
+HUSH_RE = re.compile(r"闭嘴|安静(?:一?会|点|些|一下)?|别(?:说|吵|叨叨|唠叨|出声)了?|消停|住口|嘘|你先别说")
+LESS_RE = re.compile(r"少说(?:两句|几句|点|一点)?|话(?:太多|少点|少一点)|别那么(?:多话|吵|啰嗦)|太吵|好吵|吵死")
+UNHUSH_RE = re.compile(r"(?:可以|能|接着|继续)(?:说话|说|聊)了?|多说点|陪我(?:说|聊)|别憋着|不用安静")
+HUSH_SECONDS = 600
+
 MAX_SENTENCES = {"nofound": 2, "chat": 2, "guide": 3, "event": 1}   # 攻略实测四五句要说十几秒，太长
 NOFOUND_OK = re.compile(r"没(?:查|找|搜|翻)到|查不到|找不到|不知道|不清楚|没写|没记|没有记载|没资料|没有资料|没这|B ?站|搜|攻略站|论坛|问问")
 NOFOUND_ADVICE = re.compile(r"不过|但是|但|一般|通常|记得|要看|可以先|试试|建议|技巧|躲|闪|格挡|弹反|出刀")
@@ -238,6 +244,8 @@ class Brain:
         self._ambient_streak = 0                   # 连着几句找话题都没人理（没事件、玩家没说话）
         self._events: deque = deque(maxlen=40)     # 最近的游戏事件 (时间, 类型)，找话题时告诉模型
         self._last_fight = 0.0
+        self._hush_until = 0.0          # 叫她闭嘴后，这之前不主动说话
+        self.on_less_chatty = None      # 叫她少说：界面那边把“话多少”降一档并记住
         self._ended = False                        # 退出小结说过了：不再找话题
         self._apply_director(cfg["banter"])
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
@@ -279,9 +287,46 @@ class Brain:
                     total_deaths=self.memory.data.get("total_deaths", 0)).strip()
 
     # ------------------------------------------------------------ 外部调用
+    def hushed(self) -> bool:
+        return time.time() < getattr(self, "_hush_until", 0.0)
+
+    def _quiet_request(self, text: str) -> bool:
+        """玩家让她少说 / 闭嘴 / 可以说话了：程序直接照办，再用一句固定的话回应。返回 True 表示已处理。"""
+        t = (text or "").strip()
+        if len(t) > 30:
+            return False   # 长句多半是在聊别的，交给模型
+        me, call = self.persona.names["me"], self.persona.names["call"]
+        if UNHUSH_RE.search(t) and (self.hushed() or "说话" in t):
+            self._hush_until = 0.0
+            self._say_plain(f"好嘞，{me}又能说话啦！")
+            return True
+        if HUSH_RE.search(t) and not re.search(r"怎么|为什么|吗$", t):
+            self.interrupt()
+            self._hush_until = time.time() + HUSH_SECONDS
+            log.info("玩家叫她安静：%d 分钟内不主动说话（要紧提醒和回答照常）", HUSH_SECONDS // 60)
+            self._say_plain(f"好，{me}安静十分钟，有要紧的再喊{call}。想聊了就说“可以说话了”。")
+            return True
+        if LESS_RE.search(t):
+            self.interrupt()
+            lvl = None
+            if self.on_less_chatty:
+                try:
+                    lvl = self.on_less_chatty()
+                except Exception:  # noqa: BLE001
+                    log.exception("调低话多少失败")
+            # 不等热更新，马上生效
+            self.quiet_seconds = max(self.quiet_seconds, 90.0) if lvl == "quiet" else max(self.quiet_seconds * 1.8, 60.0)
+            self.chattiness = max(0.3, self.chattiness - 0.3)
+            log.info("玩家嫌她话多：找话间隔 %.0f 秒，话痨程度 %.1f", self.quiet_seconds, self.chattiness)
+            self._say_plain(f"行，{me}少说点。")
+            return True
+        return False
+
     def user_said(self, text: str, emotion: str | None = None, look: bool = False):
         self._user_last = time.time()
         self._ambient_streak = 0
+        if not look and self._quiet_request(text):
+            return
         payload = f"{text}\n（语音里听得出玩家的语气：{emotion}）" if emotion else text
         self._push(0, ("look" if look else "user", payload))
 
@@ -342,7 +387,7 @@ class Brain:
 
     def _maybe_ambient(self) -> bool:
         """太久没说话（在游戏里、不在说话、不在打 Boss），主动找个话题。录视频时最怕她一直不吭声。"""
-        if not (self.banter_on and self.quiet_seconds > 0) or self.speaker.busy:
+        if not (self.banter_on and self.quiet_seconds > 0) or self.speaker.busy or self.hushed():
             return False
         now = time.time()
         # 连着 3 句没人理就把间隔翻倍（15 → 30 → 60，最多 90 秒）；有事件或玩家说话就恢复。实玩一小时找话题 99 句，太吵
@@ -453,6 +498,9 @@ class Brain:
             if self.speaker.busy and prio < 9:
                 log.debug("事件 %s 不说：正在说话", kind)
                 return
+        if prio < 9 and self.hushed():
+            log.debug("事件 %s 不说：玩家叫她安静了", kind)
+            return
         self._last_event[kind] = now
         self._push(10 - prio, ("event", ev))
 
