@@ -45,6 +45,8 @@ SENT_END = re.compile(r"([。！？!?…~～]+|\n)")
 
 GUIDE_WORDS = re.compile(r"攻略|怎么打|怎么过|打不过|打不赢|卡关|怎么破|怎么拿|在哪|哪里|怎么走|配装|加点|弱点|机制|打法|推荐|技巧|收集|位置|去哪"
                          r"|阶段|招式|弹反|格挡|闪避|红光|蓝光|黑光|结局|支线|任务|怎么升级|升级|材料|boss|首领|怎么解|怎么开", re.I)
+# 像 Boss 名的称号（血煞魔君、XX老祖……）：游戏、攻略、记录里都没有的就是她编的（#39）
+TITLE_NAME_RE = re.compile(r"[一-鿿]{1,4}(?:魔君|魔尊|魔王|妖王|尊者|老祖|天尊|鬼王|邪皇|魔头|教主)")
 # 自创的情绪标签、方括号旁白之类，念出来很怪
 STRAY_TAG_RE = re.compile(r"【[^】]{1,8}】|\[[^\]]{1,8}\]")
 # 一句“完整的话”至少这么多字；“哎哟喂？”这种短感叹不算数
@@ -432,6 +434,10 @@ class Brain:
         if kind in ("player_died",):
             self.memory.data["total_deaths"] = self.memory.data.get("total_deaths", 0) + 1
             self.session["deaths"] += 1
+            # 每次怎么死的照实记下：问她“我上次怎么死的”时只能照这个说（#39：没有 Boss 她编出“血煞魔君”）
+            self.session.setdefault("death_log", []).append(
+                {"t": time.strftime("%H:%M"), "boss": ev.get("boss"), "cause": ev.get("cause"),
+                 "boss_left": ev.get("bossHpRatio")})
             self.memory.save()
         if kind == "boss_gone" and ev.get("likelyDefeated"):
             b = self.memory.data.setdefault("bosses", {})
@@ -685,10 +691,28 @@ class Brain:
             f"【游戏实时状态】{self._game_context()}\n{map_hint}"
             f"【长期记忆】玩家累计死亡 {mem.get('total_deaths', 0)} 次；打过的 Boss：{bosses}；关于玩家：{facts}\n"
             f"【Boss 挑战档案】{boss_lines}\n"
+            f"【这局的死亡记录】{self._death_lines()}\n"
+            f"玩家问怎么死的、谁打死的：只照【这局的死亡记录】说；记录里没写是谁打的，就说你没看清，"
+            f"不准编 Boss、敌人或招式的名字。\n"
             f"【你给玩家封的江湖称号】{'、'.join(Feats(mem).title_names()[-8:]) or '还没有'}\n"
             f"{roast_rule(self.roast)}"
             f"{extra}"
         )
+
+    def _death_lines(self) -> str:
+        log_ = self.session.get("death_log") or []
+        if not log_:
+            return "这局还没死过" if not self.session.get("deaths") else "死过，但没记下是怎么死的"
+        rows = []
+        for i, d in enumerate(log_[-5:], max(1, len(log_) - 4)):
+            if d.get("boss"):
+                why = f"死在 Boss {d['boss']} 手里"
+            elif d.get("cause") == "fall":
+                why = "从高处摔死"
+            else:
+                why = "没记下是被什么打死的（不是 Boss）"
+            rows.append(f"第 {i} 次（{d['t']}）：{why}")
+        return "；".join(rows)
 
     # ------------------------------------------------------------ 她自己调设置（#41）
     def paused(self) -> bool:
@@ -774,6 +798,10 @@ class Brain:
         sent = ACTION_RE.sub("", sent)   # “（压低声音凑近）”这种动作描写不念
         sent = STRAY_TAG_RE.sub("", sent).strip()
         if not sent:
+            return True
+        fake = [n for n in TITLE_NAME_RE.findall(sent) if not self._known_name(n)]
+        if fake:
+            log.info("编了不存在的名字 %s，这句不念：%s", "、".join(fake), sent)
             return True
         if state.get("nofound") and state["said"] and NOFOUND_ADVICE.search(sent) and not re.search(r"B ?站|搜|攻略站", sent):
             return False  # 查不到还接着给打法：实测“没查到……不过一般要看准前摇再出刀”，前后矛盾
@@ -977,6 +1005,20 @@ class Brain:
             self.ui.status("")
         self.history.append({"role": "user", "content": text})
         self.history.append({"role": "assistant", "content": answer})
+
+    def _known_name(self, name: str) -> bool:
+        """这个名字在 Boss 档案、正在打的 Boss、攻略库里出现过吗。"""
+        mem = self.memory.data
+        known = set((mem.get("bosses") or {}).keys()) | set((mem.get("boss_log") or {}).keys())
+        cur = (self.link.state() or {}).get("boss") if self.link else None
+        if cur:
+            known.add(cur)
+        if any(name in k or k in name for k in known if k):
+            return True
+        if not hasattr(self, "_guide_text"):
+            gd = Path(__file__).resolve().parents[1] / "guides"
+            self._guide_text = "".join(p.read_text(encoding="utf-8", errors="ignore") for p in gd.glob("*.md")) if gd.is_dir() else ""
+        return name in self._guide_text
 
     def _bosses_in(self, text: str) -> set[str]:
         mem = self.memory.data
