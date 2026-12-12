@@ -24,7 +24,8 @@ return {
     PerchBack = 4,              -- 落肩点往身后退多少
     PerchWingFold = -20,        -- 落肩时翅膀收拢的角度
     -- 战斗时不挡视线：飞到右上方、往远离镜头的方向躲、缩小、灯光调暗
-    CombatBehavior = "dodge",   -- dodge（躲到一边）/ hide（隐身，战斗结束几秒后回来）
+    CombatBehavior = "hide",    -- hide（默认：一开打就飞走藏好，打完几秒飞回来）/ dodge（躲到一边，还在画面里）
+    CombatReturnDelay = 3,      -- 脱战后再等几秒才飞回来（打一下停一下时不来回飞）
     CombatExtraHeight = 55,     -- 战斗时额外飞高多少
     CombatForward = 60,         -- 战斗时往远离镜头的方向挪多少
     CombatSideScale = 1.3,      -- 战斗时横向距离放大倍数

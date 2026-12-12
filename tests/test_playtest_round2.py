@@ -82,6 +82,40 @@ def test_wwise_hook_off_by_default():
     assert hooked and not any("AkAudio" in h for h in hooked), hooked
 
 
+def test_combat_always_flies_away():
+    """站长 12-12 晚：打 Boss 时没飞走（Boss 没认出来，普通战斗是“躲到一边”）。进战斗就一定飞走。"""
+    L = _lua()
+    assert L.execute('return require("config").CombatBehavior') == "hide"
+    r = L.execute(r'''
+    local cfg = require("config")
+    local Live = require("livecfg")
+    Live.apply("CombatBehavior\tdodge\n", cfg, {})      -- 老设置页存的 dodge：不再认
+    local a = cfg.CombatBehavior
+    Live.apply("CombatMode\tdodge\n", cfg, {})          -- 新键：玩家自己选了躲开才躲开
+    local b = cfg.CombatBehavior
+    Live.apply("CombatMode\thide\n", cfg, {})
+    return a, b, cfg.CombatBehavior, cfg.HideInCombat''')
+    assert r == ("hide", "dodge", "hide", True), r
+    from spiritpal.settings_store import GAME_DEFAULTS, SettingsStore
+    assert GAME_DEFAULTS["CombatMode"] == "hide" and "CombatBehavior" not in GAME_DEFAULTS
+
+
+def test_settings_txt_no_duplicates():
+    from spiritpal import settings_store as ss
+    rd = pathlib.Path(tempfile.mkdtemp()) / "runtime"
+    rd.mkdir()
+    st = ss.SettingsStore.__new__(ss.SettingsStore)
+    st.runtime_dir = lambda: rd
+    (rd / "settings.txt").write_text("CombatBehavior\tdodge\nShowNameTag\t1\nNameTag\t阿萤\nBodyColor\t1,0,0\n", encoding="utf-8")
+    vals = st.load_game()
+    st.save_game(vals, {"body": [0, 1, 0]}, "小萤")
+    keys = [l.split("\t")[0] for l in (rd / "settings.txt").read_text(encoding="utf-8").splitlines() if "\t" in l]
+    assert len(keys) == len(set(keys)), keys
+    assert "CombatBehavior" not in keys and "ShowNameTag" not in keys, keys
+    txt = (rd / "settings.txt").read_text(encoding="utf-8")
+    assert "NameTag\t小萤" in txt and "CombatMode\thide" in txt, txt
+
+
 def test_dialogue_patterns():
     L = _lua()
     L.execute('U = require("util"); D = require("dialogue"); cfg = require("config")')
@@ -240,6 +274,7 @@ if __name__ == "__main__":
     test_npc_talk_counts_as_cutscene()
     test_minute_timer_and_combat_topics()
     test_talk_shot_is_reference_only()
+    test_settings_txt_no_duplicates()
     try:
         import lupa  # noqa: F401
     except ImportError:
@@ -248,6 +283,7 @@ if __name__ == "__main__":
         test_face_player_when_talking()
         test_no_name_tag_by_default()
         test_wwise_hook_off_by_default()
+        test_combat_always_flies_away()
         test_dialogue_patterns()
         test_dialogue_hook_sets_npc_talk()
     print("test_playtest_round2 OK")

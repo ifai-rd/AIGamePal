@@ -191,7 +191,11 @@ local function hiddenReason(ctx, cam)
     end
     -- 游戏人物在说话：飞开；对话中间停顿几秒不飞回来，免得一句一飞
     if cfg.HideWhenNpcTalk ~= false and (S.npcTalkUntil or 0) > 0 and os.clock() < S.npcTalkUntil + (cfg.NpcTalkReturnDelay or 6) then return "npc_talk" end
-    if (cfg.HideInCombat or cfg.CombatBehavior == "hide") and inCombat() then return "combat" end
+    if cfg.HideInCombat or cfg.CombatBehavior == "hide" then
+        -- 不靠 Boss 识别（实机那只 Boss 没认出来）：只要在打架就飞走；脱战后再等几秒才回来
+        if inCombat() then S.combatSeen = os.clock(); return "combat" end
+        if S.combatSeen and os.clock() - S.combatSeen < (cfg.CombatReturnDelay or 3) then return "combat" end
+    end
     -- 打 Boss 时别挡画面：3D 精灵藏起来，话照说（桌面右下角的小圆头像会冒字幕）
     if cfg.BossBehavior ~= "follow" and S.gs and S.gs.boss then return "boss" end
     -- 镜头被挤得太近（比如贴墙），精灵会糊在脸上，先隐身
