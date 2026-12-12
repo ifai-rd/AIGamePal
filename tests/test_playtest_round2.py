@@ -116,6 +116,36 @@ def test_settings_txt_no_duplicates():
     assert "NameTag\t小萤" in txt and "CombatMode\thide" in txt, txt
 
 
+def test_boss_bar_fallbacks():
+    """12-12 实机：Boss 没认出来。血条类名、指向 Boss 的字段名都能在 config 里改；血条在显示但找不到是谁的，也算在打 Boss。"""
+    L = _lua()
+    r = L.execute(r'''
+    U = require("util")
+    local GS = require("gamestate")
+    local cfg = require("config")
+    cfg.BossBarClasses = { "WB_Other_C", "WB_EnemyBossBar_C" }
+    local function W(extra)
+      local w = extra or {}
+      w.IsValid = function() return true end
+      w.GetAddress = function() return tostring(w) end
+      w.IsInViewport = function() return true end
+      w.GetVisibility = function() return 0 end
+      return w
+    end
+    local boss = { IsValid = function() return true end, GetAddress = function() return "b" end,
+                   GetFName = function() return { ToString = function() return "BP_Elder_Wolf_C_3" end } end }
+    FindAllOf = function(cls)
+      if cls == "WB_EnemyBossBar_C" then return { W({ OwnerCharacter = boss }) } end
+      return nil
+    end
+    local g = GS.new(cfg, function() end)
+    local a = g:_scanBoss()
+    FindAllOf = function(cls) if cls == "WB_EnemyBossBar_C" then return { W() } end end
+    local b = g:_scanBoss()
+    return a and a.name, b and b.name''')
+    assert r == ("Elder_Wolf", "Boss"), r
+
+
 def test_dialogue_patterns():
     L = _lua()
     L.execute('U = require("util"); D = require("dialogue"); cfg = require("config")')
@@ -284,6 +314,7 @@ if __name__ == "__main__":
         test_no_name_tag_by_default()
         test_wwise_hook_off_by_default()
         test_combat_always_flies_away()
+        test_boss_bar_fallbacks()
         test_dialogue_patterns()
         test_dialogue_hook_sets_npc_talk()
     print("test_playtest_round2 OK")

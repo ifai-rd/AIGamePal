@@ -37,6 +37,9 @@ return {
     CombatLight = 0.35,         -- 战斗时灯光亮度比例
     CombatHoldSeconds = 4,      -- 最后一次攻击/挨打后多久算脱战
     BossBehavior = "hide",      -- 打 Boss 时：hide（藏起来，只留桌面右下角的小圆头像说话）/ follow（照常跟着）
+    BossBarClasses = { "WB_BossHPBar_C" },  -- 游戏里 Boss 血条控件的类名（认 Boss 用），可以填好几个
+    BossBarActorFields = { "Character", "OwnerCharacter", "BossCharacter", "TargetCharacter", "Enemy", "Boss" }, -- 血条上指向 Boss 的字段
+    BossDiag = true,            -- 开打却没认出 Boss 时，把屏幕上像血条的控件类名写进日志（最多每分钟一次），方便照着改上面两项
     LeaveSeconds = 0.9,         -- 打架 / 打 Boss 要藏起来时，先飞走多久（秒），0 = 直接消失
     ArriveSeconds = 0.7,        -- 打完飞回来用多久（秒），0 = 直接出现
     LeaveRise = 220,            -- 飞走时往上飞多高

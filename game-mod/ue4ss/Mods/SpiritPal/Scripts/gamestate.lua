@@ -77,25 +77,65 @@ local function prettyName(actor)
     return name
 end
 
--- 找当前显示中的 Boss 血条（游戏自己的 WB_BossHPBar），读出 Boss 名字和血量
+-- 找当前显示中的 Boss 血条（游戏自己的血条控件），读出 Boss 名字和血量。
+-- 控件类名和“血条属于谁”的字段名都可以在 config.lua 改（BossBarClasses / BossBarActorFields）：
+-- 12-12 实机悲泣溪谷那只 Boss 没认出来，多半是类名或字段名不对。打开 BossDiag 后，每次开打会把屏幕上
+-- 名字像血条的控件类名写进日志，照着填。
 function GS:_scanBoss()
     local found
-    local ok, list = pcall(FindAllOf, "WB_BossHPBar_C")
-    if ok and list then
-        for _, w in ipairs(list) do
-            pcall(function()
-                if found or not U.valid(w) then return end
-                if w:IsInViewport() ~= true then return end
-                local vis = w:GetVisibility()
-                if vis == 1 or vis == 2 then return end   -- Collapsed / Hidden
-                local ch = w.Character
-                if not U.valid(ch) then return end
-                local hp, mx = readHealth(ch)
-                found = { actor = ch, name = prettyName(ch), hp = hp, max = mx, key = U.addr(ch) }
-            end)
+    local cfg = self.cfg
+    for _, cls in ipairs(cfg.BossBarClasses or { "WB_BossHPBar_C" }) do
+        local ok, list = pcall(FindAllOf, cls)
+        if ok and list then
+            for _, w in ipairs(list) do
+                pcall(function()
+                    if found or not U.valid(w) then return end
+                    if w:IsInViewport() ~= true then return end
+                    local vis = w:GetVisibility()
+                    if vis == 1 or vis == 2 then return end   -- Collapsed / Hidden
+                    local ch
+                    for _, f in ipairs(cfg.BossBarActorFields or { "Character" }) do
+                        local v = U.field(w, f)
+                        if U.valid(v) then ch = v; break end
+                    end
+                    if ch then
+                        local hp, mx = readHealth(ch)
+                        found = { actor = ch, name = prettyName(ch), hp = hp, max = mx, key = U.addr(ch) }
+                    else
+                        -- 血条在显示，但不知道是谁的：照样算在打 Boss（飞走、少说话），只是没有名字和血量
+                        found = { name = "Boss", key = U.addr(w) }
+                    end
+                end)
+            end
         end
+        if found then break end
     end
     return found
+end
+
+-- 诊断：屏幕上名字像血条的控件类名（开打时调，最多每分钟一次、每局 5 次，不在每帧里）
+function GS:_bossDiag()
+    local cfg = self.cfg
+    if not cfg.BossDiag then return end
+    local now = os.clock()
+    self.diagCount = self.diagCount or 0
+    if self.diagCount >= 5 or now - (self.lastDiag or -1e9) < 60 then return end
+    self.lastDiag, self.diagCount = now, self.diagCount + 1
+    local ok, list = pcall(FindAllOf, "UserWidget")
+    if not ok or not list then return end
+    local names, seen = {}, {}
+    for _, w in ipairs(list) do
+        pcall(function()
+            local n = w:GetClass():GetFName():ToString()
+            local low = n:lower()
+            if seen[n] or not (low:find("boss") or low:find("hp") or low:find("health") or low:find("enemy") or low:find("blood")) then return end
+            if w:IsInViewport() ~= true then return end
+            seen[n] = true
+            names[#names + 1] = n
+        end)
+    end
+    U.log("诊断 开打时屏幕上像血条的控件：" .. (#names > 0 and table.concat(names, "、") or "（没有）")
+        .. "；现在认 Boss 用的是：" .. table.concat(cfg.BossBarClasses or { "WB_BossHPBar_C" }, "、"))
 end
 
 -- 找体力属性：先用 config 里写的名字；读不到就在属性集里找名字带 Stamina / Endurance 的
@@ -208,6 +248,7 @@ function GS:update(ctx)
     if combat ~= self.combat then
         self.combat = combat
         self.emit(combat and "combat_start" or "combat_end", { boss = self.boss and self.boss.name or nil })
+        if combat and not self.boss then pcall(self._bossDiag, self) end
     end
 
     -- 发呆
