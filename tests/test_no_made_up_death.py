@@ -26,7 +26,7 @@ def test_death_record_in_prompt_and_fake_names_dropped():
 
 def test_real_boss_name_kept():
     b, llm, spoken = t.make([])
-    b.memory.data["boss_log"] = {"赤鬼王": {"attempts": 1, "deaths": 1}}
+    b.memory.data["boss_log"] = {"赤鬼王": {"attempts": 1, "deaths": 1, "best": None, "beaten_at": None, "first": "2026-12-12"}}
     assert b._known_name("赤鬼王")
     assert not b._known_name("血煞魔君")
     b.game_event({"type": "player_died", "boss": "赤鬼王", "bossHpRatio": 0.4, "deaths": 1})
