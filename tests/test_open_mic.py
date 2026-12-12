@@ -68,6 +68,27 @@ def test_open_mic_gating_and_idle():
     assert m.on is False                  # 一分钟没人说话自动关
 
 
+def test_speaker_or_headphones_auto():
+    busy = {"v": True}
+    m = OpenMic({}, lambda a: None, lambda: busy["v"])
+    assert m.mode == "speaker"                      # 没判断出来前按音箱算（保守）
+    for i in range(30):                             # 她说话时麦克风很安静：戴耳机
+        m.step(noise(0.1), now=i * 0.1)
+    assert m.mode == "headphones" and m.tail < 0.5
+    for i in range(60):                             # 她说话时麦克风里全是她的声音：开音箱
+        m.step(voice(0.1), now=10 + i * 0.1)
+    assert m.mode == "speaker" and m.tail >= 0.8 and m.seg.ratio > 3
+    # 戴耳机：她说话时你开口，直接打断她，你的话照样收下
+    barged, got = [], []
+    hp = OpenMic({"output": "headphones"}, got.append, lambda: True, on_barge=lambda: barged.append(1))
+    hp.step(np.concatenate([noise(0.5), voice(1.5), noise(1.2)]), now=1)
+    assert barged == [1] and len(got) == 1
+    fixed = OpenMic({"output": "headphones"}, lambda a: None, lambda: True)
+    for i in range(60):
+        fixed.step(voice(0.1), now=i * 0.1)
+    assert fixed.mode == "headphones"               # 手动指定了就不自动改
+
+
 def test_double_tap():
     ups, dbl = [], []
     hk = Hotkeys({"push_to_talk": "`"}, lambda: None, lambda short=False: ups.append(short), {},
@@ -98,5 +119,6 @@ if __name__ == "__main__":
     test_segmenter_ignores_blips_and_learns_noise()
     test_keep_text()
     test_open_mic_gating_and_idle()
+    test_speaker_or_headphones_auto()
     test_double_tap()
     print("test_open_mic OK")
