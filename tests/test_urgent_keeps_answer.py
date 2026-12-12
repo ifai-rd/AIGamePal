@@ -1,0 +1,101 @@
+"""#39：玩家刚问完，残血提醒插进来，回答不能被整段扔掉：提醒插到最前面喊，回答接着说完。"""
+import pathlib
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "companion"))
+from spiritpal.brain import Brain  # noqa: E402
+from spiritpal.config import load_config, load_persona  # noqa: E402
+from spiritpal.llm import Chunk  # noqa: E402
+from spiritpal.speaker import Speaker  # noqa: E402
+
+
+class SlowTTS:
+    def synth(self, text):
+        time.sleep(0.05)
+        return [0.0] * 2400, 24000
+
+
+class Player:
+    """播一句要 0.3 秒，可以被 stop 掐断。"""
+    def __init__(self): self.playing, self._stop = False, threading.Event()
+    on_level = None
+    def stop(self): self._stop.set()
+    def play(self, a, r):
+        self._stop.clear(); self.playing = True
+        self._stop.wait(0.3); self.playing = False
+        return True
+
+
+class Link:
+    def state(self): return {"inGame": True, "combat": True, "hp": 50, "hpMax": 1000, "sessionMinutes": 3, "deaths": 1}
+    def connected(self): return True
+    def __getattr__(self, name): return lambda *a, **k: None
+
+
+class LLM:
+    """像真模型一样一点一点吐字。"""
+    tools_supported = False
+    provider = "ollama"
+    def can_see(self): return False
+    def stream(self, msgs, tools=None, max_tokens=0, temperature=None):
+        for piece in ["【平静】", "哼，", "上次那个", "怪确实厉害。", "但这次", "你状态更好，", "完全有机会。"]:
+            time.sleep(0.15)
+            yield Chunk(text=piece)
+        yield Chunk(text="", done=True)
+
+
+def test_speaker_urgent_keeps_rest():
+    spoken = []
+
+    class UI:
+        def subtitle(self, t, s): spoken.append(t)
+        def speaking(self, on): pass
+    sp = Speaker(SlowTTS(), Player(), Link(), UI())
+    for t in ["第一句。", "第二句。", "第三句。"]:
+        sp.say(t)
+    time.sleep(0.15)
+    sp.say_urgent("喝药喝药！")
+    t0 = time.time()
+    while sp.busy and time.time() - t0 < 5:
+        time.sleep(0.05)
+    assert "喝药喝药！" in spoken and spoken.index("喝药喝药！") <= 1, spoken
+    for t in ["第二句。", "第三句。"]:
+        assert spoken.count(t) == 1, spoken       # 一句不丢、也不重复
+    assert spoken.index("第三句。") > spoken.index("喝药喝药！")
+
+
+def test_low_hp_does_not_swallow_answer():
+    spoken = []
+
+    class UI:
+        def subtitle(self, t, s): spoken.append(t)
+        def speaking(self, on): pass
+        def status(self, t): pass
+        def user_text(self, t): pass
+    cfg = load_config()
+    sp = Speaker(SlowTTS(), Player(), Link(), UI())
+    b = Brain(cfg, load_persona("ayin"), LLM(), None, Link(), sp, pathlib.Path(tempfile.mkdtemp()), UI())
+    b.line_pool = False
+    b.cfg["banter"]["acks"] = False
+    b.quick_urgent = True
+    b.persona.data.setdefault("quick_lines", {})["critical_hp"] = ["【激动】喝药喝药！"]
+    b.user_said("我上次是怎么死的？")
+    time.sleep(0.7)                         # 回答刚说出第一句
+    b.game_event({"type": "critical_hp", "hp": 50, "max": 1000, "combat": True})  # “有事才说”模式下也会喊的那种
+    t0 = time.time()
+    time.sleep(0.3)
+    while (sp.busy or getattr(b, "_answering", False) or not b._jobs.empty()) and time.time() - t0 < 8:
+        time.sleep(0.05)
+    text = "".join(spoken)
+    assert "喝药喝药！" in text, spoken
+    assert "完全有机会。" in text, f"回答后半段被扔了：{spoken}"
+
+
+if __name__ == "__main__":
+    test_speaker_urgent_keeps_rest()
+    test_low_hp_does_not_swallow_answer()
+    print("test_urgent_keeps_answer OK")
