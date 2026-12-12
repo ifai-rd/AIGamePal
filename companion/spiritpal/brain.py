@@ -226,6 +226,7 @@ class Brain:
         self._jobs: queue.PriorityQueue = queue.PriorityQueue()
         self._counter = 0
         self._cancel = 0
+        self._cancel_why = ""
         self._last_spoke = 0.0
         self._last_event: dict[str, float] = {}
         self._user_last = time.time()
@@ -301,6 +302,7 @@ class Brain:
         for job in kept:
             self._jobs.put(job)
         if self._cur_kind and not getattr(self, "_answering", False):
+            self._cancel_why = "玩家开口，丢掉闲话"
             self._cancel += 1          # 正在想 / 正在说的是闲话或事件吐槽：作废
             self.speaker.stop()
 
@@ -598,7 +600,9 @@ class Brain:
         return {"minutes": int((time.time() - s["start"]) / 60), "deaths": s["deaths"],
                 "beaten": "、".join(s["beaten"]) or "没有", "met": "、".join(s["met"]) or "没有"}
 
-    def interrupt(self):
+    def interrupt(self, why: str = ""):
+        import traceback
+        self._cancel_why = why or " ← ".join(f"{f.name}" for f in traceback.extract_stack(limit=5)[:-1][::-1])
         self._cancel += 1
         self.speaker.stop()
         # 清掉还没处理的事件吐槽
@@ -825,6 +829,7 @@ class Brain:
         in_think = False
         for c in chunks:
             if cancel_id != self._cancel:
+                log.debug("回答没说完就停了：被打断（%s）。已生成：%s", self._cancel_why, full[-40:])
                 return full
             t = c.text
             if not t:
@@ -866,6 +871,7 @@ class Brain:
                 stop = not self._say_limited(buf, emote, state)
                 emote, buf = None, ""
             if stop:
+                log.debug("回答到句数上限，后面不念：%s", buf[:40])
                 buf = ""
                 break
         if buf.strip() and cancel_id == self._cancel and state["count"] < state["limit"]:
@@ -881,6 +887,12 @@ class Brain:
             changes = self_tune.extract(full)[1]
             if not changes and (self_tune.PROMISE_RE.search(said) or self_tune.USER_ASK_RE.search(self._last_user_text)):
                 changes = self._confirm_setting(said)   # 嘴上答应了却没打标记 / 玩家像是提了要求：让她再确认一次该调什么
+            group = lambda n: "频率" if n in ("话多少", "找话间隔") else n   # 这两项算一件事
+            if len({group(n) for n, _, _ in changes}) > 1 and not re.search(r"也|还有|顺便|另外|再把|同时|和", self._last_user_text):
+                # 一句话只调一件事（#41 复测：“好吵啊”她连语速也调慢了）。玩家明说了两件事才调两项
+                log.info("一句话调了好几项，只留第一件：%s", changes)
+                first = group(changes[0][0])
+                changes = [c for c in changes if group(c[0]) == first]
             changes = self._pair_interval(changes)
             for name, value, minutes in changes:
                 self._apply_setting(name, value, minutes)

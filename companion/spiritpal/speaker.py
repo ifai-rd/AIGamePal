@@ -34,9 +34,9 @@ class Speaker:
         text = text.strip()
         if not text:
             return
-        with self._lock:
+        with self._lock:   # 读 gen 和入队放在锁里：插队（say_urgent）同时进来的句子才不会被当成作废的
             self._busy += 1
-        self._text_q.put((self._gen, text, emote))
+            self._text_q.put((self._gen, text, emote))
 
     def say_urgent(self, text: str, emote: str | None = None):
         """要紧的话插到最前面（残血喊喝药）：正在播的那句掐掉，插完再把没说完的接着说，不扔。
@@ -61,10 +61,10 @@ class Speaker:
                     pass
             self._playing = self._synthing = None
             self._gen += 1
+            for t, e in [(text, emote), *pending]:   # 在锁里重新排队：别的线程这时说的句子只能排在后面
+                self._busy += 1
+                self._text_q.put((self._gen, t, e))
         self.player.stop()
-        self.say(text, emote)
-        for t, e in pending:
-            self.say(t, e)
 
     def stop(self):
         """立刻闭嘴（按下说话键时打断自己）。"""
@@ -93,6 +93,7 @@ class Speaker:
                 except queue.Empty:
                     gen = None
                 if gen is not None and gen != self._gen:   # 已作废（打断 / 插队时已重新排过）
+                    log.debug("作废的句子不念：%s", text)
                     self._busy = max(0, self._busy - 1)
                     continue
                 if gen is not None:

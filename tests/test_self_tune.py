@@ -203,3 +203,26 @@ if __name__ == "__main__":
     test_failure_is_admitted()
     test_events_never_change_settings()
     print("test_self_tune OK")
+
+
+def test_one_change_per_sentence():
+    # #41 复测：“好吵啊”她连语速也调慢了。一句话只调一项
+    b, *_ = make(["【平静】行行行，本萤小声点、慢点说。【设置 话多少=0.2 语速=慢】"])
+    saved = []
+    b.on_setting = lambda n, v, m: saved.append(n)
+    b.chattiness, b.quiet_seconds = 0.45, 35
+    b.user_said("好吵啊")
+    settle(b)
+    assert saved == ["话多少", "找话间隔"], saved
+    # 玩家明说了两件事：两项都调
+    b2, *_ = make(["【平静】好。【设置 语速=慢 头像字幕=关】"])
+    saved2 = []
+    b2.on_setting = lambda n, v, m: saved2.append(n)
+    b2.user_said("说慢点，字幕也关了吧")
+    settle(b2)
+    assert saved2 == ["语速", "头像字幕"], saved2
+
+
+if __name__ == "__main__":
+    test_one_change_per_sentence()
+    print("test_one_change_per_sentence OK")
