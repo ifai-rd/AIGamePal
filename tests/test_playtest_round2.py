@@ -213,7 +213,7 @@ def test_dialogue_hook_sets_npc_talk():
 
 
 # ---------------------------------------------------------------- 陪伴程序：大定时器、打架少说、按键截图
-def _sim_brain(can_see=False):
+def _sim_brain(can_see=False, no_worker=False):
     import sim_session
     from spiritpal import brain as brain_mod
     from spiritpal.config import load_config, load_persona
@@ -237,7 +237,13 @@ def _sim_brain(can_see=False):
     cfg = load_config()
     link = sim_session.Link()
     sp = Speaker(NoTTS(), types.SimpleNamespace(playing=False, stop=lambda: None, play=lambda a, r: True), link, UI())
-    b = brain_mod.Brain(cfg, load_persona("ayin"), LLM(), None, link, sp, pathlib.Path(tempfile.mkdtemp()), UI())
+    orig = brain_mod.Brain._worker
+    if no_worker:
+        brain_mod.Brain._worker = lambda self: None   # 不让后台线程把排队的话取走，方便检查队列
+    try:
+        b = brain_mod.Brain(cfg, load_persona("ayin"), LLM(), None, link, sp, pathlib.Path(tempfile.mkdtemp()), UI())
+    finally:
+        brain_mod.Brain._worker = orig
     b.line_pool = False
     return b, link, sent
 
@@ -271,30 +277,37 @@ def test_minute_timer_and_combat_topics():
 
 
 def test_talk_shot_is_reference_only():
+    """站长：按的这一次对话，就给这一次的截图，不要给上次的。截图跟着这一句走，按下说话键那一刻截。"""
     import spiritpal.vision as vision
-    b, link, sent = _sim_brain(can_see=True)
+    b, link, sent = _sim_brain(can_see=True, no_worker=True)
     old = vision.grab_screen
-    vision.grab_screen = lambda side=1024: ("SHOT", "ok")
+    shots = iter(["SHOT1", "SHOT2", "SHOT3", "SHOT4"])
+    vision.grab_screen = lambda side=1024: (next(shots), "ok")
     try:
-        b._grab_talk_shot()
+        # 连着说两句：按键截 SHOT1 → 说第一句；按键截 SHOT2 → 说第二句。两句还在排队
+        b.talk_key_down(); b.user_said("你少说两句吧")
+        b.talk_key_down(); b.user_said("这是什么")
+        jobs = sorted(b._jobs.queue)
+        assert [j[2][1][1] for j in jobs] == ["SHOT1", "SHOT2"], jobs
         n = len(sent)
-        b._reply("你少说两句吧")
+        b._reply(jobs[0][2][1][0], shot=jobs[0][2][1][1])
         last = sent[n][-1]
-        assert last.get("images") == ["SHOT"], last
-        assert "只当参考" in last["content"]
-        assert "她能调的设置" in sent[n][0]["content"] or "设置" in sent[n][0]["content"], "带图也要能调设置（按文字判断）"
-        # 截图只用一次；超过 30 秒的旧图不用
+        assert last.get("images") == ["SHOT1"] and "只当参考" in last["content"], last
+        assert "设置" in sent[n][0]["content"], "带图也要能调设置（按文字判断）"
         n = len(sent)
         b._reply("今天天气不错")
-        assert not sent[n][-1].get("images")
-        # 看不了图的模型不截
+        assert not sent[n][-1].get("images"), "没有自己的截图就不带图，不拿上次的"
+        # 打字（没按键）：说的时候现在截
+        b.user_said("打字问一句")
+        assert sorted(b._jobs.queue)[-1][2][1][1] == "SHOT3"
+        # 看一眼自己截，不用说话截图
+        b.user_said("", look=True)
+        assert sorted(b._jobs.queue)[-1][2][0] == "look"
+        # 看不了图的模型不截；设置里关掉也不截
         b2, _, _ = _sim_brain(can_see=False)
-        b2._grab_talk_shot()
-        assert b2._talk_shot is None
-        # 设置里关掉
+        assert b2._talk_shot_now() is None
         b.cfg["vision"]["on_talk"] = False
-        b._grab_talk_shot()
-        assert b._talk_shot is None
+        assert b._talk_shot_now() is None
     finally:
         vision.grab_screen = old
 

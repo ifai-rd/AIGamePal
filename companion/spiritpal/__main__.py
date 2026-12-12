@@ -181,6 +181,8 @@ class App:
         if self.open_mic:
             self.open_mic.paused = True
         self.brain.interrupt()
+        # 按下那一刻截图，跟着这一句走（后台截，不耽误开麦）
+        threading.Thread(target=self.brain.talk_key_down, daemon=True, name="talk-shot").start()
         try:
             self.recorder.start()
         except Exception as e:
