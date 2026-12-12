@@ -1013,8 +1013,8 @@ class Brain:
             stop = False
             while True:
                 m = SENT_END.search(buf)
-                if not m:
-                    break
+                if not m or (m.end() == len(buf) and buf[-1] in "…~～"):
+                    break   # “……”“~~”可能还没吐完：等下一段，免得单念一个“…”
                 sent, buf = buf[: m.end()], buf[m.end():]
                 if sent.strip():
                     if not self._say_limited(sent, emote, state):
