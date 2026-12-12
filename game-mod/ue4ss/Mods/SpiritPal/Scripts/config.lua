@@ -91,6 +91,12 @@ return {
     MaxWingStepDeg = 30,        -- 翅膀一帧最多转多少度，超过会自动扇慢一点（防“抽帧感”）
     FlapAngle = 38,             -- 兼容旧配置：hover 的摆动角度
     TurnRate = 5.0, MaxLean = 18,
+    MaxTurnSpeed = 300,         -- 转身最快每秒多少度
+    -- 平时的朝向："follow"＝和角色看同一个方向（朝镜头侧过来一点），偶尔看一眼角色或镜头；"camera"＝一直面朝镜头（旧行为）
+    IdleFace = "follow",
+    IdleTurnToCamera = 50,      -- 平时最多朝镜头侧过来多少度（0＝完全背对镜头，90＝侧脸）
+    GlanceEvery = 9,            -- 大约每隔几秒“看一眼”
+    GlanceCameraChance = 0.2,   -- 看一眼时，看镜头的概率（其余是看角色）
     Scale = 1.0,                -- 整体缩放
 
     ---------------------------------------------------------------- 外观
