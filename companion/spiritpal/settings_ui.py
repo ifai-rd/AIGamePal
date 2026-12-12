@@ -1352,8 +1352,18 @@ class SettingsWindow(QWidget):
                 sid = sk.id
                 if sid in skinlib.BUILTIN:   # 别盖掉自带形象
                     sid = sk.id = sid + "_导入"
+                # 同时存一份高清版（原模型的三角形和贴图），游戏里能画就用高清的，画不了再用小方块
+                hd_note = ""
+                try:
+                    st = skinlib.export_hd(Path(path), d, sid, yaw_deg=yaw)
+                    sk.hd = st["spm"]
+                    hd_note = f"，高清版 {st['tris']} 个三角形"
+                except skinlib.ImportErrorCN as e:
+                    hd_note = f"（高清版没做成：{e}）"
+                except Exception as e:  # noqa: BLE001
+                    hd_note = f"（高清版没做成：{e}）"
                 (d / f"{sid}.skin").write_text(skinlib.dumps(sk, f"由 {Path(path).name} 转换（零伴设置页）"), encoding="utf-8")
-                res = ("ok", sid, f"导入好了：{sk.voxel_count} 个小方块、{len(sk.colors)} 种颜色，已经换上，游戏里 2 秒内生效")
+                res = ("ok", sid, f"导入好了：{sk.voxel_count} 个小方块、{len(sk.colors)} 种颜色{hd_note}，已经换上，游戏里 2 秒内生效")
             except skinlib.ImportErrorCN as e:
                 res = ("err", None, str(e))
             except Exception as e:  # noqa: BLE001

@@ -102,6 +102,11 @@ return {
     -- 或者设置页“形象 → 导入 3D 模型”生成的名字。形象文件在 Scripts/skins 和 runtime/skins 里
     Skin = "ayin",
     BodyOverrideScale = 1.0,
+    -- 高清模型：设置页导入的 3D 模型会同时存一份高清版（原模型的三角形 + 贴图）。
+    -- true＝游戏里能画就用高清版，画不了自动退回小方块；false＝一直用小方块。
+    HDModel = true,
+    HDDoubleSided = true,       -- 正反两面都画（防止模型朝向约定不同时看起来是空的）
+    HDMaterial = "auto",        -- 贴图用的材质，auto＝自动挑；也可以填材质路径，配合 HDMaterialParam（贴图参数名）
     -- 颜色（0~1）。陪伴程序换角色时会通过指令覆盖。
     BodyColor = { R = 1.00, G = 0.86, B = 0.55 },
     WingColor = { R = 0.55, G = 0.92, B = 1.00 },
