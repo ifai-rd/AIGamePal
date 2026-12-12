@@ -474,6 +474,9 @@ RegisterKeyBind(key(cfg.KeyDiagnostics), { ModifierKey.CONTROL, ModifierKey.SHIF
             local hp, mx = GameState.readHealth(ctx.pawn)
             U.log("诊断 hp=" .. tostring(hp) .. "/" .. tostring(mx))
             U.log("诊断 属性名=" .. table.concat(GameState.listAttrs(ctx.pawn), ","))
+            -- 能不能在游戏里直接画高清模型（不用虚幻编辑器）
+            local okp, perr = pcall(function() require("probe").run(S.body, ctx.world, MOD_DIR .. "/Scripts") end)
+            if not okp then U.log("高清模型检查 出错：" .. tostring(perr)) end
         end
         S.bubble:say("诊断信息写好啦，在 runtime/spiritpal.log 里～", 3)
     end)
