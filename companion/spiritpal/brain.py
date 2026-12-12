@@ -513,6 +513,12 @@ class Brain:
         m = TAG_RE.match(line)
         emote = EMOTE_TAGS[m.group(1)] if m else "excited"
         line = line[m.end():] if m else line
+        if getattr(self, "_answering", False):
+            # 正在回答玩家：插到最前面喊，回答接着说完（#39：问完 1 秒残血，回答被整段丢掉）
+            self.speaker.say_urgent(line, emote)
+            self._log_line(line)
+            self._last_spoke = now
+            return True
         if self.speaker.busy:
             self.interrupt()  # 正在闲聊就打断，先喊救命
         self.speaker.say(line, emote)
@@ -617,6 +623,7 @@ class Brain:
                     log.debug("备台词失败：%s", e)
                 continue
             self._cur_kind = payload.get("type", "") if kind == "event" else ""
+            self._answering = kind in ("user", "look")
             try:
                 if kind == "user":
                     self._reply(payload)
@@ -628,6 +635,8 @@ class Brain:
                 log.exception("处理失败")
                 if self.ui:
                     self.ui.status(f"出错了：{e}")
+            finally:
+                self._answering = False
 
     def _game_context(self) -> str:
         s = self.link.state() if self.link else {}
@@ -699,8 +708,8 @@ class Brain:
         """她答应了改说话方式（“这就收一收”）却没打标记：小模型常这样。再问她一次，只要标记。"""
         msgs = [{"role": "system", "content": self_tune.describe(self._tune_now())},
                 {"role": "user", "content": f"玩家说：「{self._last_user_text}」\n你回答：「{said}」\n"
-                                            "你答应了的事要真的做到。现在只输出对应的设置标记（可以多个），不用说别的话；"
-                                            "如果你其实没答应改什么，就只输出【设置 无】。"}]
+                                            "玩家要是对你说话的方式提了要求（要你安静、少说、说慢点、字幕挡住了……），或者你答应了要改，就要真的做到。"
+                                            "现在只输出对应的设置标记，不用说别的话；玩家其实没这个意思，就只输出【设置 无】。"}]
         try:
             out = "".join(c.text or "" for c in self.llm.stream(msgs, None, max_tokens=60, temperature=0.2))
         except TypeError:
@@ -711,6 +720,23 @@ class Brain:
         changes = self_tune.extract(out)[1]
         log.info("她答应了却没打标记，再确认一次：%s → %s", said[:30], changes or "不调")
         return changes
+
+    def _pair_interval(self, changes: list) -> list:
+        """只调了话多少：找话间隔跟着变，让玩家听得出来。
+        #41 复测：0.45 → 0.3 只让间隔从 62 秒变成 71 秒，“少说两句”几乎没感觉。现在调低至少翻倍，调高减半。"""
+        names = {n for n, _, _ in changes}
+        if "话多少" not in names or "找话间隔" in names or self.quiet_seconds <= 0:
+            return changes
+        new = next(v for n, v, _ in changes if n == "话多少")
+        mins = next(m for n, _, m in changes if n == "话多少")
+        q = int(self.quiet_seconds)
+        if new < self.chattiness - 0.01:
+            q2 = min(600, max(2 * q, q + 30))
+        elif new > self.chattiness + 0.01:
+            q2 = max(15, q // 2)
+        else:
+            return changes
+        return changes + [("找话间隔", q2, mins)]
 
     def _apply_setting(self, name: str, value, minutes):
         old = self._tune_now().get(name)
@@ -825,8 +851,9 @@ class Brain:
         said = "".join(state["said"]).strip()
         if cancel_id == self._cancel and mode == "chat":   # 只认回答玩家闲聊时的设置标记
             changes = self_tune.extract(full)[1]
-            if not changes and self_tune.PROMISE_RE.search(said):
-                changes = self._confirm_setting(said)   # 嘴上答应了却没打标记：让她再确认一次该调什么
+            if not changes and (self_tune.PROMISE_RE.search(said) or self_tune.USER_ASK_RE.search(self._last_user_text)):
+                changes = self._confirm_setting(said)   # 嘴上答应了却没打标记 / 玩家像是提了要求：让她再确认一次该调什么
+            changes = self._pair_interval(changes)
             for name, value, minutes in changes:
                 self._apply_setting(name, value, minutes)
         self._log_line(said)
@@ -882,7 +909,9 @@ class Brain:
         tools = TOOLS if self.llm.tools_supported else None
         mode = "chat"
         # 听起来像在问攻略：不指望模型自己去查（实测 4 个本地模型 24 次里 0 次主动调用），程序先查
-        if GUIDE_WORDS.search(text) and not img:
+        # 只因为提到 Boss 就当问攻略不行：“你先别说了，我打 Boss”是要她安静（#41 复测两次都被当成问攻略）
+        asks_quiet = self_tune.USER_ASK_RE.search(text) and not GUIDE_WORDS.search(re.sub(r"boss|首领", "", text, flags=re.I))
+        if GUIDE_WORDS.search(text) and not img and not asks_quiet:
             mode = "guide"
             tools = None
             # 问的是哪个 Boss：问题里点名的，或者正在打的（“这关怎么过”）。资料里得真提到它才算查到，
