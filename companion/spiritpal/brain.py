@@ -175,6 +175,10 @@ MOMENT_EVENTS = {"boss_appeared", "boss_gone", "player_died", "story_done", "ite
 # 按键说话时附上的画面：只当参考
 TALK_SHOT_NOTE = ("\n（附图是玩家说这句话时的游戏画面，只当参考：问题跟画面有关就照着画面答，"
                   "比如问“这是什么”“这个怎么打”；问题跟画面无关就别提画面，也不要描述画面。）")
+# 按键时附上两张：几秒前的画面 + 现在的画面（道具说明、字幕可能刚被点掉）
+TALK_SHOTS_NOTE = ("\n（附了两张游戏画面，只当参考：第一张是 {ago} 秒前的，第二张是玩家说这句话时的。"
+                   "玩家可能刚把道具说明、字幕之类关掉了，问“刚才那个”“那个道具”时看第一张；"
+                   "问题跟画面无关就别提画面，也不要描述画面。）")
 # 过场至少这么长才算“看完一段剧情”（短的镜头切换、开门动画不算）
 STORY_MIN_SECONDS = 12
 # 台词记录里写的事件名（给剪视频的人看）
@@ -575,18 +579,46 @@ class Brain:
         if dur >= STORY_MIN_SECONDS:
             self.game_event({"type": "story_done", "seconds": int(dur), "_img": imgs[-1] if imgs else None})
 
-    def _talk_shot_now(self) -> str | None:
+    def _talk_shot_now(self):
         """截一张当前画面，回答这一句时当参考（站长：问它东西时让它看得到我现在的画面）。
-        [vision] on_talk = false 可关；看不了图的模型不截。"""
-        if not (self.cfg.get("vision", {}) or {}).get("on_talk", True) or not self._story_can_see():
+        如果最近 10 秒里有和现在差别很大的画面（比如刚点掉的道具说明），一起带上。
+        [vision] on_talk = false 可关；看不了图的模型不截。
+        返回 None / 一张图（base64）/ {"imgs": [旧图, 现在], "ago": 旧图是几秒前}，跟着这一句走。"""
+        vc = self.cfg.get("vision", {}) or {}
+        if not vc.get("on_talk", True) or not self._story_can_see():
             return None
         try:
-            from .vision import grab_screen
-            img, _why = grab_screen(int((self.cfg.get("vision", {}) or {}).get("max_side", 1024)))
-            return img
+            from .vision import grab_screen_with_thumb
+            img, _why, th = grab_screen_with_thumb(int(vc.get("max_side", 1024)))
         except Exception as e:  # noqa: BLE001
             log.debug("说话时截图失败：%s", e)
             return None
+        if not img:
+            return None
+        rec = getattr(self, "recent", None)
+        old = rec.pick(th, time.time()) if rec else None
+        if old:
+            ago = max(1, int(round(old[1])))
+            log.debug("说话截图：附上 %d 秒前的一张", ago)
+            return {"imgs": [old[0], img], "ago": ago}
+        return img
+
+    def start_recent(self) -> None:
+        """后台留最近 10 秒的画面（[vision] recent = false 可关）。只在游戏里、模型能看图时才截。"""
+        vc = self.cfg.get("vision", {}) or {}
+        if getattr(self, "recent", None) or not vc.get("recent", True) or not vc.get("on_talk", True):
+            return
+        from .vision import RecentScreens
+
+        def should_run():
+            try:
+                return bool(self.link.connected()) and self._story_can_see()
+            except Exception:  # noqa: BLE001
+                return False
+
+        self.recent = RecentScreens(float(vc.get("recent_every", 2.0)), float(vc.get("recent_seconds", 10.0)),
+                                    int(vc.get("max_side", 1024)), should_run)
+        self.recent.start()
 
     def talk_key_down(self) -> None:
         """按下说话键那一刻截图（比识别完再截更贴近“当次”的画面）。跟着这一句走，用完就扔。"""
@@ -1247,7 +1279,7 @@ class Brain:
         except Exception:  # noqa: BLE001
             return False
 
-    def _reply(self, text: str, look: bool = False, auto: bool = False, shot: str | None = None):
+    def _reply(self, text: str, look: bool = False, auto: bool = False, shot=None):
         self._answering = not auto
         try:
             return self._reply_inner(text, look, auto, shot)
@@ -1255,7 +1287,7 @@ class Brain:
             self._answering = False
             self._ack_token = None
 
-    def _reply_inner(self, text: str, look: bool = False, auto: bool = False, shot: str | None = None):
+    def _reply_inner(self, text: str, look: bool = False, auto: bool = False, shot=None):
         from .vision import LOOK_WORDS
 
         cancel_id = self._cancel
@@ -1334,8 +1366,12 @@ class Brain:
         else:
             # 这一句自己的截图，只当参考：说什么、调不调设置还按文字判断（问攻略、让她安静照常）
             if shot and mode in ("chat", "guide"):
-                msgs[-1] = {**msgs[-1], "content": msgs[-1]["content"] + TALK_SHOT_NOTE}
-                msgs = self.llm.with_image(msgs, shot, self.llm.provider)
+                if isinstance(shot, dict):
+                    note, imgs = TALK_SHOTS_NOTE.format(ago=shot.get("ago", 5)), shot.get("imgs")
+                else:
+                    note, imgs = TALK_SHOT_NOTE, shot
+                msgs[-1] = {**msgs[-1], "content": msgs[-1]["content"] + note}
+                msgs = self.llm.with_image(msgs, imgs, self.llm.provider)
 
         if mode == "chat":
             msgs[0]["content"] += "\n" + self_tune.describe(self._tune_now())

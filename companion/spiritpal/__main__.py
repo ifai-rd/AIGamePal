@@ -153,6 +153,10 @@ class App:
             guides = GuideFinder(self.cfg["guides"], APP_DIR)
             self.brain = Brain(self.cfg, self.persona, llm, guides, self.link, self.speaker, APP_DIR, ui)
             self.speaker.precache([x for v in self.brain.ack_lines().values() for x in v])   # 应声提前合成好
+            try:
+                self.brain.start_recent()   # 最近 10 秒的画面，按说话键时能看到刚点掉的说明
+            except Exception as e:  # noqa: BLE001
+                log.debug("回看截图没开：%s", e)
             self.brain.on_setting = getattr(self, "on_setting", None)
             self.brain.settings_now = getattr(self, "settings_now", None)
             if self.cfg["banter"].get("report_card", True):

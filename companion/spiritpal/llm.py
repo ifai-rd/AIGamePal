@@ -66,16 +66,19 @@ class LLM:
         return self._vision
 
     @staticmethod
-    def with_image(messages: list[dict], image_b64: str, provider: str = "ollama") -> list[dict]:
-        """把截图挂到最后一条用户消息上。"""
+    def with_image(messages: list[dict], image_b64, provider: str = "ollama") -> list[dict]:
+        """把截图挂到最后一条用户消息上。image_b64 可以是一张，也可以是按时间先后排好的几张。"""
+        imgs = [image_b64] if isinstance(image_b64, str) else [i for i in (image_b64 or []) if i]
         msgs = [dict(m) for m in messages]
+        if not imgs:
+            return msgs
         for m in reversed(msgs):
             if m.get("role") == "user":
                 if provider == "ollama":
-                    m["images"] = [image_b64]
+                    m["images"] = imgs
                 else:
-                    m["content"] = [{"type": "text", "text": m.get("content", "")},
-                                    {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + image_b64}}]
+                    m["content"] = [{"type": "text", "text": m.get("content", "")}] + [
+                        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + i}} for i in imgs]
                 break
         return msgs
 
