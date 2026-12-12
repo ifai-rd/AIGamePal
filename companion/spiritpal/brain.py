@@ -826,10 +826,24 @@ class Brain:
         """带截图时只留最近两轮对话：图 + 一长串旧聊天，小模型容易偷懒照抄自己的旧回答（12-12 实测，#48）。"""
         last = msgs[-1] if msgs else {}
         has_img = bool(last.get("images")) or isinstance(last.get("content"), list)
+        self._trimmed_img = has_img
         if not has_img:
             return msgs
         head = [m for m in msgs[:1] if m.get("role") == "system"]
         mid = msgs[len(head):-1]
+        # 以前看着截图说的话（“天赋图”“血条剩一半”）连同那次的问题一起拿掉：她会把旧画面当成这张图里的
+        old = set(getattr(self, "_img_answers", []))
+        keep = []
+        for i, m in enumerate(mid):
+            nxt = mid[i + 1] if i + 1 < len(mid) else None
+            if m.get("role") == "assistant" and m.get("content") in old:
+                continue
+            if m.get("role") == "user" and nxt and nxt.get("role") == "assistant" and nxt.get("content") in old:
+                continue
+            keep.append(m)
+        if len(keep) < len(mid):
+            log.info("带截图回答：去掉以前看图时的 %d 条对话", len(mid) - len(keep))
+        mid = keep
         if len(mid) > 4:
             log.info("带截图回答：聊天记录只留最近 2 轮（原来 %d 条）", len(mid))
             mid = mid[-4:]
@@ -1040,7 +1054,7 @@ class Brain:
         if mode == "chat":
             msgs[0]["content"] += "\n" + self_tune.describe(self._tune_now())
         self._last_user_text = text
-        msgs = self._trim_for_image(msgs)
+        msgs = self._trim_for_image(msgs)   # 也记下这次带没带图（_trimmed_img）
 
         def gen(m=None):
             for c in self.llm.stream(m or msgs, tools):
@@ -1087,6 +1101,10 @@ class Brain:
             self.ui.status("")
         self.history.append({"role": "user", "content": text})
         self.history.append({"role": "assistant", "content": answer})
+        if getattr(self, "_trimmed_img", False) and answer:
+            # 看着截图说的话：下次带新截图时不给她看，免得把旧画面当成眼前的（站长 12-12：只用当次截图）
+            self.__dict__.setdefault("_img_answers", []).append(answer)
+            self._img_answers = self._img_answers[-20:]
 
     def _known_name(self, name: str) -> bool:
         """这个名字在 Boss 档案、正在打的 Boss、攻略库里出现过吗。"""
