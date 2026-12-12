@@ -35,6 +35,7 @@ class Segmenter:
         self.max_frames = int(max_s * 1000 // 30)
         self.noise = float(min_level) / ratio     # 环境噪音（慢慢跟）
         self._buf = np.zeros(0, dtype=np.float32)
+        self.starts = 0            # 一共开始说过几次话（打断判断用）
         self.reset()
 
     def reset(self):
@@ -70,6 +71,7 @@ class Segmenter:
             self.loud_run = self.loud_run + 1 if loud else 0
             if self.loud_run >= self.start_frames:
                 self.talking = True
+                self.starts += 1
                 self.frames = list(self._pre)
                 self.quiet_run = 0
             return None
@@ -108,10 +110,11 @@ def keep_text(text: str, recent_said: list[str]) -> bool:
 class OpenMic:
     """一直听。on_text(audio) 拿到一整句的音频；busy() 为真时（她在说话）不收音。"""
 
-    def __init__(self, cfg: dict, on_audio, busy, device=None, on_change=None):
+    def __init__(self, cfg: dict, on_audio, busy, device=None, on_change=None, on_barge=None):
         self.cfg = cfg or {}
         self.on_audio, self.busy, self.device = on_audio, busy, device
         self.on_change = on_change
+        self.on_barge = on_barge   # 戴耳机时她说话你直接开口：打断她
         self.idle_off = float(self.cfg.get("idle_off_seconds", 300))
         self.tail = float(self.cfg.get("after_speak_mute", 0.5))
         self.on = False
@@ -123,6 +126,9 @@ class OpenMic:
         self.last_heard = 0.0
         self._busy_until = 0.0
         self.paused = False      # 按住说话时暂停
+        out = self.cfg.get("output", "auto")
+        self.mode = None
+        self.apply_mode(out if out in self.MODES else "speaker")   # 没判断出来之前按音箱算，宁可慢半拍也别自问自答
 
     def _new_seg(self):
         c = self.cfg
@@ -153,6 +159,7 @@ class OpenMic:
         self._stream.start()
         self.on = True
         self.seg = self._new_seg()
+        self.apply_mode(self.mode or "speaker")
         self.last_heard = time.time()
         threading.Thread(target=self._loop, daemon=True, name="open-mic").start()
         log.info("一直听：开")
@@ -185,6 +192,18 @@ class OpenMic:
     def step(self, audio: np.ndarray, now: float | None = None):
         """处理一段音频（测试时直接调）。"""
         now = time.time() if now is None else now
+        if self.busy() and not self.paused:
+            self._listen_echo(audio)
+            if self.mode == "headphones":
+                # 耳机：她的声音进不了麦克风，你开口就是真在说话，直接打断她接着听
+                was = self.seg.starts
+                for utt in self.seg.feed(audio):
+                    self.last_heard = now
+                    self.on_audio(utt)
+                if self.seg.starts > was and self.on_barge:
+                    log.info("一直听：你开口了，打断她")
+                    self.on_barge()
+                return
         if self.busy() or self.paused:
             self._busy_until = now + self.tail
             self.seg.reset()
@@ -198,6 +217,32 @@ class OpenMic:
         if self.idle_off and now - self.last_heard > self.idle_off:
             log.info("一直听：%d 秒没人说话，自动关", int(self.idle_off))
             self.stop()
+
+    # 音箱还是耳机：她说话时麦克风里听不听得到她。听得到 = 音箱，说完多等一会、门槛抬高；听不到 = 耳机，说完马上能接话
+    MODES = {"speaker": {"tail": 0.8, "ratio": 4.0}, "headphones": {"tail": 0.25, "ratio": 2.5}}
+
+    def _listen_echo(self, audio: np.ndarray):
+        if self.cfg.get("output", "auto") != "auto" or not len(audio):
+            return
+        lv = float(np.sqrt(np.mean(audio * audio)))
+        floor = max(self.seg.noise, 1e-4)
+        self._echo = getattr(self, "_echo", [])
+        self._echo.append(lv / floor)
+        self._echo = self._echo[-60:]
+        if len(self._echo) < 15:
+            return
+        loud = sum(1 for x in self._echo if x > 3.0) / len(self._echo)
+        mode = "speaker" if loud > 0.3 else "headphones"
+        if mode != getattr(self, "mode", None):
+            self.apply_mode(mode)
+
+    def apply_mode(self, mode: str):
+        self.mode = mode
+        m = self.MODES[mode]
+        self.tail = float(self.cfg.get("after_speak_mute", m["tail"])) if "after_speak_mute" in self.cfg else m["tail"]
+        self.seg.ratio = float(self.cfg.get("noise_ratio", m["ratio"])) if "noise_ratio" in self.cfg else m["ratio"]
+        log.info("一直听：判断你在用%s（说完等 %.2f 秒再收音，门槛 ×%.1f）", "音箱" if mode == "speaker" else "耳机",
+                 self.tail, self.seg.ratio)
 
     def _loop(self):
         while self.on:
