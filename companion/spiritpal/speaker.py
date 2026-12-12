@@ -24,6 +24,8 @@ class Speaker:
         self.cache: dict = {}   # 提前合成好的短句（“让我瞅瞅”这类应声），说的时候不用等合成
         self._playing = None  # 正在播的那句 (text, emote)
         self._synthing = None  # 正在合成的那句
+        self.hush = None  # 返回 True 时一个字都不说（过场动画）：已经在说的掐掉，排着的丢掉
+        threading.Thread(target=self._hush_loop, daemon=True, name="hush").start()
         threading.Thread(target=self._synth_loop, daemon=True, name="tts").start()
         threading.Thread(target=self._play_loop, daemon=True, name="play").start()
 
@@ -101,6 +103,20 @@ class Speaker:
         if self.ui:
             self.ui.speaking(False)
 
+    def _hushed(self) -> bool:
+        try:
+            return bool(self.hush and self.hush())
+        except Exception:
+            return False
+
+    def _hush_loop(self):
+        """说着说着进了过场动画：0.25 秒内闭嘴，字幕也撤掉。"""
+        while True:
+            time.sleep(0.25)
+            if self.busy and self._hushed():
+                log.info("进了过场动画，闭嘴")
+                self.stop()
+
     def _synth_loop(self):
         while True:
             # 取出和标记“正在合成”要在同一把锁里，插队时才不会漏掉这句
@@ -141,6 +157,9 @@ class Speaker:
             gen, text, emote, audio, rate = self._audio_q.get()
             try:
                 if gen != self._gen:
+                    continue
+                if self._hushed():
+                    log.info("过场动画里不说：%s", text)
                     continue
                 n = len(audio) if audio is not None else 0
                 dur = n / rate if n else max(1.8, len(text) * 0.2)

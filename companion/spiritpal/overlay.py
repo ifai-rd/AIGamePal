@@ -297,7 +297,7 @@ class AvatarWindow(QWidget):
             try:
                 s = self.state_fn() or {}
                 self.in_cutscene = bool(s.get("cutscene") or s.get("hiddenReason") in
-                                        ("cinematic", "viewtarget", "player_hidden", "paused"))
+                                        ("cinematic", "viewtarget", "player_hidden", "paused", "input_locked"))
             except Exception:  # noqa: BLE001
                 self.in_cutscene = False
         return self.in_cutscene
