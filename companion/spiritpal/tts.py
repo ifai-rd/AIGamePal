@@ -349,7 +349,7 @@ class GptSovitsTTS(TTS):
     """调用自己部署的 GPT-SoVITS api_v2（/tts）。请只用你有权使用的声音。
 
     填了 launch（启动脚本），服务没开时会自己在后台拉起来，退出时关掉自己拉起的那个。
-    quiet_hours 时段（默认 00:00-08:00，站长规定这段时间显卡给别的程序用）不拉起，已经拉起的也关掉，
+    quiet_hours 时段（默认不限制；填了的话这段时间显卡给别的程序用）不拉起，已经拉起的也关掉，
     这段时间改用 Kokoro（CPU）说话。"""
 
     def __init__(self, cfg: dict, voice: dict):
@@ -360,7 +360,7 @@ class GptSovitsTTS(TTS):
         self.voice = voice
         self.speed = float(voice.get("speed", 1.1))
         self.url = cfg.get("url", "http://127.0.0.1:9880/tts")
-        self.quiet = cfg.get("quiet_hours", "00:00-08:00")
+        self.quiet = cfg.get("quiet_hours", "")
         self.proc = None          # 自己拉起的 api_v2 进程
         self._kokoro = None
         # 角色自己的克隆录音（设置页“克隆声音”）优先；没勾“已同意”就不用
