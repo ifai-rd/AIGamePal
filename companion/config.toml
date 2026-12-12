@@ -36,13 +36,13 @@ toggle_voice = "ctrl+alt+m"
 double_tap = true
 # 多久没人说话自动关（秒）
 idle_off_seconds = 300
-# 她说完以后多久再开始收音（秒），防止把她自己的声音当成你说的
-after_speak_mute = 0.5
+# 你用音箱还是耳机：auto（默认，她说话时听麦克风里有没有她的声音，自动判断）/ speaker / headphones
+# 音箱：她说完多等一会再收音、门槛高一点，防止把她自己的声音当成你说的；耳机：说完马上就能接话
+output = "auto"
 # 停顿多久算一句说完（毫秒）
 end_ms = 900
 # 音量门槛：最低多大声才算在说话；会跟着环境噪音自动调高。开音箱玩、或者老被游戏声音误触发，就调大（比如 0.03）
 min_level = 0.012
-noise_ratio = 3.0
 
 [quick]
 # 这些平时用右键头像 / 托盘菜单 / 快捷键改，改完自动记在 config.local.toml
