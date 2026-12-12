@@ -90,6 +90,21 @@ def test_guide_query_uses_region():
     assert g.queries and g.queries[0].startswith("悲泣溪谷"), g.queries
 
 
+def test_where_no_made_up_landmarks():
+    # #34 实测：“前面那个亮闪闪的箱子是入口”是编的；Boss 打完了还叫他去找教学 Boss
+    b, g, _ = make("PBZ_Xigu_WP", [])
+    g.lookup_scored = lambda q: ("悲泣溪谷：沿河往下游走，过红丝线屏障后是教学 Boss 天魔。", True)
+    b.memory.data["boss_log"] = {"天魔": {"attempts": 1, "deaths": 0, "best": None, "beaten_at": 1}}
+    b.user_said("我现在往哪里走？")
+    settle(b)
+    sys_prompt = b.llm.msgs[-1][0]["content"]
+    assert "【玩家问往哪走】" in sys_prompt and "右上角的任务提示" in sys_prompt
+    assert "天魔" in sys_prompt.split("【玩家问往哪走】")[1]       # 打过的 Boss 点名不要再提
+    b.user_said("这关怎么过")
+    settle(b)
+    assert "【玩家问往哪走】" not in b.llm.msgs[-1][0]["content"]
+
+
 def test_learn_region_from_map_screenshot():
     b, g, spoken = make("PBZ_WP_ZhuLinGuWu", ["【平静】地图上写着现在是在陆家村，进度才百分之十一。"])
     assert not b._region_known()
@@ -111,6 +126,7 @@ def test_dont_learn_from_chatter():
 
 
 if __name__ == "__main__":
+    test_where_no_made_up_landmarks()
     test_table_and_lookup()
     test_guide_query_uses_region()
     test_learn_region_from_map_screenshot()
