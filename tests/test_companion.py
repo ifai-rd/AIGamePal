@@ -61,6 +61,7 @@ def main():
     cfg = load_config(); cfg["llm"]["base_url"] = f"http://127.0.0.1:{port}"
     cfg["guides"]["web_search"] = False
     cfg["banter"]["chattiness"] = 1.0
+    cfg["banter"]["mode"] = "chatty"   # 这里测的是话多模式下的事件和找话题
     persona = load_persona("ayin")
     gdir = pathlib.Path(tempfile.mkdtemp()); (gdir / "boss.md").write_text("# 魔渊 打法\n二阶段跳劈往左闪，破防后处决。\n# 阿花\n新娘阿花怕火。\n", encoding="utf-8")
     cfg["guides"]["local_dir"] = str(gdir)
