@@ -82,10 +82,10 @@ def test_low_hp_does_not_swallow_answer():
     b.line_pool = False
     b.cfg["banter"]["acks"] = False
     b.quick_urgent = True
-    b.persona.data.setdefault("quick_lines", {})["low_hp"] = ["【激动】喝药喝药！"]
+    b.persona.data.setdefault("quick_lines", {})["critical_hp"] = ["【激动】喝药喝药！"]
     b.user_said("我上次是怎么死的？")
     time.sleep(0.7)                         # 回答刚说出第一句
-    b.game_event({"type": "low_hp", "hp": 50, "max": 1000, "combat": True})
+    b.game_event({"type": "critical_hp", "hp": 50, "max": 1000, "combat": True})  # “有事才说”模式下也会喊的那种
     t0 = time.time()
     time.sleep(0.3)
     while (sp.busy or getattr(b, "_answering", False) or not b._jobs.empty()) and time.time() - t0 < 8:
