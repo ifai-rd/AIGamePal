@@ -72,6 +72,16 @@ def test_no_name_tag_by_default():
     assert GAME_DEFAULTS["ShowName"] is False and "ShowNameTag" not in GAME_DEFAULTS
 
 
+def test_wwise_hook_off_by_default():
+    """#48：打 Boss 时游戏崩溃，嫌疑是 Wwise PostEvent 钩子。默认不挂。"""
+    L = _lua()
+    L.execute('U = require("util"); D = require("dialogue"); cfg = require("config"); hooked = {}')
+    L.execute('RegisterHook = function(fn, cb) hooked[#hooked + 1] = fn end')
+    L.execute('D.install(cfg, function() end)')
+    hooked = list(L.eval('hooked').values())
+    assert hooked and not any("AkAudio" in h for h in hooked), hooked
+
+
 def test_dialogue_patterns():
     L = _lua()
     L.execute('U = require("util"); D = require("dialogue"); cfg = require("config")')
@@ -91,6 +101,10 @@ def test_dialogue_hook_sets_npc_talk():
     tmp = pathlib.Path(tempfile.mkdtemp()) / "SpiritPal"
     shutil.copytree(ROOT / "game-mod/ue4ss/Mods/SpiritPal", tmp)
     (tmp / "runtime").mkdir(exist_ok=True)
+    # Wwise 钩子默认关（#48 崩溃），这里测的是打开以后的行为
+    c = tmp / "Scripts/config.lua"
+    c.write_text(c.read_text(encoding="utf-8").replace("DialogueAkEnabled = false", "DialogueAkEnabled = true")
+                 .replace("DialogueDebug = false", "DialogueDebug = true"), encoding="utf-8")
     L = lua54.LuaRuntime(unpack_returned_tuples=True)
     L.execute(f'package.path = [[{(tmp/"Scripts").as_posix()}/?.lua;]] .. package.path')
     L.execute(setup)
@@ -100,13 +114,16 @@ def test_dialogue_hook_sets_npc_talk():
       if not fn:find("AkAudio") and not fn:find("Dialogue") then error("no such function") end
       hooks[fn] = cb
     end
-    function FakeEvent(name) return { get = function() return { GetFName = function() return { ToString = function() return name end } end } end } end
+    function FakeEvent(name) return { get = function() return { IsValid = function() return true end, GetFName = function() return { ToString = function() return name end } end } end } end
     ''')
     L.execute(f'dofile([[{(tmp/"Scripts/main.lua").as_posix()}]])')
     st = lambda: json.loads((tmp / "runtime/state.json").read_text(encoding="utf-8"))
     for i in range(0, 60):
         L.execute(f'_clock = {i/60}; Loop()')
     assert st()["npcTalk"] is False
+    # 回调里拿到已经释放的对象（IsValid = false）：不碰它，也不报错
+    L.execute('hooks["/Script/AkAudio.AkGameplayStatics:PostEvent"](nil, { get = function() return { IsValid = function() return false end, GetFName = function() error("freed") end } end })')
+    L.execute('hooks["/Script/AkAudio.AkGameplayStatics:PostEvent"](nil, nil)')
     L.execute('hooks["/Script/AkAudio.AkGameplayStatics:PostEvent"](nil, FakeEvent("Play_Footstep_Grass"))')
     for i in range(60, 90):
         L.execute(f'_clock = {i/60}; Loop()')
@@ -230,6 +247,7 @@ if __name__ == "__main__":
     else:
         test_face_player_when_talking()
         test_no_name_tag_by_default()
+        test_wwise_hook_off_by_default()
         test_dialogue_patterns()
         test_dialogue_hook_sets_npc_talk()
     print("test_playtest_round2 OK")
