@@ -559,10 +559,60 @@ def part_role(name: str, center_y: float = 0.0) -> str:
     return ""
 
 
+# 烘明暗：游戏里只能用不受光照的材质（12-12 实机：受光照的游戏母材质不吃我们的贴图，整只纯白），
+# 直接贴原图会像在发光。导入时按每个面的朝向算一点假光照（上面亮、下面暗）和整体压暗，画进贴图里，游戏里不多调任何接口。
+BAKE_LIGHT = np.array([0.35, 0.25, 1.0]) / np.linalg.norm([0.35, 0.25, 1.0])   # 光从上方偏前偏右来
+BAKE_MAX = 0.8          # 最亮的地方是原色的几成（整体压暗，抵消“发光感”）
+BAKE_AMBIENT = 0.55     # 背光面还剩几成亮
+
+
+def bake_shading(img, tris_list, zmin: float, zmax: float):
+    """img：PIL 图；tris_list：[(顶点 V, 法线 N, 贴图坐标 UV（v 朝下）, 三角形 F)]。返回烘好明暗的新图。"""
+    from PIL import Image
+
+    W, H = img.size
+    fac = np.zeros((H, W), dtype=np.float32)
+    hit = np.zeros((H, W), dtype=bool)
+    hz = max(zmax - zmin, 1e-6)
+    for V, N, UV, F in tris_list:
+        n = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+        lam = np.clip(n @ BAKE_LIGHT, 0, 1)
+        h = (V[:, 2] - zmin) / hz
+        shade = BAKE_MAX * (BAKE_AMBIENT + (1 - BAKE_AMBIENT) * lam) * (0.85 + 0.15 * h)   # 每个顶点的亮度
+        P = np.stack([UV[:, 0] * W - 0.5, UV[:, 1] * H - 0.5], 1)                          # 像素坐标
+        for a, b, c in F:
+            pa, pb, pc = P[a], P[b], P[c]
+            x0, x1 = int(max(0, np.floor(min(pa[0], pb[0], pc[0])))), int(min(W - 1, np.ceil(max(pa[0], pb[0], pc[0]))))
+            y0, y1 = int(max(0, np.floor(min(pa[1], pb[1], pc[1])))), int(min(H - 1, np.ceil(max(pa[1], pb[1], pc[1]))))
+            if x1 < x0 or y1 < y0:
+                continue
+            den = (pb[1] - pc[1]) * (pa[0] - pc[0]) + (pc[0] - pb[0]) * (pa[1] - pc[1])
+            if abs(den) < 1e-12:
+                continue
+            xs, ys = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+            l1 = ((pb[1] - pc[1]) * (xs - pc[0]) + (pc[0] - pb[0]) * (ys - pc[1])) / den
+            l2 = ((pc[1] - pa[1]) * (xs - pc[0]) + (pa[0] - pc[0]) * (ys - pc[1])) / den
+            l3 = 1 - l1 - l2
+            inside = (l1 >= -0.05) & (l2 >= -0.05) & (l3 >= -0.05)   # 稍微放宽一点，接缝处不留缝
+            if not inside.any():
+                continue
+            val = l1 * shade[a] + l2 * shade[b] + l3 * shade[c]
+            yy, xx = ys[inside], xs[inside]
+            fac[yy, xx] = val[inside]
+            hit[yy, xx] = True
+    if hit.any():
+        fac[~hit] = float(fac[hit].mean())       # 没被任何面用到的地方（贴图块之间的空隙）用平均亮度
+    else:
+        fac[:] = BAKE_MAX * (BAKE_AMBIENT + 1) / 2
+    arr = np.asarray(img.convert("RGB"), dtype=np.float32) * fac[:, :, None]
+    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+
+
 def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_deg: float = 0.0,
-              up_axis: str = "y") -> dict:
+              up_axis: str = "y", bake: bool = True) -> dict:
     """把 3D 模型存成游戏能直接画的高清网格：out_dir/<sid>.spm + 贴图 <sid>_<n>.png（同一张图只存一份）。
-    模型拆成了几块并按部件命名的话（见 PART_WORDS），每块记下角色和关节位置，游戏里单独摆动。返回统计信息。"""
+    模型拆成了几块并按部件命名的话（见 PART_WORDS），每块记下角色和关节位置，游戏里单独摆动。
+    bake：把明暗烘进贴图（游戏里用的是不受光照的材质，不烘就像在发光，12-12 实机）。返回统计信息。"""
     import hashlib
     import struct
 
@@ -604,13 +654,15 @@ def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_
     parts = [b"SPM2", struct.pack("<I", len(meshes))]
     stats = {"sections": len(meshes), "tris": 0, "verts": 0, "textured": 0, "files": [], "parts": []}
     tex_by_hash: dict[str, str] = {}
+    tex_imgs: dict = {}
+    bake_tris: dict = {}      # 贴图名 → [(三角形在模型里的位置、法线、uv)]，存图前烘明暗用
     for i, m in enumerate(meshes):
         img, uv = _section_texture(m)
         hsh = hashlib.sha1(img.tobytes()).hexdigest()
         tex_name = tex_by_hash.get(hsh)
         if tex_name is None:   # 拆开的几块一般共用一张贴图：只存一份，游戏里也只读一次（省显存）
             tex_name = tex_by_hash[hsh] = f"{sid}_{len(tex_by_hash)}.png"
-            img.save(out_dir / tex_name)
+            tex_imgs[tex_name] = img
             stats["files"].append(tex_name)
         V = gv[i]
         role = roles[i]
@@ -646,6 +698,8 @@ def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_
         else:
             UV = np.full((len(V), 2), 0.5)
         F = np.asarray(m.faces, dtype=np.uint32)
+        if bake and uv is not None:
+            bake_tris.setdefault(tex_name, []).append((V, N, UV, F))
         name = tex_name.encode("utf-8")
         rb = role.encode("ascii")
         parts.append(struct.pack("<IIH", len(V), len(F), len(name)) + name)
@@ -654,6 +708,12 @@ def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_
         parts.append(F.astype("<u4").tobytes())
         stats["tris"] += len(F)
         stats["verts"] += len(V)
+    zall = np.vstack(gv)[:, 2]
+    for tex_name, img in tex_imgs.items():
+        if bake:
+            img = bake_shading(img, bake_tris.get(tex_name, []), float(zall.min()), float(zall.max()))
+        img.save(out_dir / tex_name)
+    stats["baked"] = bool(bake)
     spm = f"{sid}.spm"
     (out_dir / spm).write_bytes(b"".join(parts))
     stats["files"].insert(0, spm)
