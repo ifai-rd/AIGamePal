@@ -23,7 +23,7 @@ DEFAULT_VOXEL_BUDGET = 1100
 IMPORT_FORMATS = (".glb", ".gltf", ".vrm", ".obj", ".stl", ".ply")
 HD_NAME = re.compile(r"[A-Za-z0-9_\-\u4e00-\u9fff]{1,60}\.spm")
 HD_MAX_TRIS = 60000        # 高清模型最多多少个三角形（游戏里会再画一遍反面，实际 ×2）
-HD_MAX_SECTIONS = 8        # 最多几块（每块一张贴图）
+HD_MAX_SECTIONS = 16       # 最多几块（拆块动时每个部件一块）
 HD_TEX_MAX = 1024        # 贴图最大边长（2048 太吃显存，12-12 实机显存吃到 11.5/12GB）
 
 BUILTIN = {
@@ -348,12 +348,16 @@ def _load_mesh(path: Path):
             nodes = scene.graph.geometry_nodes.get(name, [])
             for node in nodes or [None]:
                 g = geom.copy()
+                g.metadata["spm_name"] = str(node or name)
                 if node is not None:
                     tf, _ = scene.graph[node]
                     g.apply_transform(tf)
+                    g.metadata["spm_origin"] = np.asarray(tf, dtype=np.float64)[:3, 3].copy()   # Blender 里物体的原点
                 meshes.append(g)
         except Exception:  # noqa: BLE001
-            meshes.append(geom.copy())
+            g = geom.copy()
+            g.metadata["spm_name"] = str(name)
+            meshes.append(g)
     if not meshes:
         raise ImportErrorCN("模型里没有找到网格（可能是空文件或只有骨骼/动画）")
     return meshes
@@ -495,10 +499,12 @@ def voxelize(path: Path, height_cm: float = 42.0, budget: int = DEFAULT_VOXEL_BU
 # 高清模型：不转小方块，直接把三角形和贴图交给游戏（游戏里用“程序生成网格”画出来）
 #
 # .spm 文件（小端二进制，skin.lua 旁边的 hdmesh.lua 负责读）：
-#   "SPM1"  u32 段数
+#   "SPM2"  u32 段数
 #   每段：u32 顶点数  u32 三角形数  u16 贴图文件名长度 + 文件名(utf-8)
-#         顶点数 × (位置 xyz、法线 xyz、uv)  共 8 个 f32
+#         u8 角色名长度 + 角色名(ascii，空＝跟着身子整体动；head / arm_l / wing_r / skirt …)  3 个 f32 关节位置
+#         顶点数 × (位置 xyz（相对关节）、法线 xyz、uv)  共 8 个 f32
 #         三角形数 × 3 个 u32 顶点下标
+#   （旧的 "SPM1" 没有角色和关节那一行，游戏里照样能读）
 # 坐标已经是游戏里的：单位 cm，x 朝前、y 朝右、z 朝上，原点在模型中心。uv 原点在贴图左上角。
 
 def _section_texture(m):
@@ -521,9 +527,43 @@ def _section_texture(m):
     return Image.new("RGB", (4, 4), tuple(int(c * 255) for c in col)), None
 
 
+# 拆块动：模型在 Blender 里拆成几块、按下面的名字命名，导入后每块单独摆动（站长 12-12 选的方案）。
+# 名字里含这些词就认成对应部件（不分大小写）；左右看名字里的 L/R、左/右，没写就看它在身体哪一边。
+PART_WORDS = [
+    ("wing", ("wing", "翅", "翼")),
+    ("arm", ("arm", "hand", "手", "臂")),
+    ("leg", ("leg", "foot", "腿", "脚")),
+    ("hair", ("hair", "头发", "辫", "发")),
+    ("head", ("head", "头", "脑袋")),
+    ("skirt", ("skirt", "dress", "裙")),
+    ("tail", ("tail", "尾")),
+    ("ear", ("ear", "耳")),
+]
+SIDED = {"wing", "arm", "leg", "ear"}
+
+
+def part_role(name: str, center_y: float = 0.0) -> str:
+    """部件名 → 角色：head / arm_l / arm_r / wing_l / skirt / tail …；认不出返回 ""（跟着身子整体动）。"""
+    n = (name or "").lower()
+    if any(w in n for w in ("body", "torso", "身")) and not any(w in n for w in ("arm", "手", "wing", "翅")):
+        return ""
+    for role, words in PART_WORDS:
+        if any(w in n for w in words):
+            if role not in SIDED:
+                return role
+            if re.search(r"(^|[^a-z])(l|left)([^a-z]|$)", n.replace(".", " ").replace("_", " ")) or "左" in n:
+                return role + "_l"
+            if re.search(r"(^|[^a-z])(r|right)([^a-z]|$)", n.replace(".", " ").replace("_", " ")) or "右" in n:
+                return role + "_r"
+            return role + ("_l" if center_y < 0 else "_r")   # 游戏里 -Y 是左边
+    return ""
+
+
 def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_deg: float = 0.0,
               up_axis: str = "y") -> dict:
-    """把 3D 模型存成游戏能直接画的高清网格：out_dir/<sid>.spm + 每块一张 <sid>_<n>.png。返回统计信息。"""
+    """把 3D 模型存成游戏能直接画的高清网格：out_dir/<sid>.spm + 贴图 <sid>_<n>.png（同一张图只存一份）。
+    模型拆成了几块并按部件命名的话（见 PART_WORDS），每块记下角色和关节位置，游戏里单独摆动。返回统计信息。"""
+    import hashlib
     import struct
 
     path, out_dir = Path(path), Path(out_dir)
@@ -531,7 +571,7 @@ def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_
     tris = sum(len(m.faces) for m in meshes)
     if tris > HD_MAX_TRIS:
         raise ImportErrorCN(f"模型有 {tris} 个三角形，太多了（最多 {HD_MAX_TRIS}）。生成模型时把面数选在 5000 左右再导出")
-    if len(meshes) > HD_MAX_SECTIONS:   # 块太多：没贴图的合到一起，有贴图的保留前几块
+    if len(meshes) > HD_MAX_SECTIONS:   # 块太多：只留最大的几块
         meshes = sorted(meshes, key=lambda m: -len(m.faces))[:HD_MAX_SECTIONS]
     allv = np.vstack([np.asarray(m.vertices, dtype=np.float64) for m in meshes])
 
@@ -556,14 +596,44 @@ def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_
     k = height_cm / h
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    parts = [b"SPM1", struct.pack("<I", len(meshes))]
-    stats = {"sections": len(meshes), "tris": 0, "verts": 0, "textured": 0, "files": []}
+    gv = [(to_game(np.asarray(m.vertices, dtype=np.float64)) @ R.T - center) * k for m in meshes]
+    # 身子的中心：认不出角色的那几块的中心（都认出来了就用整个模型的中心）
+    roles = [part_role(m.metadata.get("spm_name", ""), float(v[:, 1].mean())) for m, v in zip(meshes, gv)]
+    body = [v for v, r in zip(gv, roles) if not r]
+    body_c = np.vstack(body).mean(0) if body else np.zeros(3)
+    parts = [b"SPM2", struct.pack("<I", len(meshes))]
+    stats = {"sections": len(meshes), "tris": 0, "verts": 0, "textured": 0, "files": [], "parts": []}
+    tex_by_hash: dict[str, str] = {}
     for i, m in enumerate(meshes):
         img, uv = _section_texture(m)
-        tex_name = f"{sid}_{i}.png"
-        img.save(out_dir / tex_name)
-        stats["files"].append(tex_name)
-        V = (to_game(np.asarray(m.vertices, dtype=np.float64)) @ R.T - center) * k
+        hsh = hashlib.sha1(img.tobytes()).hexdigest()
+        tex_name = tex_by_hash.get(hsh)
+        if tex_name is None:   # 拆开的几块一般共用一张贴图：只存一份，游戏里也只读一次（省显存）
+            tex_name = tex_by_hash[hsh] = f"{sid}_{len(tex_by_hash)}.png"
+            img.save(out_dir / tex_name)
+            stats["files"].append(tex_name)
+        V = gv[i]
+        role = roles[i]
+        pivot = np.zeros(3)
+        if role:
+            org = m.metadata.get("spm_origin")
+            if org is not None and np.abs(org).max() > 1e-6:
+                # Blender 里这块的原点（建议放在关节处：肩、翅根、脖子、腰）
+                pivot = (to_game(np.asarray(org, dtype=np.float64)[None, :]) @ R.T - center)[0] * k
+            else:
+                # 没设原点，按部件猜关节：手、腿、裙摆、头发取最上面一截的中心（肩、胯、腰、头顶），
+                # 头取最下面一截的中心（脖子），翅膀、耳朵、尾巴取离身子最近的那一截（根部）
+                kind = role.split("_")[0]
+                z = V[:, 2]
+                if kind in ("arm", "leg", "skirt", "hair"):
+                    sel = V[z >= np.quantile(z, 0.85)]
+                elif kind == "head":
+                    sel = V[z <= np.quantile(z, 0.15)]
+                else:
+                    d = np.linalg.norm(V - body_c, axis=1)
+                    sel = V[d <= np.quantile(d, 0.12)]
+                pivot = sel.mean(0)
+            stats["parts"].append(role)
         try:
             N = np.asarray(m.vertex_normals, dtype=np.float64)
             N = to_game(N) @ R.T
@@ -577,8 +647,10 @@ def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_
             UV = np.full((len(V), 2), 0.5)
         F = np.asarray(m.faces, dtype=np.uint32)
         name = tex_name.encode("utf-8")
+        rb = role.encode("ascii")
         parts.append(struct.pack("<IIH", len(V), len(F), len(name)) + name)
-        parts.append(np.hstack([V, N, UV]).astype("<f4").tobytes())
+        parts.append(struct.pack("<B", len(rb)) + rb + struct.pack("<fff", *pivot))
+        parts.append(np.hstack([V - pivot, N, UV]).astype("<f4").tobytes())   # 部件的顶点相对关节存
         parts.append(F.astype("<u4").tobytes())
         stats["tris"] += len(F)
         stats["verts"] += len(V)
