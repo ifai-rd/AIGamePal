@@ -24,7 +24,7 @@ IMPORT_FORMATS = (".glb", ".gltf", ".vrm", ".obj", ".stl", ".ply")
 HD_NAME = re.compile(r"[A-Za-z0-9_\-\u4e00-\u9fff]{1,60}\.spm")
 HD_MAX_TRIS = 60000        # 高清模型最多多少个三角形（游戏里会再画一遍反面，实际 ×2）
 HD_MAX_SECTIONS = 8        # 最多几块（每块一张贴图）
-HD_TEX_MAX = 2048          # 贴图最大边长
+HD_TEX_MAX = 1024        # 贴图最大边长（2048 太吃显存，12-12 实机显存吃到 11.5/12GB）
 
 BUILTIN = {
     "ayin": "阿萤",
