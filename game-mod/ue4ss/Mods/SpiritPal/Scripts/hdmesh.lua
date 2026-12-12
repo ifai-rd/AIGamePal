@@ -30,7 +30,8 @@ M.BASE_PARAMS = { "BaseColor", "Base Color", "BaseColorTexture", "BaseColorMap",
 -- 名字里有这些的材质不用（地形、植被、水、头发眼睛、贴花、界面、后处理之类要特殊网格或会很怪）
 M.SKIP_WORDS = { "landscape", "terrain", "foliage", "grass", "tree", "water", "ocean", "sky", "cloud", "hair", "eye",
     "decal", "ui", "widget", "hud", "post", "pp_", "font", "text", "particle", "fx", "niagara", "cascade", "volume",
-    "fog", "glass", "translucent", "skin", "debug", "editor", "preview", "wireframe" }
+    "fog", "glass", "translucent", "skin", "debug", "editor", "preview", "wireframe",
+    "basepbr" }   -- BasePBR：12-12 实机读得到 BaseColor 参数，但贴图不参与出色，整只纯白
 M.MAX_SCAN = 400       -- 最多看多少个已加载的材质
 M.MAX_TRY = 30         -- 最多真去试多少个
 
