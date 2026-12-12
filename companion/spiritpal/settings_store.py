@@ -52,7 +52,7 @@ def dump_toml(data: dict) -> str:
             emit(v, f"{prefix}.{_key(k)}" if prefix else _key(k))
 
     emit(data, "")
-    return "# 由“灵伴设置”页面生成。删掉这个文件 = 恢复默认。\n" + "\n".join(lines).lstrip("\n") + "\n"
+    return "# 由“零伴设置”页面生成。删掉这个文件 = 恢复默认。\n" + "\n".join(lines).lstrip("\n") + "\n"
 
 
 def _atomic_write(path: Path, text: str):
@@ -214,7 +214,7 @@ class SettingsStore:
         if not rd or not rd.parent.exists():
             return None
         rd.mkdir(exist_ok=True)
-        lines = ["# 灵伴设置页面写入，游戏每 2 秒自动读取。删掉 = 用 config.lua 默认值。"]
+        lines = ["# 零伴设置页面写入，游戏每 2 秒自动读取。删掉 = 用 config.lua 默认值。"]
         for k, v in vals.items():
             lines.append(f"{k}\t{_game_val(v)}")
         if persona_colors:

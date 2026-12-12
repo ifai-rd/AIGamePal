@@ -501,7 +501,7 @@ def make_tray(app, persona, actions: dict, on_show=None) -> QSystemTrayIcon:
         r.render(pp, QRectF(4, 0, 56, 64))
         pp.end()
     tray = QSystemTrayIcon(QIcon(pm), app)
-    tray.setToolTip(f"灵伴 SpiritPal · {persona.name}")
+    tray.setToolTip(f"零伴 SpiritPal · {persona.name}")
     menu = QMenu()
     for label, fn in actions.items():
         if label == "-":

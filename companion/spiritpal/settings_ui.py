@@ -1,6 +1,6 @@
-"""灵伴 · 设置页面（PySide6）。
+"""零伴 · 设置页面（PySide6）。
 
-风格取自《影之刃零》的“水墨 + 朋克”：墨黑底、骨白字、朱砂红点缀、暗金细线，标题用楷体。
+风格取自《影之刃零》的“水墨 + 朋克”：墨黑底、骨白字、古铜金点缀和细线，标题用楷体。
 - 游戏内精灵的外观、大小、位置、战斗行为：拖动即时写入 runtime/settings.txt，游戏 2 秒内生效
 - 角色、声音、大模型、按键：点“保存”后写入本地覆盖文件，重启陪伴程序生效
 
@@ -39,9 +39,11 @@ LINE = "#2a2930"
 BONE = "#ebe4d2"
 MUTED = "#8f8878"
 DIM = "#5d584e"
-RED = "#c41e2a"
-RED_HI = "#e0353c"
+# 主调：古铜金（站长 12-12：大红色看着奇怪，换成《影之刃零》的墨黑 + 骨白 + 暗金）。变量名沿用 RED，免得到处改
+RED = "#a8874a"
+RED_HI = "#c9a764"
 GOLD = "#c8a35a"
+WINE = "#7a2a2c"   # 暗酒红：只给“恢复默认”这类会丢东西的按钮
 
 HEAD_FONTS = ["STXingkai", "华文行楷", "KaiTi", "楷体", "STKaiti", "Noto Serif CJK SC", "Source Han Serif SC", "serif"]
 BODY_FONTS = ["Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "sans-serif"]
@@ -72,11 +74,11 @@ QLabel[role="value"] {{ color: {GOLD}; font-size: 9pt; font-family: "Consolas","
 QLabel[role="h1"] {{ font-family: "STXingkai","华文行楷","KaiTi","楷体","Noto Serif CJK SC","serif"; font-size: 30pt; color: {BONE}; }}
 QLabel[role="h2"] {{ font-family: "KaiTi","楷体","STKaiti","Noto Serif CJK SC","serif"; font-size: 15pt; color: {BONE}; }}
 QLabel[role="brand"] {{ font-family: "STXingkai","华文行楷","KaiTi","楷体","Noto Serif CJK SC","serif"; font-size: 20pt; color: {BONE}; }}
-QLabel[role="seal"] {{ font-family: "KaiTi","楷体","Noto Serif CJK SC","serif"; font-size: 20pt; color: white; background: {RED}; border-radius: 2px; }}
+QLabel[role="seal"] {{ font-family: "KaiTi","楷体","Noto Serif CJK SC","serif"; font-size: 20pt; color: {INK}; background: {RED}; border-radius: 2px; }}
 QLabel[role="en"] {{ color: {DIM}; font-size: 8pt; letter-spacing: 3px; }}
 QLineEdit, QPlainTextEdit, QComboBox {{
     background: {PANEL2}; border: 1px solid {LINE}; border-radius: 2px; padding: 7px 10px;
-    selection-background-color: {RED}; selection-color: white;
+    selection-background-color: {RED}; selection-color: {INK};
 }}
 QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{ border: 1px solid {RED}; }}
 QPlainTextEdit {{ padding: 10px; line-height: 150%; }}
@@ -98,13 +100,15 @@ QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 QPushButton {{ background: transparent; border: 1px solid {LINE}; padding: 8px 18px; border-radius: 2px; }}
 QPushButton:hover {{ border-color: {MUTED}; }}
-QPushButton[kind="primary"] {{ background: {RED}; border: 1px solid {RED}; color: white; font-weight: bold;
+QPushButton[kind="primary"] {{ background: {RED}; border: 1px solid {RED}; color: {INK}; font-weight: bold;
     padding: 9px 26px; letter-spacing: 2px; }}
 QPushButton[kind="primary"]:hover {{ background: {RED_HI}; border-color: {RED_HI}; }}
 QPushButton[kind="ghost"] {{ border: none; color: {MUTED}; padding: 8px 12px; }}
 QPushButton[kind="ghost"]:hover {{ color: {BONE}; }}
+QPushButton[kind="danger"] {{ border: 1px solid {WINE}; color: #b9867f; padding: 8px 14px; }}
+QPushButton[kind="danger"]:hover {{ background: {WINE}; color: {BONE}; }}
 QPushButton[kind="seg"] {{ border: 1px solid {LINE}; padding: 8px 16px; color: {MUTED}; background: {PANEL2}; }}
-QPushButton[kind="seg"]:checked {{ border: 1px solid {RED}; color: {BONE}; background: rgba(196,30,42,0.18); }}
+QPushButton[kind="seg"]:checked {{ border: 1px solid {RED}; color: {BONE}; background: rgba(168,135,74,0.18); }}
 QPushButton[kind="seg"]:hover:!checked {{ color: {BONE}; }}
 QPushButton[kind="chip"] {{ border: 1px solid {LINE}; padding: 6px 14px; color: {MUTED}; background: {PANEL2};
     border-radius: 14px; }}
@@ -215,6 +219,18 @@ class Segmented(QWidget):
         return None
 
 
+class NoWheelSlider(QSlider):
+    """滚轮不改值，交给外面的页面去滚（站长 12-12：滚页面时鼠标划过滑块就把数值改了）。拖动和点按照常。"""
+    def wheelEvent(self, e):
+        e.ignore()
+
+
+class NoWheelCombo(QComboBox):
+    """下拉框同理：没展开时滚轮不换选项，只滚页面。"""
+    def wheelEvent(self, e):
+        e.ignore()
+
+
 class LabeledSlider(QWidget):
     changed = Signal(float)
 
@@ -224,7 +240,7 @@ class LabeledSlider(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(12)
-        self.s = QSlider(Qt.Horizontal)
+        self.s = NoWheelSlider(Qt.Horizontal)
         self.s.setRange(0, int(round((hi - lo) / step)))
         self.s.setCursor(Qt.PointingHandCursor)
         self.v = QLabel()
@@ -529,7 +545,7 @@ class CharacterTile(QAbstractButton):
         r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         on = self.isChecked()
         p.setPen(QPen(QColor(RED if on else LINE), 2 if on else 1, Qt.SolidLine if self.isCheckable() else Qt.DashLine))
-        p.setBrush(QColor(196, 30, 42, 30) if on else QColor(26, 26, 31))
+        p.setBrush(QColor(168, 135, 74, 30) if on else QColor(26, 26, 31))
         p.drawRoundedRect(r, 6, 6)
         if self.pix and not self.pix.isNull():
             p.drawPixmap(QRectF(6, 6, 52, 52), self.pix, QRectF(self.pix.rect()))
@@ -663,8 +679,8 @@ class NavButton(QAbstractButton):
         on, hover = self.isChecked(), self.underMouse()
         if on:
             g = QLinearGradient(0, 0, self.width(), 0)
-            g.setColorAt(0, QColor(196, 30, 42, 95))
-            g.setColorAt(1, QColor(196, 30, 42, 0))
+            g.setColorAt(0, QColor(168, 135, 74, 70))
+            g.setColorAt(1, QColor(168, 135, 74, 0))
             p.fillRect(self.rect(), g)
             p.fillRect(QRectF(0, 10, 3, self.height() - 20), QColor(RED_HI))
         elif hover:
@@ -702,7 +718,7 @@ class SettingsWindow(QWidget):
     def __init__(self, on_restart=None):
         super().__init__(None, Qt.FramelessWindowHint | Qt.Window)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setWindowTitle("灵伴 · 设置")
+        self.setWindowTitle("零伴 · 设置")
         self.resize(1180, 780)
         self.setMinimumSize(1000, 660)
         self.on_restart = on_restart
@@ -773,14 +789,14 @@ class SettingsWindow(QWidget):
         sl.setSpacing(2)
         brand = QHBoxLayout()
         brand.setContentsMargins(24, 0, 0, 0)
-        seal = QLabel("灵")
+        seal = QLabel("零")
         seal.setFixedSize(44, 44)
         seal.setAlignment(Qt.AlignCenter)
         seal.setProperty("role", "seal")
         brand.addWidget(seal)
         bt = QVBoxLayout()
         bt.setSpacing(0)
-        n = QLabel("灵 伴")
+        n = QLabel("零 伴")
         n.setProperty("role", "brand")
         bt.addWidget(n)
         sub = QLabel("SPIRITPAL · 设置")
@@ -839,7 +855,7 @@ class SettingsWindow(QWidget):
         self.status.setProperty("role", "hint")
         bl.addWidget(self.status, 1)
         reset = QPushButton("恢复默认")
-        reset.setProperty("kind", "ghost")
+        reset.setProperty("kind", "danger")
         reset.clicked.connect(self._reset)
         bl.addWidget(reset)
         self.save_btn = QPushButton("保存")
@@ -922,12 +938,12 @@ class SettingsWindow(QWidget):
         self.f_name.setMaxLength(12)
         self.f_name.textEdited.connect(lambda _: (self._dirty(), self._queue_game(), self._refresh_live()))
         c2.lay.addWidget(row("她叫", self.f_name, "显示在游戏里精灵头顶的名字牌上"))
-        self.f_call = QComboBox()
+        self.f_call = NoWheelCombo()
         self.f_call.setEditable(True)
         self.f_call.addItems(CALL_PRESETS)
         self.f_call.currentTextChanged.connect(lambda _: (self._dirty_if_user(), self._refresh_live()))
         c2.lay.addWidget(row("她叫你", self.f_call, "可以直接打字，比如“阿杰”“老大”"))
-        self.f_me = QComboBox()
+        self.f_me = NoWheelCombo()
         self.f_me.setEditable(True)
         self.f_me.addItems(SELF_PRESETS)
         self.f_me.currentTextChanged.connect(lambda _: (self._dirty_if_user(), self._refresh_live()))
@@ -1336,7 +1352,7 @@ class SettingsWindow(QWidget):
                 sid = sk.id
                 if sid in skinlib.BUILTIN:   # 别盖掉自带形象
                     sid = sk.id = sid + "_导入"
-                (d / f"{sid}.skin").write_text(skinlib.dumps(sk, f"由 {Path(path).name} 转换（灵伴设置页）"), encoding="utf-8")
+                (d / f"{sid}.skin").write_text(skinlib.dumps(sk, f"由 {Path(path).name} 转换（零伴设置页）"), encoding="utf-8")
                 res = ("ok", sid, f"导入好了：{sk.voxel_count} 个小方块、{len(sk.colors)} 种颜色，已经换上，游戏里 2 秒内生效")
             except skinlib.ImportErrorCN as e:
                 res = ("err", None, str(e))
@@ -1383,13 +1399,13 @@ class SettingsWindow(QWidget):
         self.seg_tts = Segmented([("kokoro", "Kokoro 本地"), ("qwen3tts", "Qwen3-TTS 高音质"), ("gptsovits", "克隆声音"), ("sapi", "Windows 语音"), ("none", "静音")], "kokoro")
         self.seg_tts.changed.connect(lambda k: (self._dirty(), self._voice_vis()))
         c.lay.addWidget(row("引擎", self.seg_tts, "Kokoro：默认，CPU 就能跑。Qwen3-TTS：更自然，但要占 2~4GB 显存，显卡紧张时别开。"))
-        self.cb_kokoro = QComboBox()
+        self.cb_kokoro = NoWheelCombo()
         self.cb_kokoro.setEditable(False)  # 只能选列表里有的，手填不存在的音色会卡住
         self.cb_kokoro.addItems(kokoro_voices())
         self.cb_kokoro.currentTextChanged.connect(lambda _: self._dirty_if_user())
         self.row_kokoro = row("Kokoro 音色", self.cb_kokoro, "中文女声，编号不连续（比如没有 zf_020），只能从列表里挑")
         c.lay.addWidget(self.row_kokoro)
-        self.cb_qwen = QComboBox()
+        self.cb_qwen = NoWheelCombo()
         self.cb_qwen.setEditable(True)
         self.cb_qwen.addItems(QWEN_SPEAKERS)
         self.cb_qwen.currentTextChanged.connect(lambda _: self._dirty_if_user())
@@ -1593,7 +1609,7 @@ class SettingsWindow(QWidget):
         pg = Page("灵智", "Mind", "她用哪个本地大模型思考，以及有多爱说话。")
         c = Card("大模型", "model")
         mr = QHBoxLayout()
-        self.cb_model = QComboBox()
+        self.cb_model = NoWheelCombo()
         self.cb_model.setEditable(True)
         self.cb_model.setMinimumWidth(260)
         self.cb_model.currentTextChanged.connect(lambda _: self._dirty_if_user())
@@ -1637,7 +1653,7 @@ class SettingsWindow(QWidget):
         self.t_director = Toggle(False)
         self.t_director.toggled.connect(lambda _: self._dirty_if_user())
         c2.lay.addWidget(row("导演模式", self.t_director, "拍视频用：话最多、间隔最短、所有提醒全开；每句话带时间记进“台词记录”文件夹，剪辑时按时间找镜头"))
-        self.cb_overlay = QComboBox()
+        self.cb_overlay = NoWheelCombo()
         for label, val in (("小圆头像（右下角，不挡画面）", "round"), ("完整立绘", "full"), ("不显示", "off")):
             self.cb_overlay.addItem(label, val)
         self.cb_overlay.currentIndexChanged.connect(lambda _: self._dirty_if_user())
@@ -1782,7 +1798,7 @@ class SettingsWindow(QWidget):
 
     # ---------------------------------------------------------- 关于
     def _page_about(self):
-        pg = Page("关于", "About", "灵伴 SpiritPal：给《影之刃零》做的 AI 飞行陪伴精灵。")
+        pg = Page("关于", "About", "零伴 SpiritPal：给《影之刃零》做的 AI 飞行陪伴精灵。")
         c = Card("说明", "notes")
         rd = self.store.runtime_dir()
         lines = [
@@ -2039,7 +2055,7 @@ def open_settings(on_restart=None) -> SettingsWindow:
 
 def main():
     app = QApplication.instance() or QApplication(sys.argv)
-    app.setApplicationName("灵伴设置")
+    app.setApplicationName("零伴设置")
     w = open_settings()
     if "--screenshot" in sys.argv:
         idx = sys.argv.index("--screenshot")
