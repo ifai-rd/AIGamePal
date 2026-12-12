@@ -537,7 +537,9 @@ def run_gui(cfg, persona):
             subprocess.Popen([sys.executable, "-m", "spiritpal"], cwd=str(APP_DIR))
             qapp.quit()
 
-        qapp._settings_win = open_settings(on_restart=restart)
+        w = open_settings(on_restart=restart)   # 已经开着就只叫到前面，不再开第二个
+        if w is not None:
+            qapp._settings_win = w
 
     from PySide6.QtWidgets import QMenu
 

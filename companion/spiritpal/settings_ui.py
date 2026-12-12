@@ -2055,8 +2055,48 @@ class SettingsWindow(QWidget):
         self._set_status("已恢复默认外观和角色设置；点“保存”确认", warn=True)
 
 
-def open_settings(on_restart=None) -> SettingsWindow:
+SINGLE_NAME = "SpiritPalSettings"   # 设置页只开一个（12-12 实测：游戏里连点两下开了两个，显存本来就紧，游戏崩了）
+
+
+def _wake_existing(name: str = SINGLE_NAME) -> bool:
+    """已经有一个设置页开着：叫它跳到最前面，返回 True。"""
+    from PySide6.QtNetwork import QLocalSocket
+
+    s = QLocalSocket()
+    s.connectToServer(name)
+    if not s.waitForConnected(300):
+        return False
+    s.write(b"show")
+    s.waitForBytesWritten(300)
+    s.disconnectFromServer()
+    return True
+
+
+def _serve_single(w, name: str = SINGLE_NAME):
+    from PySide6.QtNetwork import QLocalServer
+
+    srv = QLocalServer(w)
+    if not srv.listen(name):
+        QLocalServer.removeServer(name)   # 上次没正常退出留下的
+        srv.listen(name)
+
+    def come_up():
+        c = srv.nextPendingConnection()
+        if c:
+            c.close()
+        w.showNormal()
+        w.raise_()
+        w.activateWindow()
+    srv.newConnection.connect(come_up)
+    w._single_srv = srv
+
+
+def open_settings(on_restart=None) -> SettingsWindow | None:
+    """打开设置页。已经开着一个时只把它叫到前面，返回 None。"""
+    if _wake_existing():
+        return None
     w = SettingsWindow(on_restart=on_restart)
+    _serve_single(w)
     w.show()
     w.raise_()
     w.activateWindow()
@@ -2067,6 +2107,8 @@ def main():
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("零伴设置")
     w = open_settings()
+    if w is None:   # 已经开着一个，叫它到前面就行
+        sys.exit(0)
     if "--screenshot" in sys.argv:
         idx = sys.argv.index("--screenshot")
         out = sys.argv[idx + 1]
