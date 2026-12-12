@@ -79,6 +79,8 @@ def _set(d: dict, path: str, value):
 
 
 # ---------------------------------------------------------------- 游戏内实时设置
+# 换了新键的老设置：存盘时丢掉（ShowNameTag → ShowName，CombatBehavior → CombatMode）
+LEGACY_GAME_KEYS = {"ShowNameTag", "CombatBehavior"}
 GAME_DEFAULTS = {
     "Scale": 1.0,
     "Mode": "shoulder_right",
@@ -86,7 +88,7 @@ GAME_DEFAULTS = {
     "HeightOffset": 85,
     "WingAmplitude": 1.0,
     "LightIntensity": 900,
-    "CombatBehavior": "dodge",
+    "CombatMode": "hide",       # 战斗时飞走（站长：进战斗一定要飞走）。老键 CombatBehavior=dodge 不再认，免得旧设置把她留在画面里
     "BossBehavior": "hide",
     "IdleStyle": "perch",
     "Skin": "ayin",
@@ -214,14 +216,15 @@ class SettingsStore:
         if not rd or not rd.parent.exists():
             return None
         rd.mkdir(exist_ok=True)
-        lines = ["# 零伴设置页面写入，游戏每 2 秒自动读取。删掉 = 用 config.lua 默认值。"]
-        for k, v in vals.items():
-            lines.append(f"{k}\t{_game_val(v)}")
+        # 每个键只写一次（实机 settings.txt 里颜色和名字各出现了两遍：读回来的旧值 + 这次又追加一遍）
+        out = {k: v for k, v in vals.items() if k not in LEGACY_GAME_KEYS}
         if persona_colors:
             for key, gk in (("body", "BodyColor"), ("wing", "WingColor"), ("accent", "AccentColor")):
                 if persona_colors.get(key):
-                    lines.append(f"{gk}\t{_game_val(persona_colors[key])}")
+                    out[gk] = persona_colors[key]
         if name:
-            lines.append(f"NameTag\t{name}")
+            out["NameTag"] = name
+        lines = ["# 零伴设置页面写入，游戏每 2 秒自动读取。删掉 = 用 config.lua 默认值。"]
+        lines += [f"{k}\t{_game_val(v)}" for k, v in out.items()]
         _atomic_write(rd / "settings.txt", "\n".join(lines) + "\n")
         return rd / "settings.txt"

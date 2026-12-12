@@ -8,6 +8,8 @@ def run():
     tmp = pathlib.Path(tempfile.mkdtemp()) / "SpiritPal"
     shutil.copytree(SRC, tmp)
     (tmp / "runtime").mkdir(exist_ok=True)
+    # 这里测的是跟随、气泡、指令整条链路：战斗时用“躲到一边”，让精灵一直在画面里（默认的“飞走”另有 test_leave_and_cutscene 测）
+    (tmp / "runtime/settings.txt").write_text("CombatMode\tdodge\n", encoding="utf-8")
     L = lua54.LuaRuntime(unpack_returned_tuples=True)
     L.execute(f'package.path = [[{(tmp/"Scripts").as_posix()}/?.lua;]] .. package.path')
     L.execute(r'''

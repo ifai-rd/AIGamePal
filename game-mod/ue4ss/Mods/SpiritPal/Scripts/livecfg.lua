@@ -15,7 +15,7 @@ local NUM = {
 local BOOL = { ShowBubble = true, HideInCombat = true }
 local ALIAS = { ShowName = "ShowNameTag" }
 local COLOR = { BodyColor = "body", WingColor = "wing", AccentColor = "accent", HairColor = "hair" }
-local STR = { Mode = true, NameTag = true, CombatBehavior = true, BossBehavior = true, IdleStyle = true, Skin = true }
+local STR = { Mode = true, NameTag = true, BossBehavior = true, IdleStyle = true, Skin = true }
 
 local function parseColor(s)
     local r, g, b = (s or ""):match("^%s*([%d%.]+)%s*,%s*([%d%.]+)%s*,%s*([%d%.]+)")
@@ -64,10 +64,16 @@ function M.apply(text, cfg, S)
                     end
                     n = n + 1
                 end
+            elseif k == "CombatMode" or (k == "CombatBehavior" and v == "hide") then
+                -- 战斗时怎么办改用新键 CombatMode：老 settings.txt 里存的 CombatBehavior = dodge 不再认（站长：进战斗一定飞走）
+                if v == "hide" or v == "dodge" then
+                    cfg.CombatBehavior = v
+                    cfg.HideInCombat = (v == "hide")
+                    n = n + 1
+                end
             elseif STR[k] and v ~= "" then
                 cfg[k] = v
                 if k == "Mode" and S.follow then S.follow:setMode(v) end
-                if k == "CombatBehavior" then cfg.HideInCombat = (v == "hide") end
                 if k == "Skin" and S.skinId ~= v then S.pendingSkin = v end
                 n = n + 1
             end
