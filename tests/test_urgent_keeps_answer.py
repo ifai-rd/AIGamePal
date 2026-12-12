@@ -66,6 +66,22 @@ def test_speaker_urgent_keeps_rest():
     for t in ["第二句。", "第三句。"]:
         assert spoken.count(t) == 1, spoken       # 一句不丢、也不重复
     assert spoken.index("第三句。") > spoken.index("喝药喝药！")
+    # 已经念了一大半的那句被掐掉后不重念（#39 复测：整句念两遍像复读）
+    class LongPlayer(Player):
+        def play(self, a, r):
+            self._stop.clear(); self.playing = True
+            self._stop.wait(2.0); self.playing = False
+            return True
+    spoken.clear()
+    sp2 = Speaker(SlowTTS(), LongPlayer(), Link(), UI())
+    sp2.say("这句已经念了一大半。")
+    sp2.say("下一句。")
+    time.sleep(1.2)
+    sp2.say_urgent("喝药！")
+    t0 = time.time()
+    while sp2.busy and time.time() - t0 < 8:
+        time.sleep(0.05)
+    assert spoken.count("这句已经念了一大半。") == 1 and spoken[-2:] == ["喝药！", "下一句。"], spoken
 
 
 def test_low_hp_does_not_swallow_answer():
