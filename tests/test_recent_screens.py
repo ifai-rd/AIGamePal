@@ -79,8 +79,8 @@ def test_brain_attaches_earlier_frame():
     old = vision.grab_screen_with_thumb
     vision.grab_screen_with_thumb = lambda side=1024: ("NOW", "ok", vision.thumb(frame(60)))
     try:
-        b.recent = vision.RecentScreens()
-        b.recent.add(("POPUP", vision.thumb(frame(60, popup=True))), time.time() - 4)
+        b.screens = vision.RecentScreens()
+        b.screens.add(("POPUP", vision.thumb(frame(60, popup=True))), time.time() - 4)
         b.talk_key_down()
         b.user_said("刚才那个道具是干嘛的")
         job = sorted(b._jobs.queue)[-1][2][1]
@@ -92,7 +92,7 @@ def test_brain_attaches_earlier_frame():
         assert last.get("images") == ["POPUP", "NOW"], last
         assert "4 秒前" in last["content"] and "刚才那个" in last["content"]
         # 没有回看画面时还是一张
-        b.recent = None
+        b.screens = None
         b.talk_key_down()
         b.user_said("这是什么")
         assert sorted(b._jobs.queue)[-1][2][1][1] == "NOW"

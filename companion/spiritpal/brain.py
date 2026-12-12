@@ -553,7 +553,7 @@ class Brain:
             return None
         if not img:
             return None
-        rec = getattr(self, "recent", None)
+        rec = getattr(self, "screens", None)
         old = rec.pick(th, time.time()) if rec else None
         if old:
             ago = max(1, int(round(old[1])))
@@ -562,9 +562,9 @@ class Brain:
         return img
 
     def start_recent(self) -> None:
-        """后台留最近 10 秒的画面（[vision] recent = false 可关）。只在游戏里、模型能看图时才截。"""
+        """后台留最近 10 秒的画面（[vision] recent = true 才开；默认关，省显存：12-12 实测多带一张图把显存撑爆、游戏崩了）。只在游戏里、模型能看图时才截。"""
         vc = self.cfg.get("vision", {}) or {}
-        if getattr(self, "recent", None) or not vc.get("recent", True) or not vc.get("on_talk", True):
+        if getattr(self, "screens", None) or not vc.get("recent", False) or not vc.get("on_talk", True):
             return
         from .vision import RecentScreens
 
@@ -574,9 +574,9 @@ class Brain:
             except Exception:  # noqa: BLE001
                 return False
 
-        self.recent = RecentScreens(float(vc.get("recent_every", 2.0)), float(vc.get("recent_seconds", 10.0)),
+        self.screens = RecentScreens(float(vc.get("recent_every", 2.0)), float(vc.get("recent_seconds", 10.0)),
                                     int(vc.get("max_side", 1024)), should_run)
-        self.recent.start()
+        self.screens.start()
 
     def talk_key_down(self) -> None:
         """按下说话键那一刻截图（比识别完再截更贴近“当次”的画面）。跟着这一句走，用完就扔。"""
