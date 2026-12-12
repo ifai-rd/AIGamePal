@@ -738,8 +738,8 @@ class Brain:
         m = TAG_RE.match(line)
         emote = EMOTE_TAGS[m.group(1)] if m else "excited"
         line = line[m.end():] if m else line
-        if self.answering_user():
-            # 正在回答玩家：插到最前面喊，回答接着说完（#39：问完 1 秒残血，回答被整段丢掉）
+        if self.answering_user() or (self.speaker.busy and getattr(self, "_answer_playing", False)):
+            # 正在回答玩家，或回答已经想完、还在念排队的句子（真模型 0.1 秒就吐完，#39 PC 日志）：插到最前面喊，回答接着说完
             self.speaker.say_urgent(line, emote)
             self._log_line(line)
             self._last_spoke = now
@@ -853,6 +853,7 @@ class Brain:
                 continue
             self._cur_kind = payload.get("type", "") if kind == "event" else ""
             self._answering = kind in ("user", "look")
+            self._answer_playing = self._answering   # 回答想完后还在念时也算“在回答”，直到下一件事开始
             try:
                 if kind == "user":
                     self._reply(payload)
