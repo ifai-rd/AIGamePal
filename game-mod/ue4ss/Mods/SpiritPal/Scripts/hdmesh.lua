@@ -151,8 +151,52 @@ local function safeFile(name)
     return type(name) == "string" and name ~= "" and #name <= 200 and not name:find("[/\\:]") and not name:find("%.%.")
 end
 
+-- 材质有哪些参数（引擎不提供列出全部参数的接口，只能按常见名字试）：贴图参数读回来不是空的就算有；
+-- 数值参数记下默认值不是 0 的。写进日志，方便实机对比“为什么发白”。
+M.PROBE_TEX = { "BaseColor", "Base Color", "BaseColorTexture", "BaseColorMap", "Albedo", "Diffuse", "Texture", "MainTex",
+    "Normal", "NormalMap", "NormalTexture", "ORM", "ARM", "RMA", "MRA", "Mask", "MaskMap", "MaskTexture", "Roughness",
+    "RoughnessMap", "Metallic", "MetallicMap", "Specular", "AO", "AmbientOcclusion", "Emissive", "EmissiveMap", "Height",
+    "Opacity", "OpacityMask", "Detail", "DetailNormal" }
+M.PROBE_SCALAR = { "Roughness", "RoughnessMult", "RoughnessScale", "Metallic", "Metalness", "MetallicMult", "Specular",
+    "SpecularMult", "Brightness", "BaseColorMult", "BaseColorIntensity", "Saturation", "Contrast", "EmissiveIntensity",
+    "Emissive", "Opacity", "NormalIntensity", "NormalStrength", "AO", "AOIntensity", "Tint", "Desaturation", "Fresnel",
+    "RimIntensity", "SubsurfaceIntensity" }
+M.PROBE_VECTOR = { "BaseColorTint", "Tint", "Color", "BaseColor", "Emissive", "EmissiveColor", "RimColor", "FresnelColor" }
+
+function M.describe(mid)
+    local tex, sc, vec = {}, {}, {}
+    for _, n in ipairs(M.PROBE_TEX) do
+        local t = U.call(mid, "K2_GetTextureParameterValue", FName(n))
+        if U.valid(t) then
+            local nm = U.str((U.call(t, "GetName"))) or "?"
+            tex[#tex + 1] = n .. "=" .. nm
+        end
+    end
+    for _, n in ipairs(M.PROBE_SCALAR) do
+        local v = (U.call(mid, "K2_GetScalarParameterValue", FName(n)))
+        v = tonumber(v)
+        if v and v ~= 0 then sc[#sc + 1] = string.format("%s=%.2f", n, v) end
+    end
+    for _, n in ipairs(M.PROBE_VECTOR) do
+        local v = (U.call(mid, "K2_GetVectorParameterValue", FName(n)))
+        local r, g, b = v and tonumber(U.field(v, "R")), v and tonumber(U.field(v, "G")), v and tonumber(U.field(v, "B"))
+        if r and g and b and (r ~= 0 or g ~= 0 or b ~= 0) then vec[#vec + 1] = string.format("%s=(%.2f,%.2f,%.2f)", n, r, g, b) end
+    end
+    return "贴图参数 " .. (#tex > 0 and table.concat(tex, " ") or "无") .. "；数值 " .. (#sc > 0 and table.concat(sc, " ") or "无")
+        .. "；颜色 " .. (#vec > 0 and table.concat(vec, " ") or "无")
+end
+
 -- 给一段网格找一个能贴图的材质，返回 动态材质, 材质名, 是否受光照。找到的组合记下来，后面几段和下次生成直接用
 local function texturedMaterial(comp, index, tex, cfg)
+    if cfg.HDMaterial == "unlit" then
+        -- 手动切到不受光照的材质（对比颜色用）
+        for _, m in ipairs(M.UNLIT) do
+            local parent = U.load(m[1])
+            local mid = parent and tryParent(comp, index, parent, { m[2] }, tex)
+            if mid then return mid, m[1], false end
+        end
+        return nil
+    end
     if type(cfg.HDMaterial) == "string" and cfg.HDMaterial ~= "" and cfg.HDMaterial ~= "auto" then
         local parent = U.load(cfg.HDMaterial)
         local mid = parent and tryParent(comp, index, parent, { cfg.HDMaterialParam or "Texture" }, tex)
@@ -205,6 +249,7 @@ function M.build(body, skin, world, cfg)
     local used, plain = nil, 0
     local srgbNote = nil
     local usedLit = nil
+    local paramNote = nil
     for i, sec in ipairs(mesh.sections) do
         local idx = i - 1
         local ok, e = pcall(function()
@@ -233,6 +278,17 @@ function M.build(body, skin, world, cfg)
         end
         local mid, name, lit = nil, nil, nil
         if tex then mid, name, lit = texturedMaterial(comp, idx, tex, cfg) end
+        if mid and lit and not paramNote then
+            local okd, d = pcall(M.describe, mid)   -- 先记下母材质原来的参数，再改
+            paramNote = okd and d or ("参数读不出：" .. tostring(d))
+        end
+        if mid and lit then
+            -- 受光照材质：调成哑光、不反光（游戏母材质默认值可能偏亮偏滑，看起来发白）。没有这些参数也不要紧
+            for pname, v in pairs({ Roughness = cfg.HDRoughness or 0.85, Specular = cfg.HDSpecular or 0.2, Metallic = 0,
+                                    Metalness = 0, RoughnessMult = 1, SpecularMult = 0.4 }) do
+                U.ok(mid, "SetScalarParameterValue", FName(pname), v)
+            end
+        end
         if mid then used, usedLit = name, lit else plain = plain + 1 end
     end
     local n = U.call(comp, "GetNumSections")
@@ -244,6 +300,7 @@ function M.build(body, skin, world, cfg)
         used and ((used:match("([^/.]+)$") or used) .. (usedLit and "（受光照）" or "（不受光照）")) or "（没有能贴图的材质，显示成灰色）")
     if plain > 0 and used then note = note .. "，" .. plain .. " 段没贴上图" end
     if srgbNote then note = note .. "，" .. srgbNote end
+    if paramNote then note = note .. "。材质原来的" .. paramNote end
     return comp, note, used ~= nil
 end
 

@@ -184,7 +184,7 @@ function Body:_build()
         if okh and comp then
             self.parts[#self.parts + 1] = { def = { name = "hd", loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { 1, 1, 1 } }, comp = comp, hd = true }
             self.report.hd = "ok"
-            self.lightScale = self.cfg.HDLightScale or 0.4   -- 高清模型离自带的点光太近容易照白，调弱
+            self.lightScale = self.cfg.HDLightScale or 0.15  -- 高清模型离自带的点光太近容易照白、染色，调弱
             self.report.skin = self.skin.id
             U.log("高清模型 " .. tostring(self.skin.id) .. "：" .. tostring(note))
         else
@@ -224,6 +224,7 @@ function Body:_build()
             U.ok(light, "SetMobility", 2)
             U.ok(light, "SetIntensity", self.cfg.LightIntensity * (self.lightScale or 1))
             local c = self.cfg.LightColor
+            if self.lightScale then c = self.cfg.HDLightColor or { R = 255, G = 250, B = 240 } end   -- 高清模型用白光，不把颜色染橙
             U.ok(light, "SetLightColor", { R = c.R / 255, G = c.G / 255, B = c.B / 255, A = 1 }, true)
             U.ok(light, "SetAttenuationRadius", self.cfg.LightRadius)
             U.ok(light, "SetCastShadows", false)
@@ -332,41 +333,43 @@ local function hingeCenter(d, pitch, yaw, roll)
 end
 Body.hingeCenter = hingeCenter
 
--- 高清模型整体的动作：翅膀角度 w（度）→ 轻微侧摆和上下浮动；说话挤压 hs 作用在整体上（幅度减半，免得变形太夸张）
-function Body.hdBreath(w, hs, sway)
-    local roll = w * sway
-    local pitch = -math.abs(w) * sway * 0.3
-    local h = math.rad(roll) / 2
-    local q = { X = math.sin(h), Y = 0, Z = 0, W = math.cos(h) }   -- 绕 X 轴（前方）转 = 左右摇摆
-    local hp = math.rad(pitch) / 2
-    -- 先摆后俯仰：两个四元数相乘（q * qp）
-    local qp = { X = 0, Y = math.sin(hp), Z = 0, W = math.cos(hp) }
-    local r = {
-        X = q.W * qp.X + q.X * qp.W + q.Y * qp.Z - q.Z * qp.Y,
-        Y = q.W * qp.Y - q.X * qp.Z + q.Y * qp.W + q.Z * qp.X,
-        Z = q.W * qp.Z + q.X * qp.Y - q.Y * qp.X + q.Z * qp.W,
-        W = q.W * qp.W - q.X * qp.X - q.Y * qp.Y - q.Z * qp.Z,
-    }
-    local function half(v) return 1 + ((v or 1) - 1) * 0.5 end
+-- 高清模型整体的动作（站长 12-12：像木头一样杵着）。它是一整块，没有能单独扇的翅膀，所以整体动：
+--   自己的节奏（和扇翅无关，落肩、悬停时也一直在动）：呼吸缩放 ±HDBreath、上下浮动 ±HDBob cm、左右摇摆 ±HDSwayDeg 度、
+--   前后点头一点点；扇翅越用力（飞得快）摇得越多一点；说话时的挤压叠在上面。t：秒，w：扇翅角度，hs：说话挤压
+function Body.hdMotion(t, w, hs, cfg)
+    cfg = cfg or {}
+    local breath = cfg.HDBreath or 0.03
+    local bob = cfg.HDBob or 4
+    local swayDeg = cfg.HDSwayDeg or 8
+    local pi2 = 2 * math.pi
+    local flap = math.min(1, math.abs(w or 0) / 40)          -- 0（落肩）~ 1（使劲扇）
+    local b = math.sin(t * pi2 * 0.32)                        -- 呼吸：约 3 秒一次
+    local roll = math.sin(t * pi2 * 0.23 + 1.3) * swayDeg * (0.75 + 0.5 * flap)
+    local pitch = math.sin(t * pi2 * 0.17 + 0.4) * swayDeg * 0.35
+    local z = math.sin(t * pi2 * 0.45 + 0.7) * bob * (0.8 + 0.4 * flap)
+    -- 欧拉角（俯仰 pitch 绕 Y，侧滚 roll 绕 X）→ 四元数
+    local hr, hp = math.rad(roll) / 2, math.rad(pitch) / 2
+    local cr, sr, cp, sp = math.cos(hr), math.sin(hr), math.cos(hp), math.sin(hp)
+    local q = { X = sr * cp, Y = cr * sp, Z = -sr * sp, W = cr * cp }
+    hs = hs or { X = 1, Y = 1, Z = 1 }
+    local function talk(v) return 1 + ((v or 1) - 1) * 0.6 end
+    local k = 1 + b * breath
     return {
-        Translation = { X = 0, Y = 0, Z = w * sway * 0.15 },
-        Rotation = r,
-        Scale3D = { X = half(hs.X), Y = half(hs.Y), Z = half(hs.Z) },
-    }
+        Translation = { X = 0, Y = 0, Z = z },
+        Rotation = q,
+        Scale3D = { X = k * talk(hs.X), Y = k * talk(hs.Y), Z = (1 + b * breath * 1.3) * talk(hs.Z) },
+    }, roll, pitch
 end
 
 -- 每帧调用：翅膀角度、头部挤压
-function Body:applyTransforms(wing, headScale, glow)
+function Body:applyTransforms(wing, headScale, glow, dt)
+    self.hdTime = (self.hdTime or 0) + (dt or 1 / 60)
     for _, p in ipairs(self.parts) do
         local d = p.def
         if p.hd then
-            -- 高清模型是一整块，没有能单独扇的翅膀：整体跟着扇翅节奏轻轻摇摆、上下浮动，说话时一缩一缩（每帧 1 次引擎调用）
             if U.valid(p.comp) and self.cfg.HDAnimate ~= false then
-                local w = wing or 0
-                local sway = self.cfg.HDSway or 0.12
-                local hs = headScale or { X = 1, Y = 1, Z = 1 }
-                local h = Body.hdBreath(w, hs, sway)
-                U.ok(p.comp, "K2_SetRelativeTransform", h, false, {}, true)
+                local h = Body.hdMotion(self.hdTime or 0, wing, headScale, self.cfg)
+                U.ok(p.comp, "K2_SetRelativeTransform", h, false, {}, true)   -- 每帧 1 次引擎调用
             end
             goto continue
         end

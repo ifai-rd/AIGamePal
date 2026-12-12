@@ -170,23 +170,29 @@ import re as _re  # noqa: E402
 assert _re.fullmatch(r"\d{14}_[0-9a-f]{8}", fid), fid
 assert skins.file_id("cat 猫").isascii()
 print("文件名：", fid)
-# ---- 8) 高清模型整体动作：扇翅时左右摇摆、上下浮动；说话挤压减半；不扇时不动
+# ---- 8) 高清模型整体动作：不扇翅（落肩、悬停）也一直在动；幅度：呼吸 ±3%、浮动 ±4cm 左右、摇摆 ±8 度左右
 L3 = new_lua()
 B = L3.eval('require("body")')[0]
+cfg = L3.eval('require("config")')[0]
 hs = L3.eval('{X = 1, Y = 1, Z = 1}')
-still = B.hdBreath(0, hs, 0.12)
-assert abs(still.Rotation.X) < 1e-9 and abs(still.Translation.Z) < 1e-9 and still.Scale3D.Z == 1
-up = B.hdBreath(30, hs, 0.12)
-down = B.hdBreath(-30, hs, 0.12)
 import math as _m  # noqa: E402
-roll_up = _m.degrees(2 * _m.asin(up.Rotation.X / 1.0)) if abs(up.Rotation.Y) < 0.1 else None
-assert up.Rotation.X > 0 > down.Rotation.X and up.Translation.Z > 0 > down.Translation.Z
-assert 2 < abs(roll_up) < 6, roll_up
-q = up.Rotation
-assert abs(q.X ** 2 + q.Y ** 2 + q.Z ** 2 + q.W ** 2 - 1) < 1e-6
-sq = B.hdBreath(0, L3.eval('{X = 1.2, Y = 1.2, Z = 0.8}'), 0.12)
-assert abs(sq.Scale3D.X - 1.1) < 1e-6 and abs(sq.Scale3D.Z - 0.9) < 1e-6
-print(f"整体动作：扇到 30 度时摇 {roll_up:.1f} 度、浮 {up.Translation.Z:.1f}cm")
+zs_, rolls, scales = [], [], []
+for i in range(0, 20 * 60):
+    t = i / 60
+    h, roll, pitch = B.hdMotion(t, -20, hs, cfg)     # 落肩时扇翅角度固定在 -20 左右
+    q = h.Rotation
+    assert abs(q.X ** 2 + q.Y ** 2 + q.Z ** 2 + q.W ** 2 - 1) < 1e-6
+    zs_.append(h.Translation.Z); rolls.append(roll); scales.append(h.Scale3D.X)
+assert max(zs_) - min(zs_) > 5, "落肩时也要上下浮动"
+assert max(rolls) > 5 and min(rolls) < -5, "落肩时也要左右摇摆"
+assert max(scales) > 1.02 and min(scales) < 0.98, "要有呼吸"
+# 每帧变化平滑
+steps = [abs(rolls[i + 1] - rolls[i]) for i in range(len(rolls) - 1)]
+assert max(steps) < 0.5
+sq, _, _ = B.hdMotion(0, 0, L3.eval('{X = 1.2, Y = 1.2, Z = 0.8}'), cfg)
+assert sq.Scale3D.X > 1.1 and sq.Scale3D.Z < 0.9, "说话挤压叠上去"
+print(f"整体动作：浮动 {min(zs_):.1f}~{max(zs_):.1f}cm，摇摆 {min(rolls):.1f}~{max(rolls):.1f} 度，呼吸 {min(scales):.3f}~{max(scales):.3f}")
+
 # ---- 9) 优先找受光照的游戏材质（12-12 实机：用了不受光照的 UI 材质，整体发白）
 L4 = new_lua()
 res = L4.execute(r'''
@@ -272,6 +278,7 @@ return note, first, note2, table.concat(tried, ",")
 note, first, note2, second = res
 print("选材质：", note, "|", first, "| 第二次：", second)
 assert "M_Prop_Master" in note and "Albedo" in note and "（受光照）" in note, note
+assert "材质原来的贴图参数 Albedo=" in note and "读不出" not in note, note
 assert first == "M_Prop_Master", first
 assert second == "M_Prop_Master" and "M_Prop_Master" in note2
 print("PASS hd model")
