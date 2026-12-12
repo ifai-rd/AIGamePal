@@ -107,6 +107,12 @@ NO_GUIDE_EXTRA = (
     "【没查到资料】玩家问的是游戏攻略，但攻略本里没有相关内容。"
     "这次只做两件事：用你的风格俏皮地说一句“没查到”，再建议他去 B 站或攻略站搜搜。说完就停。\n"
 )
+WHERE_EXTRA = (
+    "【玩家问往哪走】攻略是按区域写的，你不知道他现在进行到哪一步：别把资料里的东西挨个往外搬，"
+    "更不准编资料里没有的地标（箱子、门、入口、亮光之类）。资料里有能对上他现在位置的明确路线才说一句；"
+    "对不上或拿不准，就直说这段你没把握，让他看看右上角的任务提示。"
+    "他已经打过的 Boss（{beaten}，以及他在聊天里说过打完了的）不要再叫他去找、去打。\n"
+)
 GUIDE_EXTRA = (
     "【攻略资料，只能用下面的内容回答，资料里没写的一律说不确定，不准自己补充】\n{ref}\n"
     "先给结论，再说一两个关键技巧，最多四句。\n"
@@ -896,7 +902,8 @@ class Brain:
                 log.info("查到的资料没提到 %s，按没查到处理", "、".join(names))
                 confident = False
             if ref and confident:
-                msgs[0]["content"] = self._system(GUIDE_EXTRA.format(ref=ref))
+                msgs[0]["content"] = self._system(GUIDE_EXTRA.format(ref=ref)
+                                                  + (WHERE_EXTRA.format(beaten=self._beaten_names()) if WHERE_RE.search(text) else ""))
             else:
                 # 查不到就不让模型说任何具体内容（实测会编出不存在的招式和宝箱位置）
                 msgs[0]["content"] = self._system(NO_GUIDE_EXTRA)
@@ -989,6 +996,13 @@ class Brain:
             self.memory.data.setdefault("map_names", {})[code] = name
             self.memory.save()
             log.info("从地图上认出了区域：%s = %s（记住了）", code, name)
+
+    def _beaten_names(self) -> str:
+        mem = self.memory.data
+        names = list((mem.get("bosses") or {}).keys())
+        names += [k for k, r in (mem.get("boss_log") or {}).items() if r.get("beaten_at")]
+        names += self.session.get("beaten", [])
+        return "、".join(dict.fromkeys(n for n in names if n and n != "?")) or "档案里还没有"
 
     def _region_known(self) -> bool:
         s = (self.link.state() if self.link else {}) or {}
