@@ -24,8 +24,7 @@ return {
     PerchBack = 4,              -- 落肩点往身后退多少
     PerchWingFold = -20,        -- 落肩时翅膀收拢的角度
     -- 战斗时不挡视线：飞到右上方、往远离镜头的方向躲、缩小、灯光调暗
-    -- 站长 12-12：打 Boss 时她一直跟着挡视线，进战斗就一定要飞走。默认 hide（先飞走再藏，打完几秒飞回来）
-    CombatBehavior = "hide",    -- hide（飞走，战斗结束几秒后飞回来）/ dodge（躲到一边，还看得见）
+    CombatBehavior = "dodge",   -- dodge（躲到一边）/ hide（隐身，战斗结束几秒后回来）
     CombatExtraHeight = 55,     -- 战斗时额外飞高多少
     CombatForward = 60,         -- 战斗时往远离镜头的方向挪多少
     CombatSideScale = 1.3,      -- 战斗时横向距离放大倍数

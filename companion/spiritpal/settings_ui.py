@@ -1728,9 +1728,9 @@ class SettingsWindow(QWidget):
         pg.add(c)
 
         c2 = Card("战斗中", "in combat")
-        self.seg_combat = Segmented([("hide", "飞走"), ("dodge", "躲到一边")], "hide")
+        self.seg_combat = Segmented([("dodge", "躲到一边"), ("hide", "隐身")], "dodge")
         self.seg_combat.changed.connect(lambda k: self._game_set("CombatBehavior", k))
-        c2.lay.addWidget(row("战斗时", self.seg_combat, "飞走（默认）：一进战斗就飞出画面，打完几秒再飞回来，话照说（右下角小头像出字幕）。躲到一边：飞到右上方、灯光变暗，还看得见她。"))
+        c2.lay.addWidget(row("战斗时", self.seg_combat, "躲到一边：飞到右上方、远离镜头、灯光变暗，还能继续吐槽。隐身：战斗结束几秒后再回来。"))
         self.seg_boss = Segmented([("hide", "躲进角落"), ("follow", "照常跟着")], "hide")
         self.seg_boss.changed.connect(lambda k: self._game_set("BossBehavior", k))
         c2.lay.addWidget(row("打 Boss 时", self.seg_boss, "躲进角落：游戏里的她先藏起来，只留桌面右下角的小圆头像说话，不挡 Boss。"))
