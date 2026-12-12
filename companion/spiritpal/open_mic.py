@@ -204,6 +204,8 @@ class OpenMic:
                     log.info("一直听：你开口了，打断她")
                     self.on_barge()
                 return
+        if not self.busy() and getattr(self, "_echo", None):
+            self._vote_echo()
         if self.busy() or self.paused:
             self._busy_until = now + self.tail
             self.seg.reset()
@@ -222,18 +224,27 @@ class OpenMic:
     MODES = {"speaker": {"tail": 0.8, "ratio": 4.0}, "headphones": {"tail": 0.25, "ratio": 2.5}}
 
     def _listen_echo(self, audio: np.ndarray):
+        """她说话时记下麦克风电平 / 底噪。一段话说完再投一票（见 _vote_echo）。"""
         if self.cfg.get("output", "auto") != "auto" or not len(audio):
             return
         lv = float(np.sqrt(np.mean(audio * audio)))
         floor = max(self.seg.noise, 1e-4)
         self._echo = getattr(self, "_echo", [])
         self._echo.append(lv / floor)
-        self._echo = self._echo[-60:]
-        if len(self._echo) < 15:
+
+    def _vote_echo(self):
+        """她说完一段：这一段里麦克风听得到她吗。连续 3 段都听不到才算耳机，有一段听得到就回到音箱。
+        #36 实测：按几秒的窗口判断，开着音箱 10 分钟跳了 17 次；跳成耳机时门槛低，把游戏声和她自己的声音当成你在说、打断她。
+        判断不准一律按音箱：误判成音箱只是反应慢一点，误判成耳机会被自己的声音打断。"""
+        echo, self._echo = getattr(self, "_echo", []), []
+        if len(echo) < 15:   # 太短（一两个字）不算
             return
-        loud = sum(1 for x in self._echo if x > 3.0) / len(self._echo)
-        mode = "speaker" if loud > 0.3 else "headphones"
-        if mode != getattr(self, "mode", None):
+        loud = sum(1 for x in echo if x > 3.0) / len(echo)
+        vote = "headphones" if loud < 0.03 else "speaker"
+        self._votes = (getattr(self, "_votes", []) + [vote])[-3:]
+        mode = "headphones" if self._votes == ["headphones"] * 3 else "speaker"
+        log.debug("一直听：这段话麦克风里有她声音的比例 %.0f%%，投%s", 100 * loud, "耳机" if vote == "headphones" else "音箱")
+        if mode != self.mode:
             self.apply_mode(mode)
 
     def apply_mode(self, mode: str):

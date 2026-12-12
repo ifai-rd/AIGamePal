@@ -72,12 +72,25 @@ def test_speaker_or_headphones_auto():
     busy = {"v": True}
     m = OpenMic({}, lambda a: None, lambda: busy["v"])
     assert m.mode == "speaker"                      # 没判断出来前按音箱算（保守）
-    for i in range(30):                             # 她说话时麦克风很安静：戴耳机
-        m.step(noise(0.1), now=i * 0.1)
-    assert m.mode == "headphones" and m.tail < 0.5
-    for i in range(60):                             # 她说话时麦克风里全是她的声音：开音箱
-        m.step(voice(0.1), now=10 + i * 0.1)
-    assert m.mode == "speaker" and m.tail >= 0.8 and m.seg.ratio > 3
+    t = [0.0]
+
+    def talk(chunk, n=30):                           # 她说一段话，说完停一下
+        busy["v"] = True
+        for _ in range(n):
+            m.step(chunk(0.1), now=t[0]); t[0] += 0.1
+        busy["v"] = False
+        m.step(noise(0.1), now=t[0]); t[0] += 2
+
+    talk(noise)
+    talk(noise)
+    assert m.mode == "speaker"                      # 两段听不到她还不够，不轻易换成耳机（#36：10 分钟跳 17 次）
+    talk(noise)
+    assert m.mode == "headphones" and m.tail < 0.5  # 连着三段都听不到：戴耳机
+    talk(voice)
+    assert m.mode == "speaker" and m.tail >= 0.8 and m.seg.ratio > 3   # 有一段听得到她：马上回到音箱
+    talk(noise)
+    talk(noise)
+    assert m.mode == "speaker"
     # 戴耳机：她说话时你开口，直接打断她，你的话照样收下
     barged, got = [], []
     hp = OpenMic({"output": "headphones"}, got.append, lambda: True, on_barge=lambda: barged.append(1))
