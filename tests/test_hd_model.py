@@ -160,4 +160,13 @@ assert "mesh0:" in calls and "tex:" in calls and "Widget3DPassThrough" in note
 assert calls.index("mesh0") < calls.index("tex:")
 assert rej and "文件名" in why
 assert rej3 and "读不到" in why3
+
+
+# ---- 7) 导入用的文件名只用英文（游戏里 Lua 在 Windows 上开中文路径可能失败）
+assert skins.file_id("fox_v2") == "fox_v2"
+fid = skins.file_id("测试模型")
+import re as _re  # noqa: E402
+assert _re.fullmatch(r"\d{14}_[0-9a-f]{8}", fid), fid
+assert skins.file_id("cat 猫").isascii()
+print("文件名：", fid)
 print("PASS hd model")

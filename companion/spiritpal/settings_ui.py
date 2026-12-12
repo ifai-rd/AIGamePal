@@ -1333,9 +1333,9 @@ class SettingsWindow(QWidget):
                 sk = skinlib.voxelize(Path(path), budget=budget, yaw_deg=yaw, name=Path(path).stem)
                 d = md / "runtime" / "skins"
                 d.mkdir(parents=True, exist_ok=True)
-                sid = sk.id
+                sid = sk.id = skinlib.file_id(Path(path).stem)   # 文件名只用英文（游戏里中文路径可能打不开），中文名照样显示
                 if sid in skinlib.BUILTIN:   # 别盖掉自带形象
-                    sid = sk.id = sid + "_导入"
+                    sid = sk.id = sid + "_imported"
                 # 同时存一份高清版（原模型的三角形和贴图），游戏里能画就用高清的，画不了再用小方块
                 hd_note = ""
                 try:
