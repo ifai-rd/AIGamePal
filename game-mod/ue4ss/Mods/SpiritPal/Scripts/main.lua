@@ -382,8 +382,15 @@ local function frame()
         end
     end
     if reason ~= S.lastHiddenReason then
+        local was = S.lastHiddenReason
         S.lastHiddenReason = reason
-        if cfg.Debug then U.log("隐藏原因: " .. tostring(reason)) end
+        -- 实机看日志要知道她什么时候藏、为什么藏；镜头贴脸会来回闪，不记，其余每局最多 200 行
+        local noisy = (reason == nil or reason == "camera_close") and (was == nil or was == "camera_close")
+        if cfg.Debug or (not noisy and (S.hideLogs or 0) < 200) then
+            S.hideLogs = (S.hideLogs or 0) + 1
+            if reason then U.log("藏起来：" .. tostring(reason) .. (SOFT_HIDE[reason] and "（飞走）" or ""))
+            else U.log("回来了（刚才是 " .. tostring(was) .. "）") end
+        end
     end
 
     S.bubble:update(ctx.pc, ctx.world, { X = out.pos.X, Y = out.pos.Y, Z = out.pos.Z + 32 * cfg.Scale }, reason ~= nil)
