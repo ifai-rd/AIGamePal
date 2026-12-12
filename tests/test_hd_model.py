@@ -128,7 +128,7 @@ local mid = obj("mid", {
 local sections = 0
 local comp = obj("pmc", {
   SetCollisionEnabled = function() end, SetCastShadow = function() end,
-  CreateMeshSection_LinearColor = function(self, idx, v, t, n, uv) calls[#calls+1] = "mesh" .. idx .. ":" .. #v .. ":" .. #t; sections = sections + 1 end,
+  CreateMeshSection_LinearColor = function(self, idx, v, t, n, uv, uv1, uv2, uv3) calls[#calls+1] = "mesh" .. idx .. ":" .. #v .. ":" .. #t .. ":uv" .. #uv1 .. "/" .. #uv3; sections = sections + 1 end,
   CreateDynamicMaterialInstance = function(self, i, parent) calls[#calls+1] = "mat:" .. parent.name; return mid end,
   GetNumSections = function() return sections end,
   K2_DestroyComponent = function() calls[#calls+1] = "destroy" end,
@@ -156,7 +156,7 @@ return c ~= nil, note .. " srgb_now=" .. tostring(tex.SRGB), textured, table.con
 ok, note, textured, calls, rej, why, rej3, why3 = res
 print("build：", note, "|", calls)
 assert ok and textured, note
-assert "mesh0:" in calls and "tex:" in calls and "Widget3DPassThrough" in note
+assert "mesh0:" in calls and "tex:" in calls and ":uv16/16" in calls and "Widget3DPassThrough" in note
 assert calls.index("mesh0") < calls.index("tex:")
 assert "sRGB=false→true" in note and "srgb_now=true" in note and "update" in calls, "贴图要按 sRGB 读，不然发白"
 assert rej and "文件名" in why
