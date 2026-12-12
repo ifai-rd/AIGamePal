@@ -91,7 +91,7 @@ GAME_DEFAULTS = {
     "IdleStyle": "perch",
     "Skin": "ayin",
     "ShowBubble": True,
-    "ShowNameTag": True,
+    "ShowName": False,          # 头顶名字（老键 ShowNameTag 不再认：站长要默认不显示）
     "BubbleFontSize": 20,
     "HairColor": [0.10, 0.16, 0.26],
     "LightColor": [1.0, 0.84, 0.55],

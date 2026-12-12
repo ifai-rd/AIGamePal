@@ -48,6 +48,23 @@ return {
     HideWhenPaused = true,
     HideInCutscene = true,
     InputLockCutsceneSeconds = 1.5, -- 视角和移动都被游戏锁住超过这么久，也当作过场动画（有的 CG 不开电影模式）
+    -- 游戏人物说话时让她闭嘴（不是过场动画的对话也算）。见 dialogue.lua
+    DialogueSilence = true,
+    DialogueHoldSeconds = 4,    -- 最后一句对话语音开始后多少秒内都算“有人在说话”
+    DialogueHooks = {
+        "/Script/Engine.GameplayStatics:PlayDialogue2D",
+        "/Script/Engine.GameplayStatics:PlayDialogueAtLocation",
+        "/Script/Engine.GameplayStatics:SpawnDialogue2D",
+        "/Script/Engine.GameplayStatics:SpawnDialogueAtLocation",
+        "/Script/Engine.GameplayStatics:SpawnDialogueAttached",
+    },
+    DialogueAkHooks = {         -- Wwise 播声音的函数（游戏没用 Wwise 就挂不上，不影响）
+        "/Script/AkAudio.AkGameplayStatics:PostEvent",
+        "/Script/AkAudio.AkComponent:PostAkEvent",
+    },
+    DialogueAkPatterns = { "^vo_", "_vo_", "^vo%-", "vox", "dialog", "conversation", "subtitle", "^dlg", "_dlg" },
+    DialogueAkExclude = { "attack", "hit", "pain", "grunt", "effort", "breath", "death", "jump", "dodge", "footstep" },
+    DialogueDebug = true,       -- 把见到的声音事件名写进日志（最多 200 个），方便在游戏电脑上调上面的关键词
 
     ---------------------------------------------------------------- 动画
     BobHz = 0.55, BobAmplitude = 7,
@@ -92,7 +109,7 @@ return {
     BubbleFontSize = 20,
     BubbleMaxCharsPerLine = 18,
     BubbleMinSeconds = 2.5,
-    ShowNameTag = true,
+    ShowNameTag = false,        -- 头顶显示名字（站长：不用顶个名字）
     NameTag = "阿萤",
 
     ---------------------------------------------------------------- 与陪伴程序通信

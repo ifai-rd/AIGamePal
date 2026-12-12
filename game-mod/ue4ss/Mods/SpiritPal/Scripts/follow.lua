@@ -277,11 +277,15 @@ function Follow:step(dt, input)
         self.hop = max(0, self.hop - dt)
     end
 
-    -- 朝向：快速移动时朝运动方向；静止/说话时面向镜头（让玩家看到脸）
+    -- 朝向：说话时转向玩家的角色（站长：像在跟角色说话，不要对着屏幕）；快速移动时朝运动方向；平时面向镜头
     local myspeed = len3(vel.X, vel.Y, 0)
     local camYaw = input.camYaw or 0
     local wantYaw
-    if myspeed > 80 and not input.talking then
+    local pl = input.player
+    local tdx, tdy = pl and (pl.X - p.X) or 0, pl and (pl.Y - p.Y) or 0
+    if input.talking and (c.TalkFacePlayer ~= false) and tdx * tdx + tdy * tdy > 100 then
+        wantYaw = math.deg(math.atan(tdy, tdx))
+    elseif myspeed > 80 and not input.talking then
         wantYaw = math.deg(math.atan(vel.Y, vel.X))
     elseif self.perchBlend > 0.5 and self.faceYaw then
         wantYaw = self.faceYaw + 35 -- 落肩时和玩家看同一个方向，稍微侧过来一点

@@ -36,7 +36,16 @@ def clean_for_speech(text: str) -> str:
     text = re.sub(r"[*_`#>~\[\]]", "", text)
     text = re.sub(r"[\U0001F000-\U0001FAFF☀-➿]", "", text)  # emoji
     text = text.replace("…", "，").replace("~", "").replace("～", "")
+    # 中文语音模型见了英文单词会一个字母一个字母念（站长实测：Boss 念成 B-O-S-S）。只改念的，字幕照旧
+    for pat, say in SPOKEN_WORDS:
+        text = pat.sub(say, text)
     return text.strip()
+
+
+# 念的时候换成中文读法（不区分大小写，前后不是英文字母才换）
+SPOKEN_WORDS = [(re.compile(rf"(?<![A-Za-z]){w}(?![A-Za-z])", re.I), say) for w, say in (
+    ("boss", "波斯"), ("hp", "血量"), ("buff", "增益"), ("debuff", "减益"), ("ok", "欧克"), ("npc", "路人"),
+)]
 
 
 def pitch_shift(audio: np.ndarray, semitones: float) -> np.ndarray:
