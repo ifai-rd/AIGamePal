@@ -121,7 +121,7 @@ def test_auto_look_boss_half_once():
     st["bossHp"] = 900
     b.game_event({"type": "boss_appeared", "boss": "斧老大", "firstTime": False, "seq": 2})
     settle(b)
-    assert len(llm.calls) == 2           # Boss 再出场：自动看一眼代替普通的出场台词
+    assert len(llm.calls) >= 2           # Boss 再出场：自动看一眼代替普通的出场台词（和上次说的一样时会让她重说一次）
 
 
 if __name__ == "__main__":
