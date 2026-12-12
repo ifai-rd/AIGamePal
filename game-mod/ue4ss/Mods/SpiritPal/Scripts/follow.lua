@@ -111,6 +111,48 @@ end
 
 function Follow:pulseHop() self.hop = 0.45 end
 
+-- 平时（不说话、没在快飞）的朝向。站长 12-12：老对着镜头很怪，要优先看角色或角色看的方向，偶尔看一眼镜头。
+-- 做法：平时和角色看同一个方向，但朝镜头那边侧过来一点（最多 IdleTurnToCamera 度，看得到侧脸，不是一直后脑勺）；
+-- 每隔 GlanceEvery 秒左右随机“看一眼”：多数是转头看角色，少数（GlanceCameraChance）看一眼镜头，看完转回去。
+function Follow:_rand()
+    -- 自己的小随机数（不动全局 math.random，测试可重复）
+    self.seed = (self.seed * 1103515245 + 12345) % 2147483648
+    return self.seed / 2147483648
+end
+
+function Follow:idleYaw(dt, camYaw, tdx, tdy, fixed)
+    local c = self.cfg
+    local toCam = camYaw + 180
+    if c.IdleFace == "camera" then return fixed or toCam end   -- 旧行为：一直面朝镜头
+    self.seed = self.seed or 20261212
+    local want = fixed
+    if not want then
+        local base = self.faceYaw or camYaw              -- 角色朝向；不知道就当和镜头同向
+        local lim = c.IdleTurnToCamera or 50
+        local d = angleDelta(base, toCam)
+        want = base + math.max(-lim, math.min(lim, d))
+    end
+    -- 看一眼
+    self.glanceLeft = (self.glanceLeft or 0) - dt
+    if self.glanceLeft <= 0 and self.glance then self.glance = nil end
+    self.nextGlance = (self.nextGlance or ((c.GlanceEvery or 9) * (0.6 + self:_rand() * 0.8))) - dt
+    if self.nextGlance <= 0 then
+        local every = c.GlanceEvery or 9
+        self.nextGlance = every * (0.6 + self:_rand() * 0.8)
+        if self:_rand() < (c.GlanceCameraChance or 0.2) then
+            self.glance, self.glanceLeft = "camera", 1.3 + self:_rand() * 0.8
+        else
+            self.glance, self.glanceLeft = "player", 1.5 + self:_rand() * 1.5
+        end
+    end
+    if self.glance == "camera" then
+        want = toCam
+    elseif self.glance == "player" and tdx * tdx + tdy * tdy > 100 then
+        want = math.deg(math.atan(tdy, tdx))
+    end
+    return want
+end
+
 -- 计算目标锚点。input 字段：
 --   player {X,Y,Z}, playerVel {X,Y,Z}, camYaw（度）, combat(bool), talking(bool)
 function Follow:anchor(input)
@@ -277,7 +319,8 @@ function Follow:step(dt, input)
         self.hop = max(0, self.hop - dt)
     end
 
-    -- 朝向：说话时转向玩家的角色（站长：像在跟角色说话，不要对着屏幕）；快速移动时朝运动方向；平时面向镜头
+    -- 朝向：说话时转向玩家的角色（站长：像在跟角色说话，不要对着屏幕）；快速移动时朝运动方向；
+    -- 平时和角色看同一个方向、偶尔看一眼角色或镜头（见 idleYaw）
     local myspeed = len3(vel.X, vel.Y, 0)
     local camYaw = input.camYaw or 0
     local wantYaw
@@ -288,12 +331,15 @@ function Follow:step(dt, input)
     elseif myspeed > 80 and not input.talking then
         wantYaw = math.deg(math.atan(vel.Y, vel.X))
     elseif self.perchBlend > 0.5 and self.faceYaw then
-        wantYaw = self.faceYaw + 35 -- 落肩时和玩家看同一个方向，稍微侧过来一点
+        -- 落肩时和玩家看同一个方向，稍微侧过来一点；也会偶尔看一眼
+        wantYaw = self:idleYaw(dt, camYaw, tdx, tdy, self.faceYaw + 35)
     else
-        wantYaw = camYaw + 180 -- 面朝镜头
+        wantYaw = self:idleYaw(dt, camYaw, tdx, tdy)
     end
     local turn = min(1, dt * c.TurnRate)
-    self.yaw = self.yaw + angleDelta(self.yaw, wantYaw) * turn
+    local dyaw = angleDelta(self.yaw, wantYaw) * turn
+    local maxTurn = (c.MaxTurnSpeed or 300) * dt                  -- 转头再快也有个上限，大角度转身不会“甩”过去
+    self.yaw = self.yaw + math.max(-maxTurn, math.min(maxTurn, dyaw))
 
     -- 前倾/侧倾：按自身速度和加速度
     local fwdx, fwdy = cos(rad(self.yaw)), sin(rad(self.yaw))

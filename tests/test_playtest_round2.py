@@ -46,14 +46,14 @@ def test_face_player_when_talking():
     ''')
     d = (yaw - want + 180) % 360 - 180
     assert abs(d) < 10, f"说话时没朝向角色：yaw={yaw:.0f}，应是 {want:.0f}"
-    # 不说话时还是面朝镜头（镜头朝 +X 看，脸朝 -X = 180 度）
+    # 不说话时（站长 12-12 改）：不再正对镜头，和角色同向、朝镜头侧过来最多 50 度（镜头朝 +X 看，正对镜头是 180 度）
     yaw2 = L.execute(r'''
     local cfg = require("config")
     local f = require("follow").new(cfg)
     local out
     for i = 1, 240 do out = f:step(1/60, {player={X=0,Y=0,Z=0}, playerVel={X=0,Y=0,Z=0}, camYaw=0}) end
     return out.yaw''')
-    assert abs((yaw2 - 180 + 180) % 360 - 180) < 40, yaw2
+    assert abs((yaw2 - 180 + 180) % 360 - 180) > 100, yaw2
 
 
 def test_no_name_tag_by_default():
