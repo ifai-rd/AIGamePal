@@ -643,8 +643,15 @@ def cmd_skin_tools(args):
     if args.voxelize:
         src, out = args.voxelize
         s = skins.voxelize(Path(src))
+        note = ""
+        try:
+            st = skins.export_hd(Path(src), Path(out).parent, Path(out).stem)
+            s.hd = st["spm"]
+            note = f"；高清版 {st['tris']} 个三角形（{'、'.join(st['files'])}，要和 .skin 放在同一个文件夹）"
+        except skins.ImportErrorCN as e:
+            note = f"；高清版没做成：{e}"
         Path(out).write_text(skins.dumps(s, f"由 {Path(src).name} 转换"), encoding="utf-8")
-        print(f"转好了：{s.voxel_count} 个方块，{len(s.colors)} 种颜色 → {out}")
+        print(f"转好了：{s.voxel_count} 个方块，{len(s.colors)} 种颜色 → {out}{note}")
         return
     src, out = args.preview_skin
     p = Path(src)

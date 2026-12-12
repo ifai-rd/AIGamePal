@@ -1,7 +1,9 @@
 """形象（皮肤）：读写 .skin 文件、渲染预览图、把网上下载的 3D 模型转换成游戏里能用的“体素”形象。
 
 为什么要转换：游戏 mod 没法在运行时直接读 .glb/.fbx（虚幻引擎只认打包好的资源，要装几十 GB 的 UE 编辑器才能做）。
-所以这里把模型变成几百个彩色小方块（像素风），用引擎自带的方块拼出来，任何玩家都能用，游戏更新也不容易坏。
+所以导入时存两份：
+  1. 高清版（export_hd）：原模型的三角形 + 贴图存成 .spm 和 .png，游戏里用“程序生成网格”直接画出来，清楚。
+  2. 小方块版（voxelize）：几百个彩色小方块（像素风），高清版画不出来时游戏自动退回用它。
 
 支持：.glb / .gltf / .vrm（VRoid 模型）/ .obj / .stl / .ply。FBX 请先用免费的 Blender 导出成 .glb。
 """
@@ -19,6 +21,10 @@ FLAGS = {"wingL", "wingR", "upper", "lamp", "squash", "hinge"}
 MAX_VOXELS = 1500          # 和 skin.lua 保持一致
 DEFAULT_VOXEL_BUDGET = 1100
 IMPORT_FORMATS = (".glb", ".gltf", ".vrm", ".obj", ".stl", ".ply")
+HD_NAME = re.compile(r"[A-Za-z0-9_\-\u4e00-\u9fff]{1,60}\.spm")
+HD_MAX_TRIS = 60000        # 高清模型最多多少个三角形（游戏里会再画一遍反面，实际 ×2）
+HD_MAX_SECTIONS = 8        # 最多几块（每块一张贴图）
+HD_TEX_MAX = 2048          # 贴图最大边长
 
 BUILTIN = {
     "ayin": "阿萤",
@@ -49,6 +55,7 @@ class Skin:
     parts: list = field(default_factory=list)
     voxel_size: float = 0.0
     voxels: dict = field(default_factory=dict)     # key -> np.ndarray (N, 3) int
+    hd: str = ""                                   # 高清模型文件名（同目录下的 .spm），游戏里优先用它，读不了再用体素
 
     @property
     def voxel_count(self) -> int:
@@ -74,6 +81,8 @@ def parse(text: str) -> Skin:
                                     [f for f in w[13:] if f in FLAGS]))
             elif k == "voxel":
                 s.voxel_size = float(w[1])
+            elif k == "hd" and len(w) >= 2 and HD_NAME.fullmatch(w[1]):
+                s.hd = w[1]
             elif k == "v" and len(w) >= 5:
                 nums = [int(float(x)) for x in w[2:]]
                 arr = np.array(nums[: len(nums) // 3 * 3], dtype=int).reshape(-1, 3)
@@ -97,6 +106,8 @@ def dumps(s: Skin, comment: str = "") -> str:
     for p in s.parts:
         f = lambda t: " ".join(f"{x:g}" for x in t)
         out.append(" ".join(["part", p.name, p.mesh, p.color, f(p.loc), "", f(p.rot), "", f(p.scale)] + p.flags).rstrip())
+    if s.hd:
+        out.append(f"hd {s.hd}")
     if s.voxels:
         out.append(f"voxel {s.voxel_size:g}")
         for k, arr in s.voxels.items():
@@ -464,3 +475,101 @@ def voxelize(path: Path, height_cm: float = 42.0, budget: int = DEFAULT_VOXEL_BU
             s.colors[key] = tuple(float(x) for x in c)
             s.voxels[key] = sel
     return s
+
+
+# ---------------------------------------------------------------------------
+# 高清模型：不转小方块，直接把三角形和贴图交给游戏（游戏里用“程序生成网格”画出来）
+#
+# .spm 文件（小端二进制，skin.lua 旁边的 hdmesh.lua 负责读）：
+#   "SPM1"  u32 段数
+#   每段：u32 顶点数  u32 三角形数  u16 贴图文件名长度 + 文件名(utf-8)
+#         顶点数 × (位置 xyz、法线 xyz、uv)  共 8 个 f32
+#         三角形数 × 3 个 u32 顶点下标
+# 坐标已经是游戏里的：单位 cm，x 朝前、y 朝右、z 朝上，原点在模型中心。uv 原点在贴图左上角。
+
+def _section_texture(m):
+    """返回 (PIL 图片, uv 数组或 None)。有贴图就用贴图；没有就用材质颜色做一张纯色小图。"""
+    from PIL import Image
+
+    vis = getattr(m, "visual", None)
+    uv = getattr(vis, "uv", None) if vis is not None else None
+    mat = getattr(vis, "material", None) if vis is not None else None
+    img = None
+    if uv is not None and len(uv) == len(m.vertices) and mat is not None:
+        img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None)
+    if img is not None:
+        img = img.convert("RGB")
+        if max(img.size) > HD_TEX_MAX:
+            k = HD_TEX_MAX / max(img.size)
+            img = img.resize((max(1, int(img.size[0] * k)), max(1, int(img.size[1] * k))), Image.LANCZOS)
+        return img, np.asarray(uv, dtype=np.float64)
+    col = np.clip(_vertex_colors(m).mean(0), 0, 1)
+    return Image.new("RGB", (4, 4), tuple(int(c * 255) for c in col)), None
+
+
+def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_deg: float = 0.0,
+              up_axis: str = "y") -> dict:
+    """把 3D 模型存成游戏能直接画的高清网格：out_dir/<sid>.spm + 每块一张 <sid>_<n>.png。返回统计信息。"""
+    import struct
+
+    path, out_dir = Path(path), Path(out_dir)
+    meshes = _load_mesh(path)
+    tris = sum(len(m.faces) for m in meshes)
+    if tris > HD_MAX_TRIS:
+        raise ImportErrorCN(f"模型有 {tris} 个三角形，太多了（最多 {HD_MAX_TRIS}）。生成模型时把面数选在 5000 左右再导出")
+    if len(meshes) > HD_MAX_SECTIONS:   # 块太多：没贴图的合到一起，有贴图的保留前几块
+        meshes = sorted(meshes, key=lambda m: -len(m.faces))[:HD_MAX_SECTIONS]
+    allv = np.vstack([np.asarray(m.vertices, dtype=np.float64) for m in meshes])
+
+    def to_game(v):
+        # glTF：右手系、Y 朝上、模型面朝 +Z、模型的左手边是 +X
+        # 游戏：左手系、Z 朝上、面朝 +X、右手边是 +Y
+        if up_axis == "y":
+            v = np.stack([v[:, 2], -v[:, 0], v[:, 1]], 1)
+        return v
+
+    yaw = yaw_deg
+    if path.suffix.lower() in (".vrm", ".glb") and "VRM" in _glb_extensions(path):
+        yaw += 180
+    a = math.radians(yaw)
+    R = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
+    g = to_game(allv) @ R.T
+    lo, hi = g.min(0), g.max(0)
+    h = hi[2] - lo[2]
+    if h <= 1e-9:
+        raise ImportErrorCN("模型是平的（高度为 0），换一个试试")
+    center = (lo + hi) / 2
+    k = height_cm / h
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    parts = [b"SPM1", struct.pack("<I", len(meshes))]
+    stats = {"sections": len(meshes), "tris": 0, "verts": 0, "textured": 0, "files": []}
+    for i, m in enumerate(meshes):
+        img, uv = _section_texture(m)
+        tex_name = f"{sid}_{i}.png"
+        img.save(out_dir / tex_name)
+        stats["files"].append(tex_name)
+        V = (to_game(np.asarray(m.vertices, dtype=np.float64)) @ R.T - center) * k
+        try:
+            N = np.asarray(m.vertex_normals, dtype=np.float64)
+            N = to_game(N) @ R.T
+        except Exception:  # noqa: BLE001
+            N = np.zeros_like(V)
+            N[:, 2] = 1
+        if uv is not None:
+            UV = np.stack([uv[:, 0], 1.0 - uv[:, 1]], 1)   # trimesh 的 v 朝上，游戏贴图 v 朝下
+            stats["textured"] += 1
+        else:
+            UV = np.full((len(V), 2), 0.5)
+        F = np.asarray(m.faces, dtype=np.uint32)
+        name = tex_name.encode("utf-8")
+        parts.append(struct.pack("<IIH", len(V), len(F), len(name)) + name)
+        parts.append(np.hstack([V, N, UV]).astype("<f4").tobytes())
+        parts.append(F.astype("<u4").tobytes())
+        stats["tris"] += len(F)
+        stats["verts"] += len(V)
+    spm = f"{sid}.spm"
+    (out_dir / spm).write_bytes(b"".join(parts))
+    stats["files"].insert(0, spm)
+    stats["spm"] = spm
+    return stats

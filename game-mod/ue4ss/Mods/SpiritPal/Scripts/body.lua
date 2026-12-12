@@ -145,6 +145,7 @@ function Body:spawn(world, player)
     local actor, err = U.call(statics, "BeginDeferredActorSpawnFromClass", world, cls, t, 1, nil, 1)
     if not U.valid(actor) then return false, "生成失败: " .. tostring(err) end
     self.actor = actor
+    self.world = world
     U.ok(actor, "SetMobility", 2)              -- Movable，必须在完成生成前设置
     U.call(statics, "FinishSpawningActor", actor, t, 1)
     U.ok(actor, "SetActorEnableCollision", false)
@@ -177,9 +178,22 @@ function Body:_build()
             U.log("BodyMeshOverride 加载失败，改用默认外观: " .. override)
         end
     end
-    if not self.report.override or self.report.override ~= "ok" then
+    if self.report.override ~= "ok" and self.skin and self.skin.hd and self.cfg.HDModel ~= false then
+        local okh, comp, note, textured = pcall(function() return require("hdmesh").build(self, self.skin, self.world, self.cfg) end)
+        if okh and comp then
+            self.parts[#self.parts + 1] = { def = { name = "hd", loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { 1, 1, 1 } }, comp = comp, voxel = true }
+            self.report.hd = "ok"
+            self.report.skin = self.skin.id
+            U.log("高清模型 " .. tostring(self.skin.id) .. "：" .. tostring(note))
+        else
+            self.report.hd = tostring(okh and note or comp)
+            U.log("高清模型 " .. tostring(self.skin.id) .. " 画不出来，改用小方块：" .. self.report.hd)
+        end
+    end
+    if self.report.override ~= "ok" and self.report.hd ~= "ok" then
         local okParts, failed = 0, {}
         local defs = self:partDefs()
+        if self.skin and #defs == 0 and not self.skin.voxel then defs = PARTS end   -- 只有高清版却画不出来：用阿萤顶上
         for _, def in ipairs(defs) do
             local mesh = firstMesh(def.mesh)
             local comp = mesh and self:_addComponent("/Script/Engine.StaticMeshComponent")
