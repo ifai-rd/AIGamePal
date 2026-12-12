@@ -65,6 +65,9 @@ local S = {
     normalView = {},      -- 正常游戏时的视角目标类型
     playerActive = false, -- 玩家这一帧是否在移动（说明不是过场）
     scaleSet = false,
+    lockedSince = nil,    -- 视角和移动输入都被游戏锁住的起始时间（过场动画常见；每 0.25 秒看一次）
+    leave = nil,          -- 正在飞走 / 飞回来：{ kind = "out"|"in", t = 0..1 }
+    softGone = false,     -- 是因为打架 / 打 Boss 飞走的（回来时要飞回来）
 }
 
 local function emit(name, data)
@@ -106,6 +109,57 @@ local function inCombat()
 end
 
 -- 是否应该隐藏，返回原因
+-- 打架 / 打 Boss 时不是“啪”一下消失：先往上、往旁边飞走并缩小，再隐身；回来时从那边飞回来（#站长实玩）
+-- 过场动画、暂停、玩家手动隐藏还是马上藏（过场一帧都不该看到她）
+local SOFT_HIDE = { combat = true, boss = true }
+local function easeIn(t) return t * t end
+local function easeOut(t) return 1 - (1 - t) * (1 - t) end
+local function leaveOffset(out, yaw, e)
+    local r = math.rad(yaw or 0)
+    local sgn = (S.follow.mode == "shoulder_left") and -1 or 1
+    local side = (cfg.LeaveSide or 140) * e * sgn
+    return { X = out.pos.X - math.sin(r) * side, Y = out.pos.Y + math.cos(r) * side, Z = out.pos.Z + (cfg.LeaveRise or 220) * e }
+end
+-- 返回这一帧的位置和额外缩放；位置是 nil 表示该藏起来
+local function leaveStep(reason, out, yaw, dt)
+    local outSec, inSec = cfg.LeaveSeconds or 0.9, cfg.ArriveSeconds or 0.7
+    if reason ~= nil and not SOFT_HIDE[reason] then
+        S.leave = nil
+        return nil, 1
+    end
+    if reason ~= nil then
+        if S.softGone then return nil, 1 end
+        if outSec <= 0 or S.body.hidden then S.softGone, S.leave = true, nil; return nil, 1 end
+        if not S.leave or S.leave.kind ~= "out" then
+            -- 正在飞回来又要走：从当前进度接着往外飞，不跳
+            S.leave = { kind = "out", t = (S.leave and S.leave.kind == "in") and (1 - S.leave.t) or 0 }
+            S.follow:pulseHop()
+        end
+        S.leave.t = S.leave.t + dt / outSec
+        if S.leave.t >= 1 then
+            S.leave, S.softGone, S.scaleSet = nil, true, false
+            return nil, 1
+        end
+        local e = easeIn(S.leave.t)
+        return leaveOffset(out, yaw, e), 1 - 0.9 * e
+    end
+    if S.softGone then
+        S.softGone = false
+        if inSec > 0 then S.leave = { kind = "in", t = 0 }; S.leaveJump = true end
+    end
+    if S.leave and S.leave.kind == "out" then S.leave = { kind = "in", t = 1 - S.leave.t } end
+    if S.leave and S.leave.kind == "in" then
+        S.leave.t = S.leave.t + dt / inSec
+        if S.leave.t >= 1 then
+            S.leave, S.scaleSet = nil, false
+            return out.pos, 1
+        end
+        local e = 1 - easeOut(S.leave.t)
+        return leaveOffset(out, yaw, e), 1 - 0.9 * e
+    end
+    return out.pos, 1
+end
+
 local function hiddenReason(ctx, cam)
     if not S.enabled or S.userHidden then return "user" end
     if cfg.HideWhenPaused then
@@ -115,6 +169,8 @@ local function hiddenReason(ctx, cam)
     if cfg.HideInCutscene then
         if U.field(ctx.pc, "bCinematicMode") == true then return "cinematic" end
         if U.field(ctx.pawn, "bHidden") == true then return "player_hidden" end
+        -- 有的 CG 不开 bCinematicMode：视角和移动都被锁住超过 1.5 秒也算过场（处决、受身这种短锁不算）
+        if S.lockedSince and os.clock() - S.lockedSince > (cfg.InputLockCutsceneSeconds or 1.5) then return "input_locked" end
         if U.valid(cam) then
             local ok, target = pcall(function() return cam:GetViewTarget() end)
             if ok and U.valid(target) and U.addr(target) ~= U.addr(ctx.pawn) then
@@ -239,6 +295,13 @@ local function frame()
         S.nextGS = now + 0.25
         local ok, snap = pcall(function() return S.gs:update(ctx) end)
         if ok then S.snapshot = snap else U.warn("gamestate", snap) end
+        -- 输入锁只读两个字段，跟着游戏状态 4 次/秒，不加每帧的引擎调用
+        local look, move = U.field(ctx.pc, "IgnoreLookInput"), U.field(ctx.pc, "IgnoreMoveInput")
+        if type(look) == "number" and type(move) == "number" and look > 0 and move > 0 then
+            S.lockedSince = S.lockedSince or now
+        else
+            S.lockedSince = nil
+        end
     end
 
     local yaw, cam, camPitch, camPos = cameraYaw(ctx)
@@ -247,6 +310,7 @@ local function frame()
     local reason = hiddenReason(ctx, cam)
     -- 过场动画 / 暂停：陪伴程序不说话，也不算“站着发呆”（只用上面已经算好的原因，不多调引擎）
     S.gs.quiet = reason == "cinematic" or reason == "viewtarget" or reason == "player_hidden" or reason == "paused"
+        or reason == "input_locked"
 
     -- 换形象（设置页改了 Skin）
     if S.pendingSkin then
@@ -294,13 +358,15 @@ local function frame()
     })
 
     if S.body:alive() then
-        S.body:setHidden(reason ~= nil)
-        if reason == nil then
-            -- 大小只在变化时才设置（战斗缩小、设置页面改大小），平时不多调用引擎
-            local wantScale = cfg.Scale * (out.scaleMul or 1)
-            local sc = nil
-            if not S.scaleSet or math.abs(wantScale - (S.curScale or 0)) > 0.01 then sc = wantScale; S.curScale = wantScale end
-            S.body:place(out.pos, out.yaw, out.pitch, out.roll, sc, out.teleported)
+        local pos, sc = leaveStep(reason, out, yaw, dt)
+        S.body:setHidden(pos == nil)
+        if pos then
+            -- 大小只在变化时才设置（战斗缩小、设置页面改大小），平时不多调用引擎；飞走 / 飞回的那不到一秒每帧都设
+            local wantScale = cfg.Scale * (out.scaleMul or 1) * sc
+            local scl = nil
+            if not S.scaleSet or math.abs(wantScale - (S.curScale or 0)) > 0.01 then scl = wantScale; S.curScale = wantScale end
+            S.body:place(pos, out.yaw, out.pitch, out.roll, scl, out.teleported or S.leaveJump)
+            S.leaveJump = false
             S.scaleSet = true
             S.body:applyTransforms(out.wing, out.scale, out.glow)
             if out.teleported then S.follow:pulseHop() end

@@ -23,9 +23,8 @@ from .lines import (POOL_DESC, POOL_SIZE, allowed_numbers, bad_numbers, event_fa
 
 log = logging.getLogger("spiritpal.brain")
 
-# 过场动画、暂停时不说话（游戏那边算好的：mod 自己的精灵也会藏起来）。开场、收尾和玩家按键要她说的照说
-CUTSCENE_REASONS = {"cinematic", "viewtarget", "player_hidden", "paused"}
-ALWAYS_EVENTS = {"session_start", "session_end", "poke"}
+# 过场动画、暂停时一个字都不说（游戏那边算好的：mod 自己的精灵也会藏起来）。只有玩家刚问了她才回答
+CUTSCENE_REASONS = {"cinematic", "viewtarget", "player_hidden", "paused", "input_locked"}
 # 必须马上开口的事件：台词池空了就念写好的，不等模型现想
 INSTANT_KINDS = {"map_changed", "player_respawned"}
 # 算“打过架”的事件：找话题能不能聊“刚才打得怎么样”、算不算发呆都看它
@@ -247,6 +246,10 @@ class Brain:
         self._last_user_text = ""
         self._ended = False                        # 退出小结说过了：不再找话题
         self._apply_director(cfg["banter"])
+        self._asked_at = 0.0         # 玩家上次主动跟她说话（过场里只有这时才能开口回答）
+        # 过场里说话的总闸：已经在说的掐掉，想好了的不念（事件在排队、模型在想的时候进了过场也一样）
+        if hasattr(speaker, "hush"):
+            speaker.hush = self.must_hush
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
 
     # ------------------------------------------------------------ 角色
@@ -303,7 +306,7 @@ class Brain:
             self.speaker.stop()
 
     def user_said(self, text: str, emotion: str | None = None, look: bool = False):
-        self._user_last = time.time()
+        self._user_last = self._asked_at = time.time()
         self._ambient_streak = 0
         self._drop_chatter()
         payload = f"{text}\n（语音里听得出玩家的语气：{emotion}）" if emotion else text
@@ -362,7 +365,16 @@ class Brain:
 
     def in_cutscene(self) -> bool:
         link = getattr(self, "link", None)
-        return _cutscene(link.state() if link else {})
+        if not link:
+            return False
+        conn = getattr(link, "connected", None)
+        if callable(conn) and conn() is False:
+            return False  # 游戏关了，state.json 停在最后一刻（可能正好是暂停）：不能因此一直闭嘴，退出小结还要说
+        return _cutscene(link.state())
+
+    def must_hush(self) -> bool:
+        """现在一个字都不能说：在过场动画里，而且不是在回答玩家刚问的话（30 秒内问过就照常回答）。"""
+        return self.in_cutscene() and time.time() - getattr(self, "_asked_at", 0.0) > 30
 
     def _maybe_ambient(self) -> bool:
         """太久没说话（在游戏里、不在说话、不在打 Boss），主动找个话题。录视频时最怕她一直不吭声。"""
@@ -448,7 +460,8 @@ class Brain:
             ev.setdefault("days_away", int((time.time() - last) / 86400) if last else -1)
             self.memory.data["last_seen"] = time.time()
             self.memory.save()
-        if kind not in ALWAYS_EVENTS and self.in_cutscene():
+        if self.in_cutscene():
+            # 站长：过 CG 一个字都不要说。开场白、退出小结、“现在说一句”也不例外
             log.debug("事件 %s 不说：在过场动画或暂停", kind)
             return
         rule = EVENT_RULES.get(kind)
@@ -978,7 +991,7 @@ class Brain:
     def _react(self, ev: dict):
         cancel_id = self._cancel
         kind = ev.get("type")
-        if kind not in ALWAYS_EVENTS and self.in_cutscene():
+        if self.in_cutscene():
             log.debug("事件 %s 不说：排队时进了过场动画", kind)
             return
         if kind not in ("ambient", "idle_long"):

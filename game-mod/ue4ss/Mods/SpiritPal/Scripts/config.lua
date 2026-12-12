@@ -36,6 +36,10 @@ return {
     CombatLight = 0.35,         -- 战斗时灯光亮度比例
     CombatHoldSeconds = 4,      -- 最后一次攻击/挨打后多久算脱战
     BossBehavior = "hide",      -- 打 Boss 时：hide（藏起来，只留桌面右下角的小圆头像说话）/ follow（照常跟着）
+    LeaveSeconds = 0.9,         -- 打架 / 打 Boss 要藏起来时，先飞走多久（秒），0 = 直接消失
+    ArriveSeconds = 0.7,        -- 打完飞回来用多久（秒），0 = 直接出现
+    LeaveRise = 220,            -- 飞走时往上飞多高
+    LeaveSide = 140,            -- 飞走时往肩膀那一侧飞多远
     CombatKeys = { "LEFT_MOUSE_BUTTON", "RIGHT_MOUSE_BUTTON" }, -- 按这些键就算进入战斗
     -- 任何时候：精灵离画面正中心太近（夹角小于这个度数）就往旁边让；离镜头太近就先隐身
     AvoidCenterDeg = 14,
@@ -43,6 +47,7 @@ return {
     HideInCombat = false,       -- 旧配置兼容：true 等同 CombatBehavior = "hide"
     HideWhenPaused = true,
     HideInCutscene = true,
+    InputLockCutsceneSeconds = 1.5, -- 视角和移动都被游戏锁住超过这么久，也当作过场动画（有的 CG 不开电影模式）
 
     ---------------------------------------------------------------- 动画
     BobHz = 0.55, BobAmplitude = 7,
