@@ -208,7 +208,8 @@ class App:
             from .open_mic import OpenMic
             self.open_mic = OpenMic(self.cfg.get("open_mic", {}) or {}, self._heard,
                                     lambda: bool(self.speaker and self.speaker.busy),
-                                    device=self.recorder.device, on_change=self._open_mic_changed)
+                                    device=self.recorder.device, on_change=self._open_mic_changed,
+                                    on_barge=self.brain.interrupt)
         try:
             on = self.open_mic.toggle()
         except Exception as e:  # noqa: BLE001

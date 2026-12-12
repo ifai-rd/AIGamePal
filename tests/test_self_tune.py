@@ -102,7 +102,40 @@ def test_chattiness_saved_and_synced():
     b.on_setting = lambda n, v, m: saved.append((n, v, m))
     b.user_said("好吵啊你")
     settle(b)
-    assert abs(b.chattiness - 0.3) < 1e-9 and saved == [("话多少", 0.3, None)]
+    assert abs(b.chattiness - 0.3) < 1e-9 and saved[0] == ("话多少", 0.3, None)
+
+
+def test_less_talk_at_least_doubles_gap():
+    # #41 复测：0.45 → 0.3 间隔只从 62 秒到 71 秒，玩家感觉不出来。现在找话间隔跟着至少翻倍
+    b, llm, spoken = make(["【平静】行，本萤少说点。【设置 话多少=0.3】"])
+    saved = []
+    b.on_setting = lambda n, v, m: saved.append((n, v, m))
+    b.chattiness, b.quiet_seconds = 0.45, 35
+    b.user_said("你能不能少说两句话？")
+    settle(b)
+    assert ("找话间隔", 70, None) in saved and b.quiet_seconds == 70, saved
+    # 她自己也调了间隔，就照她的，不再翻
+    b2, *_ = make(["【平静】好。【设置 话多少=0.3 找话间隔=50】"])
+    b2.chattiness, b2.quiet_seconds = 0.45, 35
+    b2.user_said("话太多了吧")
+    settle(b2)
+    assert b2.quiet_seconds == 50
+    # 想多聊：间隔减半
+    b3, *_ = make(["【开心】好嘞！【设置 话多少=0.9】"])
+    b3.chattiness, b3.quiet_seconds = 0.45, 60
+    b3.user_said("你多说点嘛")
+    settle(b3)
+    assert b3.quiet_seconds == 30
+
+
+def test_boss_please_be_quiet():
+    # #41 复测：“你先别说了，我打 Boss”她当成“Boss 是谁”。玩家像在提要求时也再问她一次，她自己判断
+    b, llm, spoken = make(["【惊讶】谁呢？先说名字。", "【设置 暂停说话=10】"])
+    b.user_said("你先别说了，我打 Boss")
+    settle(b)
+    assert b.paused()
+    assert "我打 Boss" in llm.msgs[0][0]["content"]          # 例子里有这句原话
+    assert "你先别说了，我打 Boss" in llm.msgs[1][-1]["content"]
 
 
 def test_failure_is_admitted():
@@ -160,6 +193,8 @@ def test_user_speaking_drops_queued_chatter():
 
 if __name__ == "__main__":
     test_promise_without_tag_gets_confirmed()
+    test_less_talk_at_least_doubles_gap()
+    test_boss_please_be_quiet()
     test_lower_chattiness_really_lengthens_gaps()
     test_user_speaking_drops_queued_chatter()
     test_extract_and_clamp()
