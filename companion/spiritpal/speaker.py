@@ -94,11 +94,15 @@ class Speaker:
 
     def _hush_loop(self):
         """说着说着进了过场动画：0.25 秒内闭嘴，字幕也撤掉。"""
+        was = False
         while True:
             time.sleep(0.25)
-            if self.busy and self._hushed():
-                log.info("进了过场动画，闭嘴")
+            hushed = self._hushed()
+            if hushed and self.busy:
+                if not was:
+                    log.info("进了过场动画，闭嘴")   # 只在刚进过场时记一次（实机 2 秒记了 7 次）
                 self.stop()
+            was = hushed
 
     def _synth_loop(self):
         while True:
@@ -142,7 +146,7 @@ class Speaker:
                 if gen != self._gen:
                     continue
                 if self._hushed():
-                    log.info("过场动画里不说：%s", text)
+                    log.debug("过场动画里不说：%s", text)
                     continue
                 n = len(audio) if audio is not None else 0
                 dur = n / rate if n else max(1.8, len(text) * 0.2)
