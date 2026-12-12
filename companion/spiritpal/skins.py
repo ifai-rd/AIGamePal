@@ -123,6 +123,20 @@ def safe_id(name: str) -> str:
     return t or "model"
 
 
+def file_id(name: str) -> str:
+    """导入形象用的文件名：只用英文字母、数字、下划线。
+    游戏里的 Lua 在 Windows 上按本地编码开文件，中文文件名可能打不开（.skin、.spm、贴图都是），
+    所以名字不是纯英文时改用“时间_短哈希”，中文名字照样写在 .skin 的 name 行里显示。"""
+    import hashlib
+    import time
+
+    t = safe_id(name)
+    if re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", t):
+        return t
+    h = hashlib.sha1(name.encode("utf-8")).hexdigest()[:8]
+    return time.strftime("%Y%m%d%H%M%S") + "_" + h
+
+
 # ---------------------------------------------------------------- 找形象文件
 def skin_dirs(mod_dir: Path | None) -> list[Path]:
     """自带形象在仓库/mod 的 Scripts/skins，导入的在 runtime/skins。"""

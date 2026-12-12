@@ -181,7 +181,7 @@ function Body:_build()
     if self.report.override ~= "ok" and self.skin and self.skin.hd and self.cfg.HDModel ~= false then
         local okh, comp, note, textured = pcall(function() return require("hdmesh").build(self, self.skin, self.world, self.cfg) end)
         if okh and comp then
-            self.parts[#self.parts + 1] = { def = { name = "hd", loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { 1, 1, 1 } }, comp = comp, voxel = true }
+            self.parts[#self.parts + 1] = { def = { name = "hd", loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { 1, 1, 1 } }, comp = comp, hd = true }
             self.report.hd = "ok"
             self.report.skin = self.skin.id
             U.log("高清模型 " .. tostring(self.skin.id) .. "：" .. tostring(note))
@@ -330,10 +330,44 @@ local function hingeCenter(d, pitch, yaw, roll)
 end
 Body.hingeCenter = hingeCenter
 
+-- 高清模型整体的动作：翅膀角度 w（度）→ 轻微侧摆和上下浮动；说话挤压 hs 作用在整体上（幅度减半，免得变形太夸张）
+function Body.hdBreath(w, hs, sway)
+    local roll = w * sway
+    local pitch = -math.abs(w) * sway * 0.3
+    local h = math.rad(roll) / 2
+    local q = { X = math.sin(h), Y = 0, Z = 0, W = math.cos(h) }   -- 绕 X 轴（前方）转 = 左右摇摆
+    local hp = math.rad(pitch) / 2
+    -- 先摆后俯仰：两个四元数相乘（q * qp）
+    local qp = { X = 0, Y = math.sin(hp), Z = 0, W = math.cos(hp) }
+    local r = {
+        X = q.W * qp.X + q.X * qp.W + q.Y * qp.Z - q.Z * qp.Y,
+        Y = q.W * qp.Y - q.X * qp.Z + q.Y * qp.W + q.Z * qp.X,
+        Z = q.W * qp.Z + q.X * qp.Y - q.Y * qp.X + q.Z * qp.W,
+        W = q.W * qp.W - q.X * qp.X - q.Y * qp.Y - q.Z * qp.Z,
+    }
+    local function half(v) return 1 + ((v or 1) - 1) * 0.5 end
+    return {
+        Translation = { X = 0, Y = 0, Z = w * sway * 0.15 },
+        Rotation = r,
+        Scale3D = { X = half(hs.X), Y = half(hs.Y), Z = half(hs.Z) },
+    }
+end
+
 -- 每帧调用：翅膀角度、头部挤压
 function Body:applyTransforms(wing, headScale, glow)
     for _, p in ipairs(self.parts) do
         local d = p.def
+        if p.hd then
+            -- 高清模型是一整块，没有能单独扇的翅膀：整体跟着扇翅节奏轻轻摇摆、上下浮动，说话时一缩一缩（每帧 1 次引擎调用）
+            if U.valid(p.comp) and self.cfg.HDAnimate ~= false then
+                local w = wing or 0
+                local sway = self.cfg.HDSway or 0.12
+                local hs = headScale or { X = 1, Y = 1, Z = 1 }
+                local h = Body.hdBreath(w, hs, sway)
+                U.ok(p.comp, "K2_SetRelativeTransform", h, false, {}, true)
+            end
+            goto continue
+        end
         if p.voxel then goto continue end
         -- 静态部件（眼睛、触角等）只摆一次，省掉每帧的引擎调用
         local squash = d.squash or d.name == "head" or d.name == "dress" or d.name == "hair"
