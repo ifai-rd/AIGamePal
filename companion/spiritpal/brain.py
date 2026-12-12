@@ -327,11 +327,15 @@ class Brain:
 
     def user_said(self, text: str, emotion: str | None = None, look: bool = False):
         self._user_last = self._asked_at = time.time()
-        self._grab_talk_shot(look)
+        # 这一句的截图：按键那一刻截的优先；打字、一直听的就现在截。看一眼（look）自己会截
+        shot = None
+        if not look:
+            shot = self.__dict__.pop("_key_shot", None) or self._talk_shot_now()
+        self.__dict__.pop("_key_shot", None)
         self._ambient_streak = 0
         self._drop_chatter()
         payload = f"{text}\n（语音里听得出玩家的语气：{emotion}）" if emotion else text
-        self._push(0, ("look" if look else "user", payload))
+        self._push(0, ("look", payload) if look else ("user", (payload, shot)))
 
     def look(self, text: str = ""):
         """按“看一眼”键：截图让她看看现在的画面。"""
@@ -529,20 +533,22 @@ class Brain:
         if dur >= STORY_MIN_SECONDS:
             self.game_event({"type": "story_done", "seconds": int(dur), "_img": imgs[-1] if imgs else None})
 
-    def _grab_talk_shot(self, look: bool = False) -> None:
-        """玩家按键说话：顺手截一张当前画面，回答时当参考（站长：问它东西时让它看得到我现在的画面）。
-        [vision] on_talk = false 可关。看不了图的模型不截。"""
-        self._talk_shot = None
-        if look or not (self.cfg.get("vision", {}) or {}).get("on_talk", True) or not self._story_can_see():
-            return
+    def _talk_shot_now(self) -> str | None:
+        """截一张当前画面，回答这一句时当参考（站长：问它东西时让它看得到我现在的画面）。
+        [vision] on_talk = false 可关；看不了图的模型不截。"""
+        if not (self.cfg.get("vision", {}) or {}).get("on_talk", True) or not self._story_can_see():
+            return None
         try:
             from .vision import grab_screen
             img, _why = grab_screen(int((self.cfg.get("vision", {}) or {}).get("max_side", 1024)))
+            return img
         except Exception as e:  # noqa: BLE001
             log.debug("说话时截图失败：%s", e)
-            return
-        if img:
-            self._talk_shot = (time.time(), img)
+            return None
+
+    def talk_key_down(self) -> None:
+        """按下说话键那一刻截图（比识别完再截更贴近“当次”的画面）。跟着这一句走，用完就扔。"""
+        self._key_shot = self._talk_shot_now()
 
     def _story_can_see(self) -> bool:
         vc = self.cfg.get("vision", {}) or {}
@@ -812,7 +818,8 @@ class Brain:
             self._answering = kind in ("user", "look")
             try:
                 if kind == "user":
-                    self._reply(payload)
+                    text, shot = payload if isinstance(payload, tuple) else (payload, None)
+                    self._reply(text, shot=shot)
                 elif kind == "look":
                     self._reply(payload, look=True)
                 else:
@@ -1094,7 +1101,7 @@ class Brain:
             return None
         return img
 
-    def _reply(self, text: str, look: bool = False):
+    def _reply(self, text: str, look: bool = False, shot: str | None = None):
         from .vision import LOOK_WORDS
 
         cancel_id = self._cancel
@@ -1155,12 +1162,10 @@ class Brain:
             tools = None
             mode = "guide"   # 描述画面允许多说两句
         else:
-            # 按键说话时的截图只当参考：说什么、调不调设置还按文字判断（问攻略、让她安静照常）
-            shot = getattr(self, "_talk_shot", None)
-            self._talk_shot = None
-            if shot and time.time() - shot[0] < 30 and mode in ("chat", "guide"):
+            # 这一句自己的截图，只当参考：说什么、调不调设置还按文字判断（问攻略、让她安静照常）
+            if shot and mode in ("chat", "guide"):
                 msgs[-1] = {**msgs[-1], "content": msgs[-1]["content"] + TALK_SHOT_NOTE}
-                msgs = self.llm.with_image(msgs, shot[1], self.llm.provider)
+                msgs = self.llm.with_image(msgs, shot, self.llm.provider)
 
         if mode == "chat":
             msgs[0]["content"] += "\n" + self_tune.describe(self._tune_now())
