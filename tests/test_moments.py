@@ -23,11 +23,13 @@ def test_only_big_moments_in_sim():
         brain_mod.time = time
     # 剧本每 5 分钟：100 秒换地图（同一张图只第一次说）、120 Boss 出场、150 死、190 打赢；其余（挨打、摔、发呆、撞墙）都不说
     ok = {0, 100} | {c + d for c in (0, 300) for d in (120, 150, 190)}
-    bad = [t for t in r["times"] if not any(0 <= t - o <= 6 for o in ok)]
-    assert not bad, f"不是大事也说了：{bad}，全部 {r['times']}"
+    # 不是大事的那几句只能是“1 分钟没人说话”的找话（站长第二轮：1 分钟不说话再主动找话）
+    times = r["times"]
+    bad = [t for i, t in enumerate(times) if not any(0 <= t - o <= 6 for o in ok) and (i == 0 or t - times[i - 1] < 58)]
+    assert not bad, f"不到 1 分钟就找话了：{bad}，全部 {times}"
     assert r["lines"] >= 6, r
-    assert r["lines"] < chatty["lines"] / 2, (r, chatty)
-    assert not any(330 <= t <= 410 for t in r["times"] if not any(0 <= t - o <= 6 for o in ok))
+    assert r["lines"] <= chatty["lines"] * 0.6, (r, chatty)
+    assert max(b - a for a, b in zip(times, times[1:] + [600])) <= 130, f"冷场太久：{times}"
 
 
 def test_low_chattiness_still_says_moments():

@@ -11,7 +11,9 @@ local NUM = {
     WingAmplitude = { 0.3, 1.8 }, IdleOrbitRadius = { 40, 250 },
     PerchDelay = { 2, 60 }, PerchSide = { 0, 80 }, PerchHeight = { 20, 140 },
 }
-local BOOL = { ShowBubble = true, ShowNameTag = true, HideInCombat = true }
+-- 头顶名字换了个键（ShowName）：老的 settings.txt 里存着 ShowNameTag = 1，默认改成不显示后不能被它顶回去
+local BOOL = { ShowBubble = true, HideInCombat = true }
+local ALIAS = { ShowName = "ShowNameTag" }
 local COLOR = { BodyColor = "body", WingColor = "wing", AccentColor = "accent", HairColor = "hair" }
 local STR = { Mode = true, NameTag = true, CombatBehavior = true, BossBehavior = true, IdleStyle = true, Skin = true }
 
@@ -47,8 +49,8 @@ function M.apply(text, cfg, S)
                     end
                     n = n + 1
                 end
-            elseif BOOL[k] then
-                cfg[k] = (v == "1" or v == "true")
+            elseif BOOL[k] or ALIAS[k] then
+                cfg[ALIAS[k] or k] = (v == "1" or v == "true")
                 n = n + 1
             elseif COLOR[k] then
                 local c = parseColor(v)

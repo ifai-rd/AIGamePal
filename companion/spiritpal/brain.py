@@ -33,7 +33,8 @@ FIGHT_EVENTS = {"combat_start", "combat_end", "big_hit", "low_hp", "critical_hp"
 
 
 def _cutscene(s: dict | None) -> bool:
-    return bool(s) and bool(s.get("cutscene") or s.get("hiddenReason") in CUTSCENE_REASONS)
+    # npcTalk：游戏里的人物正在说话（不在过场里的对话也算），一样闭嘴
+    return bool(s) and bool(s.get("cutscene") or s.get("npcTalk") or s.get("hiddenReason") in CUTSCENE_REASONS)
 
 EMOTE_TAGS = {
     "开心": "happy", "得意": "smug", "惊讶": "surprised", "生气": "angry",
@@ -138,6 +139,9 @@ EVENT_RULES = {
 # “有事才说”模式（默认）：只在这些时刻主动开口，不定时找话、不发呆搭话、不对每一刀都评论（站长：太吵，说的还不相关）
 MOMENT_EVENTS = {"boss_appeared", "boss_gone", "player_died", "story_done", "item_got", "elite_down", "map_changed",
                  "title_earned", "session_start", "session_end", "long_session", "critical_hp", "need_heal", "poke"}
+# 按键说话时附上的画面：只当参考
+TALK_SHOT_NOTE = ("\n（附图是玩家说这句话时的游戏画面，只当参考：问题跟画面有关就照着画面答，"
+                  "比如问“这是什么”“这个怎么打”；问题跟画面无关就别提画面，也不要描述画面。）")
 # 过场至少这么长才算“看完一段剧情”（短的镜头切换、开门动画不算）
 STORY_MIN_SECONDS = 12
 # 台词记录里写的事件名（给剪视频的人看）
@@ -323,6 +327,7 @@ class Brain:
 
     def user_said(self, text: str, emotion: str | None = None, look: bool = False):
         self._user_last = self._asked_at = time.time()
+        self._grab_talk_shot(look)
         self._ambient_streak = 0
         self._drop_chatter()
         payload = f"{text}\n（语音里听得出玩家的语气：{emotion}）" if emotion else text
@@ -399,11 +404,11 @@ class Brain:
 
     def _maybe_ambient(self) -> bool:
         """太久没说话（在游戏里、不在说话、不在打 Boss），主动找个话题。录视频时最怕她一直不吭声。"""
-        if self.moments():
-            return False  # 有事才说：不定时找话题
         if not (self.banter_on and self.quiet_seconds > 0) or self.speaker.busy or self.paused():
             return False
         now = time.time()
+        if self.moments():
+            return self._moment_ambient(now)
         # 连着 3 句没人理就把间隔翻倍（15 → 30 → 60，最多 90 秒）；有事件或玩家说话就恢复。实玩一小时找话题 99 句，太吵
         # 话多少也管间隔：0.8 是原样，调到 0.3 间隔翻倍，0 是 2.6 倍（#41 实测：只降话多少，间隔还是 37 秒一句）
         quiet = self.quiet_seconds * min(3.0, max(0.6, 1 + 2 * (0.8 - self.chattiness)))
@@ -434,6 +439,54 @@ class Brain:
             self._topic_used[topic] = now
         self._ambient_streak += 1
         self._react({"type": "ambient", "topic": topic, "fighting": fighting, **self._ambient_ctx(now)})
+        return True
+
+    # 有事才说模式下，1 分钟没说话时找的话题：只聊眼前和今天真发生的事，不讲冷笑话、不自夸、不问喜好（站长：不咸不淡的别说）
+    MOMENT_TOPICS = ("翻翻 Boss 挑战档案，挑一个说说", "聊聊他今天死了几次（没死就夸他）", "猜猜前面会遇到什么",
+                     "点评他刚才打得怎么样")
+    MOMENT_LOOK_TOPIC = "看着附图里现在的游戏画面，挑画面里一个具体的东西（地方、敌人、道具、人物、字）说一句，只说看得到的，不编"
+    # 打架时：只打气或提醒战斗里的事
+    MOMENT_COMBAT_TOPICS = ("给他喊一句战斗打气，短一点", "提醒他看准敌人出招再动手，短一点",
+                            "提醒他血量和药，短一点（血多就别提药）")
+
+    def _moment_ambient(self, now: float) -> bool:
+        """有事才说模式的大定时器：至少 1 分钟没人说话才主动找一句，打架时 2 分钟，而且只说跟眼前有关的。
+        她自己调的“找话间隔”比 1 分钟长就按她调的；连着没人理就再拉长（最多 4 分钟）。"""
+        quiet = max(float(self.cfg.get("banter", {}).get("moments_quiet_seconds", 60) or 60), self.quiet_seconds)
+        quiet = min(240.0, quiet * 2 ** max(0, self._ambient_streak - 2))
+        s = self.link.state() if self.link else {}
+        fighting = bool(s.get("boss") or s.get("combat"))
+        if fighting:
+            quiet *= 2
+        if now - max(self._last_spoke, self._user_last, self._last_ambient) < quiet:
+            return False
+        if not s or not s.get("inGame") or s.get("dead") or _cutscene(s) or self._ended:
+            return False
+        if (s.get("idleSeconds") or 0) > 200:
+            return False
+        self._last_ambient = now
+        self._cur_kind = "ambient"
+        img = None
+        if fighting:
+            self._last_fight = now
+            topic = random.choice(self.MOMENT_COMBAT_TOPICS) + "。正在打架，只说跟这场战斗有关的话或者给他加油，别的不说"
+        else:
+            if self._story_can_see():
+                from .vision import grab_screen
+                img, _why = grab_screen(int((self.cfg.get("vision", {}) or {}).get("max_side", 1024)))
+            if img:
+                topic = self.MOMENT_LOOK_TOPIC
+            else:
+                calm = now - self._last_fight > 180
+                pool = [t for t in self.MOMENT_TOPICS if not (calm and t in self.FIGHT_TOPICS)]
+                fresh = [t for t in pool if now - self._topic_used.get(t, -1e9) > 600]
+                topic = random.choice(fresh or pool)
+                self._topic_used[topic] = now
+        self._ambient_streak += 1
+        ev = {"type": "ambient", "topic": topic, "fighting": fighting, **self._ambient_ctx(now)}
+        if img:
+            ev["_img"] = img
+        self._react(ev)
         return True
 
     def _is_moment(self, kind: str, ev: dict) -> bool:
@@ -475,6 +528,21 @@ class Brain:
         d["_story_t0"], d["_story_imgs"] = None, []
         if dur >= STORY_MIN_SECONDS:
             self.game_event({"type": "story_done", "seconds": int(dur), "_img": imgs[-1] if imgs else None})
+
+    def _grab_talk_shot(self, look: bool = False) -> None:
+        """玩家按键说话：顺手截一张当前画面，回答时当参考（站长：问它东西时让它看得到我现在的画面）。
+        [vision] on_talk = false 可关。看不了图的模型不截。"""
+        self._talk_shot = None
+        if look or not (self.cfg.get("vision", {}) or {}).get("on_talk", True) or not self._story_can_see():
+            return
+        try:
+            from .vision import grab_screen
+            img, _why = grab_screen(int((self.cfg.get("vision", {}) or {}).get("max_side", 1024)))
+        except Exception as e:  # noqa: BLE001
+            log.debug("说话时截图失败：%s", e)
+            return
+        if img:
+            self._talk_shot = (time.time(), img)
 
     def _story_can_see(self) -> bool:
         vc = self.cfg.get("vision", {}) or {}
@@ -1086,6 +1154,13 @@ class Brain:
         if img:
             tools = None
             mode = "guide"   # 描述画面允许多说两句
+        else:
+            # 按键说话时的截图只当参考：说什么、调不调设置还按文字判断（问攻略、让她安静照常）
+            shot = getattr(self, "_talk_shot", None)
+            self._talk_shot = None
+            if shot and time.time() - shot[0] < 30 and mode in ("chat", "guide"):
+                msgs[-1] = {**msgs[-1], "content": msgs[-1]["content"] + TALK_SHOT_NOTE}
+                msgs = self.llm.with_image(msgs, shot[1], self.llm.provider)
 
         if mode == "chat":
             msgs[0]["content"] += "\n" + self_tune.describe(self._tune_now())
@@ -1264,11 +1339,13 @@ class Brain:
                 {"role": "user", "content": f"[游戏事件，不是玩家说的话] {desc}\n" +
                  ("用你的风格说两三句（八十字以内）。" if extra else "用你的风格说一句（二十五字以内）。") +
                  self._style_rules()}]
+        if ev.get("_img"):
+            msgs = self.llm.with_image(msgs, ev["_img"], self.llm.provider)
         try:
             if extra:
                 answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=260), cancel_id, "guide")
             else:
-                ok = allowed_numbers({k: v for k, v in ev.items() if k != "bossHpRatio"}, rec, self.memory.data.get("total_deaths", 0), self.session.get("deaths", 0),
+                ok = allowed_numbers({k: v for k, v in ev.items() if k not in ("bossHpRatio", "_img")}, rec, self.memory.data.get("total_deaths", 0), self.session.get("deaths", 0),
                                      numbers_in(desc), desc)
                 mood_ev = ev if "_deaths" in ev else {**ev, "_deaths": self.session.get("deaths", 0)}
                 line = self._gen_line(msgs, ok, mood=(kind, mood_ev))

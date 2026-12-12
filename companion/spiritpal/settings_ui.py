@@ -1725,7 +1725,7 @@ class SettingsWindow(QWidget):
         self.t_bubble.toggled.connect(lambda v: self._game_set("ShowBubble", v))
         c3.lay.addWidget(row("说话气泡", self.t_bubble))
         self.t_tag = Toggle(True)
-        self.t_tag.toggled.connect(lambda v: self._game_set("ShowNameTag", v))
+        self.t_tag.toggled.connect(lambda v: self._game_set("ShowName", v))
         c3.lay.addWidget(row("名字牌", self.t_tag))
         self.s_font = LabeledSlider(14, 32, 20, 1, "{:.0f} 号")
         self.s_font.changed.connect(lambda v: self._game_set("BubbleFontSize", int(v)))
@@ -1854,7 +1854,7 @@ class SettingsWindow(QWidget):
             self.status.setText("第一次来？先看看阿萤，不满意随时改；不想折腾直接点“保存”")
             self.status.setStyleSheet(f"color: {GOLD};")
         self.t_bubble.setChecked(bool(g["ShowBubble"]))
-        self.t_tag.setChecked(bool(g["ShowNameTag"]))
+        self.t_tag.setChecked(bool(g["ShowName"]))
         self.s_font.set_value(g["BubbleFontSize"])
 
         voice = pd.get("voice", {}) or {}

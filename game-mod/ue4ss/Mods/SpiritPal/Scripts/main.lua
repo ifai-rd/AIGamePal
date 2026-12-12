@@ -24,6 +24,7 @@ local Bubble = require("bubble")
 local Bridge = require("bridge")
 local GameState = require("gamestate")
 local LiveCfg = require("livecfg")
+local Dialogue = require("dialogue")
 local Skin = require("skin")
 local UEHelpers = require("UEHelpers")
 
@@ -68,6 +69,7 @@ local S = {
     lockedSince = nil,    -- 视角和移动输入都被游戏锁住的起始时间（过场动画常见；每 0.25 秒看一次）
     leave = nil,          -- 正在飞走 / 飞回来：{ kind = "out"|"in", t = 0..1 }
     softGone = false,     -- 是因为打架 / 打 Boss 飞走的（回来时要飞回来）
+    npcTalkUntil = 0,     -- 游戏里的人物在说话，到这个时间为止（os.clock）
 }
 
 local function emit(name, data)
@@ -388,6 +390,7 @@ local function frame()
             boss = s.boss, bossHp = s.bossHp, bossHpMax = s.bossHpMax,
             deaths = s.deaths, idleSeconds = s.idleSeconds, sessionMinutes = s.sessionMinutes,
             petVisible = reason == nil, hiddenReason = reason, cutscene = S.gs.quiet == true, mode = S.follow.mode,
+            npcTalk = os.clock() < (S.npcTalkUntil or 0),
             speed = math.floor(math.sqrt(pvel.X * pvel.X + pvel.Y * pvel.Y)),
             updateHz = S.updateHz, gameFps = S.gameFps and math.floor(S.gameFps) or nil, loop = S.loopKind,
         })
@@ -467,6 +470,16 @@ RegisterKeyBind(key(cfg.KeyDiagnostics), { ModifierKey.CONTROL, ModifierKey.SHIF
         end
         S.bubble:say("诊断信息写好啦，在 runtime/spiritpal.log 里～", 3)
     end)
+end)
+
+-- 游戏人物说话：陪伴程序看 state.json 的 npcTalk 闭嘴；马上写一次状态，不等下一个 0.4 秒
+Dialogue.install(cfg, function(src)
+    local was = os.clock() < (S.npcTalkUntil or 0)
+    S.npcTalkUntil = os.clock() + (cfg.DialogueHoldSeconds or 4)
+    if not was then
+        S.nextState = 0
+        if cfg.Debug then U.log("人物在说话：" .. tostring(src)) end
+    end
 end)
 
 -- 按攻击键就算进入战斗（不用等挨打），精灵会马上躲开
