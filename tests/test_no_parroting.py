@@ -42,8 +42,11 @@ def test_image_keeps_two_rounds():
     assert out[0]["role"] == "system" and len(out) == 1 + 4 + 1 and out[1]["content"] == "问4"
     # 以前看着截图说的话不给她看
     b._img_answers = ["答5"]
-    out = b._trim_for_image(msgs)
-    assert [m["content"] for m in out[1:-1]] == ["问3", "答3", "问4", "答4"], out   # 答5 那轮拿掉了
+    msgs2 = [{"role": "system", "content": "s"}, *hist[:-2], {"role": "user", "content": "问5"},
+             {"role": "assistant", "content": "答5"}, {"role": "user", "content": "看", "images": ["x"]}]
+    out = b._trim_for_image(msgs2)
+    assert out[-2]["content"].startswith("（这是看着之前那张截图说的") and out[-2]["content"].endswith("答5"), out
+    assert len(out) == 6                                  # 聊天上下文还在
     plain = [{"role": "system", "content": "s"}, *hist, {"role": "user", "content": "嗯"}]
     assert b._trim_for_image(plain) == plain
 

@@ -831,19 +831,16 @@ class Brain:
             return msgs
         head = [m for m in msgs[:1] if m.get("role") == "system"]
         mid = msgs[len(head):-1]
-        # 以前看着截图说的话（“天赋图”“血条剩一半”）连同那次的问题一起拿掉：她会把旧画面当成这张图里的
+        # 以前看着截图说的话（“天赋图”“血条剩一半”）：标上“那是旧画面”，免得她当成这张图里的。
+        # 不整条删：现在每句都带截图，删了聊天就没上下文了（12-12 实测 history 被清成 0 条）
         old = set(getattr(self, "_img_answers", []))
-        keep = []
+        n = 0
         for i, m in enumerate(mid):
-            nxt = mid[i + 1] if i + 1 < len(mid) else None
             if m.get("role") == "assistant" and m.get("content") in old:
-                continue
-            if m.get("role") == "user" and nxt and nxt.get("role") == "assistant" and nxt.get("content") in old:
-                continue
-            keep.append(m)
-        if len(keep) < len(mid):
-            log.info("带截图回答：去掉以前看图时的 %d 条对话", len(mid) - len(keep))
-        mid = keep
+                mid[i] = {**m, "content": "（这是看着之前那张截图说的，现在画面已经变了）" + m["content"]}
+                n += 1
+        if n:
+            log.info("带截图回答：%d 条以前看图说的话标成旧画面", n)
         if len(mid) > 4:
             log.info("带截图回答：聊天记录只留最近 2 轮（原来 %d 条）", len(mid))
             mid = mid[-4:]
@@ -1080,7 +1077,8 @@ class Brain:
                 args = c.get("arguments") or {}
                 if c["name"] == "search_guide":
                     q = str(args.get("query") or text)
-                    if not answer:
+                    if not answer and not getattr(self, "_answer_started", False):   # 已经应过一声就别再应（12-12：每问都先说两句垫话）
+                        self._answer_started = True
                         self.speaker.say("等我翻翻攻略本！", "excited")
                     results.append(f"[攻略查询：{q}]\n" + (self._lookup(q) or "没查到相关资料。"))
                 elif c["name"] == "remember":
