@@ -19,7 +19,7 @@ class FakePlayer:
 class FakeLink:
     def __init__(self, in_game=False): self.in_game = in_game
     def state(self): return {"inGame": True} if self.in_game else {}
-    def connected(self): return False
+    def connected(self): return bool(self.state().get("inGame"))   # 游戏开着才算连上
     def __getattr__(self, name):
         return lambda *a, **k: None
 
