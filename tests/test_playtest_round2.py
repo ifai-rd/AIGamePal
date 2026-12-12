@@ -114,9 +114,18 @@ def test_dialogue_hook_sets_npc_talk():
     L.execute('hooks["/Script/AkAudio.AkGameplayStatics:PostEvent"](nil, FakeEvent("VO_NPC_Elder_Greet"))')
     L.execute('_clock = 91/60; Loop()')
     assert st()["npcTalk"] is True, "对话一开始就该马上写出去，不等 0.4 秒"
+    # 人物说话时精灵飞开（不是“啪”一下消失），说完再等几秒飞回来
+    L.execute('hiddenLog = {}; actor.SetActorHiddenInGame = function(self, h) hiddenLog[#hiddenLog+1] = {_clock, h} end')
     for i in range(92, 92 + 60 * 5):
         L.execute(f'_clock = {i/60}; Loop()')
     assert st()["npcTalk"] is False
+    ch = [tuple(v.values()) for v in L.eval('hiddenLog').values()]
+    assert ch and ch[0][1] is True and 0.8 < ch[0][0] - 91 / 60 < 1.2, f"应该先飞 0.9 秒再藏：{ch}"
+    assert len(ch) == 1, "对话后 6 秒内不飞回来"
+    for i in range(392, 392 + 60 * 8):
+        L.execute(f'_clock = {i/60}; Loop()')
+    ch = [tuple(v.values()) for v in L.eval('hiddenLog').values()]
+    assert len(ch) == 2 and ch[1][1] is False, ch
     log = (tmp / "runtime/spiritpal.log").read_text(encoding="utf-8")
     assert "人物对话检测：挂上了" in log and "声音事件：VO_NPC_Elder_Greet（算人物对话）" in log, log[-600:]
     assert "WARN" not in log, log[-600:]

@@ -113,7 +113,8 @@ end
 -- 是否应该隐藏，返回原因
 -- 打架 / 打 Boss 时不是“啪”一下消失：先往上、往旁边飞走并缩小，再隐身；回来时从那边飞回来（#站长实玩）
 -- 过场动画、暂停、玩家手动隐藏还是马上藏（过场一帧都不该看到她）
-local SOFT_HIDE = { combat = true, boss = true }
+-- 跟 NPC 对话（npc_talk、镜头被锁的对话 input_locked）也飞开，别挡画面（站长：“对话的时候也得飞走”）
+local SOFT_HIDE = { combat = true, boss = true, npc_talk = true, input_locked = true }
 local function easeIn(t) return t * t end
 local function easeOut(t) return 1 - (1 - t) * (1 - t) end
 local function leaveOffset(out, yaw, e)
@@ -188,6 +189,8 @@ local function hiddenReason(ctx, cam)
             end
         end
     end
+    -- 游戏人物在说话：飞开；对话中间停顿几秒不飞回来，免得一句一飞
+    if cfg.HideWhenNpcTalk ~= false and (S.npcTalkUntil or 0) > 0 and os.clock() < S.npcTalkUntil + (cfg.NpcTalkReturnDelay or 6) then return "npc_talk" end
     if (cfg.HideInCombat or cfg.CombatBehavior == "hide") and inCombat() then return "combat" end
     -- 打 Boss 时别挡画面：3D 精灵藏起来，话照说（桌面右下角的小圆头像会冒字幕）
     if cfg.BossBehavior ~= "follow" and S.gs and S.gs.boss then return "boss" end

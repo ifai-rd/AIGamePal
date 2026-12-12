@@ -51,6 +51,8 @@ return {
     -- 游戏人物说话时让她闭嘴（不是过场动画的对话也算）。见 dialogue.lua
     DialogueSilence = true,
     DialogueHoldSeconds = 4,    -- 最后一句对话语音开始后多少秒内都算“有人在说话”
+    HideWhenNpcTalk = true,     -- 人物说话时精灵飞开（不挡画面），说完再飞回来
+    NpcTalkReturnDelay = 6,     -- 最后一句对话后再等几秒才飞回来（对话中间的停顿不来回飞）
     DialogueHooks = {
         "/Script/Engine.GameplayStatics:PlayDialogue2D",
         "/Script/Engine.GameplayStatics:PlayDialogueAtLocation",

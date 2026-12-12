@@ -161,7 +161,8 @@ def test_input_lock_is_cutscene():
     assert not _hidden_changes(L)
     _frames(L, 120, 240)
     ch = _hidden_changes(L)
-    assert ch and ch[0][1] is True and ch[0][0] < 2.9, ch   # 过场马上藏，不飞
+    # 镜头被锁多半是在跟人对话：也飞开（站长“对话的时候也得飞走”），0.9 秒后藏好
+    assert ch and ch[0][1] is True and ch[0][0] < 3.6, ch
     st = json.loads((tmp / "runtime/state.json").read_text(encoding="utf-8"))
     assert st["hiddenReason"] == "input_locked" and st["cutscene"] is True, st
     L.execute('pc.IgnoreLookInput = 0; pc.IgnoreMoveInput = 0')
