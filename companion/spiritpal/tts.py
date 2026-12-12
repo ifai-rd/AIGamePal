@@ -377,11 +377,15 @@ class GptSovitsTTS(TTS):
 
     # ---------------------------------------------------------- 服务的启动和关闭
     def _alive(self) -> bool:
-        base = self.url.rsplit("/", 1)[0]
+        """端口连得上就算开着（实测服务忙的时候 /docs 要 2 秒以上才回，被误判成没开，又拉了一个）。"""
+        import socket
+        from urllib.parse import urlparse
+
+        u = urlparse(self.url)
         try:
-            self.client.get(base + "/docs", timeout=2)
-            return True
-        except Exception:  # noqa: BLE001
+            with socket.create_connection((u.hostname or "127.0.0.1", u.port or 9880), timeout=1.5):
+                return True
+        except OSError:
             return False
 
     def _ensure_server(self):
@@ -411,6 +415,13 @@ class GptSovitsTTS(TTS):
         deadline = time.time() + float(self.cfg.get("launch_timeout", 60))
         while time.time() < deadline:
             if self._alive():
+                time.sleep(0.5)
+                if self.proc.poll() is not None:
+                    # 端口是别人的服务占着，我们拉起的那个起不来就退了：按“别人开的”处理，不记、不关
+                    log.info("GPT-SoVITS 服务已经有人开着了，直接用它")
+                    self.proc = None
+                    PID_FILE.unlink(missing_ok=True)
+                    return
                 log.info("GPT-SoVITS 服务起来了")
                 return
             if self.proc.poll() is not None:
