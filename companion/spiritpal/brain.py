@@ -646,7 +646,7 @@ class Brain:
         if not s or not s.get("inGame"):
             return "（游戏没在运行，或者玩家还在主菜单。）"
         bits = []
-        cn = (self.persona.get("map_names", default={}) or {}).get(s.get("map") or "")
+        cn = self.map_cn(s.get("map"))
         if cn:
             bits.append(f"当前地图：{cn}")
         if s.get("hp") is not None and s.get("hpMax"):
@@ -888,6 +888,9 @@ class Brain:
                 cur = (self.link.state() or {}).get("boss") if self.link else None
                 if cur and re.search(r"这关|这个|它|怎么过|怎么打|打不过", text):
                     names, q = {cur}, f"{cur} {text}"
+            region = self.map_cn(((self.link.state() if self.link else {}) or {}).get("map"))
+            if region and region not in q:
+                q = f"{region} {q}"   # 先找这片区域的攻略（02 悲泣溪谷、03 陆家村……按区域分的文件）
             ref, confident = self._lookup_scored(q)
             if confident and names and not any(n in ref for n in names):
                 log.info("查到的资料没提到 %s，按没查到处理", "、".join(names))
@@ -912,6 +915,8 @@ class Brain:
                 yield c
 
         answer = self._speak_stream(gen(), cancel_id, mode)
+        if img and answer:
+            self._learn_map(answer)
         if calls and cancel_id == self._cancel:
             results = []
             for c in calls:
@@ -947,9 +952,47 @@ class Brain:
         last[key] = random.choice(choices)
         return last[key]
 
+    # ------------------------------------------------------------ 地图中文名（#34）
+    REGIONS = ("悲泣溪谷", "血色森林", "陆家村", "庞镇", "梅谷湖")
+
+    def map_cn(self, code) -> str:
+        """内部地图代号 → 中文区域名：角色自己的 [map_names] > 自动记住的 > guides/maps.toml。"""
+        if not code:
+            return ""
+        own = (self.persona.get("map_names", default={}) or {}).get(code)
+        if own:
+            return own
+        learned = (self.memory.data.get("map_names") or {}).get(code)
+        if learned:
+            return learned
+        if not hasattr(self, "_maps_file"):
+            self._maps_file = {}
+            try:
+                from .config import APP_DIR, load_toml
+                f = APP_DIR / "guides" / "maps.toml"
+                if f.exists():
+                    self._maps_file = load_toml(f)
+            except Exception as e:  # noqa: BLE001
+                log.debug("读地图名表失败：%s", e)
+        return self._maps_file.get(code, "")
+
+    def _learn_map(self, said: str):
+        """看一眼时她从游戏地图上读出了区域名：当前地图还没对上中文名的话，记住它。
+        只在恰好提到一个已知区域、而且说的是“地图上 / 现在在”时才记，免得把聊天里随口提的地名当真。"""
+        s = (self.link.state() if self.link else {}) or {}
+        code = s.get("map")
+        if not code or self.map_cn(code):
+            return
+        hits = {r for r in self.REGIONS if r in said}
+        if len(hits) == 1 and re.search(r"地图|现在(?:是)?在|这里是|这儿是|位于|所在", said):
+            name = hits.pop()
+            self.memory.data.setdefault("map_names", {})[code] = name
+            self.memory.save()
+            log.info("从地图上认出了区域：%s = %s（记住了）", code, name)
+
     def _region_known(self) -> bool:
         s = (self.link.state() if self.link else {}) or {}
-        return bool((self.persona.get("map_names", default={}) or {}).get(s.get("map") or ""))
+        return bool(self.map_cn(s.get("map")))
 
     def _look_brief(self) -> tuple[bool, str]:
         """看一眼时给模型的说明：先说什么、游戏现在的状态、正在打的 Boss 的攻略。返回 (是否在打架, 说明)。"""
@@ -960,7 +1003,7 @@ class Brain:
                  else "\n没在打架：最多两句。")
         bits = [LOOK_ORDER.format(limit=limit)]
         state = []
-        cn = (self.persona.get("map_names", default={}) or {}).get(s.get("map") or "")
+        cn = self.map_cn(s.get("map"))
         if cn:
             state.append(f"所在区域：{cn}")
         if boss:
@@ -1054,7 +1097,7 @@ class Brain:
             return
         cn = ""
         if kind == "map_changed":
-            cn = (self.persona.get("map_names", default={}) or {}).get(ev.get("map", ""))
+            cn = self.map_cn(ev.get("map"))
             if cn:
                 ev = {**ev, "map": cn}
             else:  # 不知道中文名：别念 PBZ_Xigu_WP 这种代号，也别编地名
