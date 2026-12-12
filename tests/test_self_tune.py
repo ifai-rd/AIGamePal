@@ -223,6 +223,27 @@ def test_one_change_per_sentence():
     assert saved2 == ["语速", "头像字幕"], saved2
 
 
+def test_less_never_goes_up():
+    # 12-12 实测：第二次说“少说点”，她把 0.1 调回了 0.3，间隔也没变
+    b, *_ = make(["【平静】好好好。【设置 话多少=0.3】"])
+    b.chattiness, b.quiet_seconds = 0.1, 45
+    b.user_said("你还是太吵了，少说点")
+    settle(b)
+    assert b.chattiness == 0.05 and b.quiet_seconds == 90, (b.chattiness, b.quiet_seconds)
+
+
+def test_director_expires():
+    b, *_ = make([])
+    b._apply_director({"director": True, "quiet_seconds": 45})          # 老版本开的、没有期限：当已关
+    assert not b.director and b.quiet_seconds == 45
+    b._apply_director({"director": True, "director_until": time.time() + 600, "quiet_seconds": 45})
+    assert b.director and b.quiet_seconds == 15
+    b._apply_director({"director": True, "director_until": time.time() - 1, "quiet_seconds": 45})
+    assert not b.director
+
+
 if __name__ == "__main__":
+    test_less_never_goes_up()
+    test_director_expires()
     test_one_change_per_sentence()
     print("test_one_change_per_sentence OK")
