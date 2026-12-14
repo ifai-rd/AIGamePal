@@ -20,6 +20,9 @@ M.LIT = {
     { "/Paper2D/DefaultLitSpriteMaterial.DefaultLitSpriteMaterial", "SpriteTexture" },
 }
 M.UNLIT = {
+    -- 不透明版排第一（3D 界面组件自带，游戏用了界面就一定有）：会写深度和运动矢量，动起来不拖影、不发虚
+    -- （12-14 实机：原来那个半透明的在浮动、做小动作时糊成一片）
+    { "/Engine/EngineMaterials/Widget3DPassThrough_Opaque.Widget3DPassThrough_Opaque", "SlateUI" },
     { "/Engine/EngineMaterials/Widget3DPassThrough.Widget3DPassThrough", "SlateUI" },
     { "/Paper2D/MaskedUnlitSpriteMaterial.MaskedUnlitSpriteMaterial", "SpriteTexture" },
 }
