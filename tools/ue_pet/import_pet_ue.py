@@ -253,6 +253,10 @@ if WITH_MAT:
     #   --dummy-base=/Game/.../M_Master.M_Master 父是材质实例时，它自己的母材质（也做成空壳）
     #   --tex-param=Albedo                       底色贴图参数名（默认 Albedo）
     #   --vt                                     游戏的底色取样器是虚拟贴图时加上（用 T_<Name>_VT）
+    #   --normal-param=Normal --mix-param=Mix    法线、混合图参数名；包里放平法线 T_<Name>_N 和纯色 T_<Name>_Mix
+    #   --mix=1,0.7,0                            混合图的颜色（默认按 AO/粗糙度/金属度 猜：不遮挡、偏哑光、不是金属）
+    # 12-15 实机：女匪身体材质的链是 MI_Monster_FemaleThug_Body → /AkashaEffects/MaterialLibrary/Template/Character/MAI_Character
+    #   → /AkashaEffects/MaterialLibrary/Material/MA_Character，参数 Albedo / Normal / Mix
     def arg(key, default=None):
         for a in sys.argv[3:]:
             if a.startswith(key + "="):
@@ -269,6 +273,49 @@ if WITH_MAT:
         vt = "--vt" in sys.argv[3:]
         our_tex = unreal.load_asset(f"{dest}/T_{name}{'_VT' if vt else ''}")
 
+        normal_param = arg("--normal-param", "Normal")
+        mix_param = arg("--mix-param", "Mix")
+        mix_val = [float(x) for x in arg("--mix", "1,0.7,0").split(",")][:3]
+
+        def solid_png(path, rgb):
+            """写一张 4×4 纯色 png（不依赖第三方库）"""
+            import struct
+            import zlib
+            raw = b"".join(b"\x00" + bytes(rgb) * 4 for _ in range(4))
+            def chunk(tag, data):
+                c = struct.pack(">I", len(data)) + tag + data
+                return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+            png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
+            png += chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+            with open(path, "wb") as f:
+                f.write(png)
+
+        def solid_tex(tname, rgb, normal=False):
+            import os
+            import tempfile
+            fp = os.path.join(tempfile.gettempdir(), f"{tname}.png")
+            solid_png(fp, rgb)
+            task = unreal.AssetImportTask()
+            task.filename = fp
+            task.destination_path = dest
+            task.destination_name = tname
+            task.automated = True
+            task.replace_existing = True
+            task.save = True
+            tools.import_asset_tasks([task])
+            tx = unreal.load_asset(f"{dest}/{tname}")
+            if tx:
+                setp(tx, "srgb", False)
+                setp(tx, "compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP if normal
+                     else unreal.TextureCompressionSettings.TC_MASKS)
+                setp(tx, "mip_gen_settings", unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+                eal.save_loaded_asset(tx)
+            print(f"贴图 {dest}/{tname}：纯色 {rgb}{'（法线）' if normal else ''}{'' if tx else '，导入失败'}")
+            return tx
+
+        flat_tex = solid_tex(f"T_{name}_N", (128, 128, 255), normal=True)
+        mix_tex = solid_tex(f"T_{name}_Mix", tuple(int(max(0, min(1, v)) * 255) for v in mix_val))
+
         def dummy_material(path):
             d, n = split_path(path)
             if eal.does_asset_exist(f"{d}/{n}"):
@@ -280,10 +327,22 @@ if WITH_MAT:
             if vt:
                 setp(s, "sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_VIRTUAL_COLOR)
             mel.connect_material_property(s, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
+            if flat_tex:
+                nn = mel.create_material_expression(m, unreal.MaterialExpressionTextureSampleParameter2D, -600, 250)
+                nn.set_editor_property("parameter_name", normal_param)
+                nn.set_editor_property("texture", flat_tex)
+                setp(nn, "sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+                mel.connect_material_property(nn, "RGB", unreal.MaterialProperty.MP_NORMAL)
+            if mix_tex:
+                mx = mel.create_material_expression(m, unreal.MaterialExpressionTextureSampleParameter2D, -600, 500)
+                mx.set_editor_property("parameter_name", mix_param)
+                mx.set_editor_property("texture", mix_tex)
+                setp(mx, "sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_MASKS)
+                mel.connect_material_property(mx, "G", unreal.MaterialProperty.MP_ROUGHNESS)
             m.set_editor_property("used_with_skeletal_mesh", True)
             mel.recompile_material(m)
             eal.save_loaded_asset(m)
-            print(f"替身母材质：{d}/{n}（参数 {tex_param}{'，虚拟贴图' if vt else ''}）")
+            print(f"替身母材质：{d}/{n}（参数 {tex_param} {normal_param} {mix_param}{'，底色虚拟贴图' if vt else ''}）")
             return m
 
         def dummy_instance(path, parent):
@@ -307,8 +366,11 @@ if WITH_MAT:
         ours = tools.create_asset(f"MI_{name}", dest, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
         mel.set_material_instance_parent(ours, parent)
         ok = mel.set_material_instance_texture_parameter_value(ours, tex_param, our_tex)
+        okn = flat_tex is not None and mel.set_material_instance_texture_parameter_value(ours, normal_param, flat_tex)
+        okm = mix_tex is not None and mel.set_material_instance_texture_parameter_value(ours, mix_param, mix_tex)
         eal.save_loaded_asset(ours)
-        print(f"材质实例 {mi_path}：父 {dparent}，{tex_param} = {our_tex.get_name() if our_tex else '没有贴图'}，设置{'成功' if ok else '失败'}")
+        print(f"材质实例 {mi_path}：父 {dparent}，{tex_param} = {our_tex.get_name() if our_tex else '没有贴图'}（{'成功' if ok else '失败'}），"
+              f"{normal_param} = 平（{'成功' if okn else '失败'}），{mix_param} = {mix_val}（{'成功' if okm else '失败'}）")
         use = ours
 else:
     # 材质槽全部换成引擎默认材质（游戏里一定有）
