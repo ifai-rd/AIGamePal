@@ -20,12 +20,13 @@ return {
     IdleStyle = "perch",        -- perch（站久了落到你肩上歇着）/ orbit（一直绕着你飞）
     PerchDelay = 7,             -- 站多久落肩（秒）
     -- 落地走路（只对导入的高清模型）：你在地上走或站着时，它落到你身边地上跟着走；一跑、一跳、一打架就起飞
-    GroundWalk = true,
+    GroundWalk = false,         -- 12-14 实机：站着时还找不到她，查清前默认关（打开时日志有“落地走路检查”）
     GroundAhead = 180,          -- 站在你前方多远（按镜头朝向算，厘米；12-14 实机：放身后会出画面）
     GroundSide = 80,            -- 偏右多远（跟随模式是左肩时偏左）
     GroundTurnRate = 1.2,       -- 镜头转了以后，她换位置跟上的快慢
     GroundMaxSpeed = 420,       -- 你移动快过这个（厘米/秒，大约是跑起来）它就飞
-    GroundMaxStep = 70,         -- 它脚下的地面和你脚底差太多（台阶太高、悬崖）就飞着
+    GroundLandStep = 50,        -- 它脚下的地面和你脚底高差小于这个才落地
+    GroundMaxStep = 90,         -- 已经在地上时，高差超过这个才起飞（两个数分开，台阶上不会一会落一会飞）
     GroundCatchUp = 450,        -- 离你太远就先飞过来再落地
     GroundFootOffset = 21,      -- 模型中心到脚底的距离（厘米，导入时默认模型高 42 厘米；脚陷进地里就调大，悬空就调小）
     GroundStride = 22,          -- 步长（厘米，越小迈得越碎）
