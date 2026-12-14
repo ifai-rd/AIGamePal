@@ -643,6 +643,14 @@ def cmd_skin_tools(args):
     if args.voxelize:
         src, out = args.voxelize
         s = skins.voxelize(Path(src))
+        # 重新生成已有的形象时保留原来的名字（比如“大肥鱼”），不要变成文件名
+        if Path(out).exists():
+            try:
+                old = skins.parse(Path(out).read_text(encoding="utf-8", errors="ignore"))
+                if old.name:
+                    s.name = old.name
+            except Exception:  # noqa: BLE001
+                pass
         note = ""
         try:
             st = skins.export_hd(Path(src), Path(out).parent, Path(out).stem)
