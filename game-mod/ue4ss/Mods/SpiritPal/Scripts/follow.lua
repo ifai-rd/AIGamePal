@@ -222,17 +222,19 @@ function Follow:anchor(input)
         ax, ay, az = lerp(ax, px, pb), lerp(ay, py, pb), lerp(az, pz, pb)
     end
 
-    -- 落地走路：在角色身边稍后一点的地上，跟着角色走（脚踩地面：地面高度 + 模型脚底到中心的距离）
+    -- 落地走路：站在镜头看得见的地上，跟着角色走（脚踩地面：地面高度 + 模型脚底到中心的距离）。
+    -- 12-14 实机：放在角色身边稍后，镜头从背后取景、画面底边在角色腰部，42cm 高的她正好出画。
+    -- 现在按镜头朝向放到角色前方 GroundAhead、侧面 GroundSide；镜头转动时慢慢跟过去，不会一转就跑
     local wb = self.walkBlend
     if wb > 0.001 and input.playerFootZ then
-        local fy2 = rad(self.faceYaw or input.camYaw or 0)
+        local fy2 = rad(self.groundYaw or input.camYaw or self.faceYaw or 0)
         local wfx, wfy = cos(fy2), sin(fy2)
         local wrx, wry = -sin(fy2), cos(fy2)
-        local gs = c.GroundSide or 70
+        local gs = c.GroundSide or 80
         if self.mode == "shoulder_left" then gs = -gs end
-        local gb = c.GroundBack or 25
-        local gx = p.X + wrx * gs - wfx * gb + v.X * c.LeadSeconds
-        local gy = p.Y + wry * gs - wfy * gb + v.Y * c.LeadSeconds
+        local ga = c.GroundAhead or 180
+        local gx = p.X + wrx * gs + wfx * ga + v.X * c.LeadSeconds
+        local gy = p.Y + wry * gs + wfy * ga + v.Y * c.LeadSeconds
         local gz = (type(input.groundZ) == "number" and input.groundZ or input.playerFootZ) + (input.footOffset or 21)
         ax, ay, az = lerp(ax, gx, wb), lerp(ay, gy, wb), lerp(az, gz, wb)
     end
@@ -271,6 +273,10 @@ function Follow:step(dt, input)
         end
         if not input.combat and not airborne and groundOk and not far and speed < (c.GroundMaxSpeed or 420) then wantWalk = 1 end
     end
+    -- 站位跟着镜头朝向，但慢慢转（约 1 秒跟上），镜头一晃她不会满地乱跑
+    local cy = input.camYaw or self.faceYaw or 0
+    if self.groundYaw == nil or self.walkBlend < 0.01 then self.groundYaw = cy
+    else self.groundYaw = self.groundYaw + angleDelta(self.groundYaw, cy) * min(1, dt * (c.GroundTurnRate or 1.2)) end
     local wrate = wantWalk > self.walkBlend and (c.GroundLandRate or 1.6) or (c.GroundTakeoffRate or 5)
     self.walkBlend = self.walkBlend + (wantWalk - self.walkBlend) * min(1, dt * wrate)
     if self.walkBlend < 1e-3 then self.walkBlend = 0 end
@@ -312,7 +318,8 @@ function Follow:step(dt, input)
                     ux, uy, uz = rx * sgn, ry * sgn, 0
                 end
                 local push = (need - lateral) * (1 - self.perchBlend) -- 落在肩上时和玩家重叠，不另外让开
-                target = { X = target.X + ux * push, Y = target.Y + uy * push, Z = target.Z + uz * push }
+                -- 在地上时只往旁边让，不往上下推（推下去就钻进地里了）
+                target = { X = target.X + ux * push, Y = target.Y + uy * push, Z = target.Z + uz * push * (1 - self.walkBlend) }
             end
         end
         if self.pos then

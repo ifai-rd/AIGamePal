@@ -53,7 +53,9 @@ def test_lands_beside_player_and_stands_on_ground():
     assert out.walk > 0.95
     assert all(abs(v - 21) < 3 for v in z), "脚踩地面，不再上下飘"
     d = math.hypot(out.pos.X, out.pos.Y)
-    assert 50 < d < 110, f"在身边，不贴脸也不跑远（{d:.0f}）"
+    # 12-14 实机：放在身后会出画面（镜头从背后取景，画面底边在角色腰部）。现在按镜头朝向站到角色前方
+    assert out.pos.X > 120, f"站在镜头前方看得见的地方（X={out.pos.X:.0f}）"
+    assert d < 260, f"不跑太远（{d:.0f}）"
     assert out.perch < 0.05, "能下地时不落肩"
 
 
@@ -101,6 +103,23 @@ return runW, runZ, jumpW, jumpZ, fightW, cliffW, stepW, okW, offW
     assert cliffW < 0.05 and stepW < 0.05, "脚下是空的、台阶太高：飞着"
     assert okW > 0.95, "小台阶照样走"
     assert offW < 0.01
+
+
+def test_follows_camera_slowly():
+    L = new_lua()
+    L.execute(SIM)
+    res = L.execute(r'''
+local f = NEWF()
+SIM(f, 6, STAND)
+local o1 = SIM(f, 0.3, function(t) return { X = 0, Y = 0, Z = 90 }, { X = 0, Y = 0, Z = 0 }, { camYaw = 90 } end)
+local y1 = o1.pos.Y
+local o2 = SIM(f, 5, function(t) return { X = 0, Y = 0, Z = 90 }, { X = 0, Y = 0, Z = 0 }, { camYaw = 90 } end)
+return y1, o2.pos.X, o2.pos.Y
+''')
+    y1, x2, y2 = res
+    print(f"镜头转 90 度：0.3 秒后 Y={y1:.0f}，5 秒后 ({x2:.0f}, {y2:.0f})")
+    assert y1 < 120, "镜头一转不立刻跑过去"
+    assert y2 > 120, "过一会儿换到镜头新的前方"
 
 
 def test_small_step_follows_ground():
@@ -184,6 +203,7 @@ if __name__ == "__main__":
     test_lands_beside_player_and_stands_on_ground()
     test_walks_along_and_steps()
     test_takes_off_when_running_jumping_fighting()
+    test_follows_camera_slowly()
     test_small_step_follows_ground()
     test_ground_module()
     test_body_walk_motion()
