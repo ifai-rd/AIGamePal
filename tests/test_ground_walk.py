@@ -119,37 +119,44 @@ local calls = { half = 0, trace = 0 }
 local cap = { IsValid = function() return true end, GetScaledCapsuleHalfHeight = function() calls.half = calls.half + 1; return 96 end }
 local pawn = { IsValid = function() return true end, CapsuleComponent = cap, GetAddress = function() return 1 end }
 local mode = "hit"
+local starts = {}
 local ksl = { IsValid = function() return true end, LineTraceSingle = function(self, w, s, e, ch, complex, ignore, draw, hit)
   calls.trace = calls.trace + 1
+  starts[#starts + 1] = s.X .. ":" .. s.Z .. ">" .. e.Z .. ":" .. #ignore
   if mode == "err" then error("坏了") end
   if mode == "miss" then return false end
-  hit.ImpactPoint = { X = s.X, Y = s.Y, Z = 12 }
+  -- 角色脚下的地面在 20（角色位置其实在脚上方 116，不是胶囊算的 96），精灵那边是 30
+  hit.ImpactPoint = { X = s.X, Y = s.Y, Z = (s.X == 0) and 20 or 30 }
   return true
 end }
 StaticFindObject = function(p) if p == "/Script/Engine.Default__KismetSystemLibrary" then return ksl end end
 local G = require("ground").new({})
-local ploc = { X = 0, Y = 0, Z = 96 }
+local ploc = { X = 0, Y = 0, Z = 136 }
+local pet = { X = 50, Y = 0, Z = 30 }
+local actor = { IsValid = function() return true end }
 local foot, gz
-for i = 1, 60 do foot, gz = G:update(i / 60, "w", pawn, ploc, { X = 50, Y = 0, Z = 30 }) end
-local r1 = { foot, gz, calls.half, calls.trace }
+for i = 1, 60 do foot, gz = G:update(i / 60, "w", pawn, ploc, pet, actor) end
+local r1 = { foot, gz, calls.half, calls.trace, starts[1], G:describe() }
 mode = "miss"
-G.nextTrace = 0
-foot, gz = G:update(2, "w", pawn, ploc, { X = 50, Y = 0, Z = 30 })
+for i = 1, 30 do foot, gz = G:update(2 + i / 60, "w", pawn, ploc, pet, actor) end
 local r2 = gz
 mode = "err"
-G.nextTrace = 0; G:update(3, "w", pawn, ploc, { X = 50, Y = 0, Z = 30 })
-G.nextTrace = 0; foot, gz = G:update(4, "w", pawn, ploc, { X = 50, Y = 0, Z = 30 })
+G.nextTrace = 0; G:update(3, "w", pawn, ploc, pet, actor)
+G.nextTrace = 0; foot, gz = G:update(4, "w", pawn, ploc, pet, actor)
 local before = calls.trace
-G.nextTrace = 0; G:update(5, "w", pawn, ploc, { X = 50, Y = 0, Z = 30 })
-return r1[1], r1[2], r1[3], r1[4], r2, gz, foot, calls.trace - before
+G.nextTrace = 0; G:update(5, "w", pawn, ploc, pet, actor)
+return r1[1], r1[2], r1[3], r1[4], r1[5], r1[6], r2, gz, foot, calls.trace - before
 ''')
-    foot, gz, half_calls, traces, miss, after_err, foot2, more = res
-    print(f"脚底 {foot}，地面 {gz}，读半高 {half_calls} 次，1 秒射线 {traces} 次")
-    assert foot == 0 and gz == 12
+    foot, gz, half_calls, traces, start, desc, miss, after_err, foot2, more = res
+    print(f"脚底 {foot}，地面 {gz}，读半高 {half_calls} 次，1 秒射线 {traces} 次，第一条 {start}；{desc}")
+    assert foot == 20, "以角色脚下的射线为准，不按胶囊体猜"
+    assert gz == 30
     assert half_calls == 1, "胶囊体半高只读一次"
-    assert 4 <= traces <= 6, "射线每 0.2 秒一次"
+    assert 4 <= traces <= 6, "射线每 0.2 秒一次（角色、精灵轮流）"
+    assert start.endswith(":2"), "射线忽略角色和精灵自己"
+    assert "胶囊半高 96" in desc and "角色脚下射线 20" in desc
     assert miss is False, "脚下是空的"
-    assert after_err is None and foot2 == 0 and more == 0, "出错两次后不再打射线，只用脚底高度"
+    assert after_err is None and foot2 == 40 and more == 0, "出错两次后不再打射线，只用胶囊算的脚底"
 
 
 def test_body_walk_motion():

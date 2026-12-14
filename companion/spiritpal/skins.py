@@ -608,10 +608,12 @@ def bake_shading(img, tris_list, zmin: float, zmax: float):
     return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
 
 
-def raw_texture_name(tex_name: str) -> str:
-    """烘明暗前的原色贴图的文件名：x_0.png → x_0_raw.png（游戏 mod 的 hdmesh.rawName 规则相同）。"""
+def raw_texture_name(tex_name: str, swap_rb: bool = False) -> str:
+    """烘明暗前的原色贴图的文件名：x_0.png → x_0_raw.png；红蓝对调的那份是 x_0_rawbgr.png
+    （游戏 mod 的 hdmesh.rawName 规则相同）。"""
+    suf = "_rawbgr" if swap_rb else "_raw"
     stem, dot, ext = tex_name.rpartition(".")
-    return f"{stem}_raw.{ext}" if dot else f"{tex_name}_raw"
+    return f"{stem}{suf}.{ext}" if dot else f"{tex_name}{suf}"
 
 
 def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_deg: float = 0.0,
@@ -722,6 +724,13 @@ def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_
             raw_name = raw_texture_name(tex_name)
             img.save(out_dir / raw_name)
             stats["files"].append(raw_name)
+            # 再存一份红蓝对调的：12-14 实机，游戏的 HLOD 受光照材质把蓝色显示成橙色（红蓝通道反了）
+            bgr_name = raw_texture_name(tex_name, swap_rb=True)
+            from PIL import Image
+            rgb = img.convert("RGB")
+            r, g, bl = rgb.split()
+            Image.merge("RGB", (bl, g, r)).save(out_dir / bgr_name)
+            stats["files"].append(bgr_name)
             img = bake_shading(img, bake_tris.get(tex_name, []), float(zall.min()), float(zall.max()))
         img.save(out_dir / tex_name)
     stats["baked"] = bool(bake)

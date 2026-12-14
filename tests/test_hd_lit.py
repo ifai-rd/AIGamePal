@@ -37,7 +37,9 @@ def make_model():
 
 def test_raw_texture_saved():
     st = skins.export_hd(make_model(), tmp / "out", "box")
-    assert "box_0_raw.png" in st["files"], st
+    assert "box_0_raw.png" in st["files"] and "box_0_rawbgr.png" in st["files"], st
+    bgr = np.asarray(Image.open(tmp / "out" / "box_0_rawbgr.png").convert("RGB"), dtype=float)
+    assert abs(bgr.mean(axis=(0, 1)) - [200, 120, 60]).max() < 2, "红蓝对调的那份"
     raw = np.asarray(Image.open(tmp / "out" / "box_0_raw.png").convert("RGB"), dtype=float)
     baked = np.asarray(Image.open(tmp / "out" / "box_0.png").convert("RGB"), dtype=float)
     assert abs(raw.mean(axis=(0, 1)) - [60, 120, 200]).max() < 2, "原色贴图不烘明暗"
@@ -45,6 +47,8 @@ def test_raw_texture_saved():
     assert skins.raw_texture_name("a_1.png") == "a_1_raw.png"
     L = new_lua()
     assert L.eval('require("hdmesh").rawName("a_1.png")') == "a_1_raw.png", "游戏里的文件名规则要一致"
+    assert skins.raw_texture_name("a_1.png", swap_rb=True) == "a_1_rawbgr.png"
+    assert L.eval('require("hdmesh").rawName("a_1.png", true)') == "a_1_rawbgr.png"
     # 不烘的时候不多存一份
     st2 = skins.export_hd(make_model(), tmp / "out2", "box", bake=False)
     assert not any(f.endswith("_raw.png") for f in st2["files"])
@@ -149,7 +153,7 @@ def test_build_lit_uses_raw_and_shadow():
     note, lit, texfiles, sets, shadow, tried = run_build("{}", d)
     print("受光照：", note, "|", texfiles, "|", sets)
     assert lit is True and "MI_Box" in note and "（受光照）" in note, note
-    assert "BaseColorMap=box_0_raw.png" in sets, "受光照材质用原色贴图，不用烘过的"
+    assert "BaseColorMap=box_0_rawbgr.png" in sets, "受光照材质用原色贴图（默认红蓝对调的那份），不用烘过的"
     assert "Normal=FlatNormal" in sets, "原材质的法线图换成平的，免得印出箱子的花纹"
     assert shadow == "true" and "投影子" in note
 
@@ -160,10 +164,13 @@ def test_unlit_and_skip_and_old_import():
     note, lit, texfiles, sets, shadow, tried = run_build('{ HDMaterial = "unlit" }', d)
     assert lit is False and "Widget3DPassThrough" in note
     assert "_raw" not in sets and "SlateUI=box_0.png" in sets, sets
+    note, lit, texfiles, sets, *_ = run_build("{ HDLitSwapRB = false }", d)
+    assert "BaseColorMap=box_0_raw.png" in sets, sets
     note, lit, *_ = run_build("{ HDMaterialSkip = 1 }", d)
     assert "MI_Barrel" in note and "Tex_A" in note, note
     # 旧导入没有 _raw.png：受光照也照样用烘过的那张，不报错
     (tmp / "u" / "box_0_raw.png").unlink()
+    (tmp / "u" / "box_0_rawbgr.png").unlink()
     note, lit, texfiles, sets, *_ = run_build("{}", d)
     assert lit is True and "BaseColorMap=box_0.png" in sets, sets
     # 不要影子
@@ -187,7 +194,34 @@ return note, lit, table.concat(SET, ",")
     assert lit is False and "Widget3DPassThrough" in note and "SlateUI=box_0.png" in sets, (note, sets)
 
 
+def test_prefers_flatten_and_skips_environment():
+    L = new_lua()
+    L.execute(FAKE_ENGINE)
+    names = L.execute('''
+U = require("util")
+local function tarray(items) return setmetatable({ GetArrayNum = function() return #items end }, { __index = function(_, i) return items[i] end }) end
+local function tp(n, t) return { ParameterInfo = { Name = { ToString = function() return n end } }, ParameterValue = { IsValid = function() return true end, GetName = function() return t end } } end
+local function mat(path) return { IsValid = function() return true end, MaterialDomain = 0, BlendMode = 0, ShadingModel = 1, GetFullName = function() return "Material " .. path end } end
+local function mic(path, base, params)
+  return { IsValid = function() return true end, GetFullName = function() return "MaterialInstanceConstant " .. path end,
+    GetBaseMaterial = function() return base end, TextureParameterValues = tarray(params) }
+end
+MICS = {
+  mic("/Game/Env/MI_MossyBuddha_Statue_001.MI_MossyBuddha_Statue_001", mat("/Game/Master/MA_Environment.MA_Environment"), { tp("Albedo", "T_Buddha_D") }),
+  mic("/Game/Maps/HLOD/FlattenMaterial_1.FlattenMaterial_1", mat("/Engine/EngineMaterials/BaseFlattenMaterial.BaseFlattenMaterial"),
+      { tp("BaseColorTexture", "T_Flat_D"), tp("NormalTexture", "T_Flat_N") }),
+}
+local out = {}
+for _, c in ipairs(require("hdmesh").scanMIC()) do out[#out + 1] = c.path:match("([^/.]+)$") end
+return table.concat(out, ",")
+''')
+    print("候选顺序：", names)
+    assert names.split(",")[0] == "FlattenMaterial_1", names
+    assert names.split(",")[-1].startswith("MI_MossyBuddha"), names
+
+
 if __name__ == "__main__":
+    test_prefers_flatten_and_skips_environment()
     test_raw_texture_saved()
     test_scan_mic_order()
     test_build_lit_uses_raw_and_shadow()

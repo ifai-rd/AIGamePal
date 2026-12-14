@@ -20,7 +20,7 @@ return {
     IdleStyle = "perch",        -- perch（站久了落到你肩上歇着）/ orbit（一直绕着你飞）
     PerchDelay = 7,             -- 站多久落肩（秒）
     -- 落地走路（只对导入的高清模型）：你在地上走或站着时，它落到你身边地上跟着走；一跑、一跳、一打架就起飞
-    GroundWalk = true,
+    GroundWalk = false,         -- 12-14 实机：落到了地面以下看不见，先默认关；查清后再开（日志里有“落地走路检查”）
     GroundSide = 70,            -- 走在你右边多远（厘米；跟随模式是左肩时在左边）
     GroundBack = 25,            -- 比你靠后多少
     GroundMaxSpeed = 420,       -- 你移动快过这个（厘米/秒，大约是跑起来）它就飞
@@ -148,6 +148,7 @@ return {
                                 -- unlit＝强制不受光照（明暗是导入时烘进贴图的）；也可以填材质路径，配合 HDMaterialParam
     HDMaterialSkip = 0,         -- auto 找到的候选材质跳过前几个（实机上第一个效果不好时，改成 1、2 试下一个）
     HDGuessParams = false,      -- 按常见参数名猜游戏母材质（12-12 实机猜中 BasePBR 却整只纯白，默认不猜）
+    HDLitSwapRB = true,         -- 受光照材质用红蓝对调的原色贴图（12-14 实机 HLOD 材质蓝色显示成橙色）；颜色反了就改 false
     HDCastShadow = true,        -- 高清模型投影子（和场景在同一个世界里的关键）
     HDLightScaleLit = 0,        -- 用上受光照材质时自带点光的倍数（0＝不要，交给场景的光）
     -- 颜色（0~1）。陪伴程序换角色时会通过指令覆盖。
