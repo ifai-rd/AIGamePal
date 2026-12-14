@@ -133,7 +133,42 @@ return path, anims.flyfast, n, none == nil, cfg.PetAsset, first, cfg.PetYaw, yaw
     assert same, "没变就不重新生成"
 
 
+def test_skin_texture_on_pet():
+    """包里不带材质：模型挂上后，每个材质槽贴导入模型那张调好色的贴图（不受光照材质）。"""
+    L = new_lua()
+    L.execute(FAKE)
+    res = L.execute(r'''
+local TEX = { name = "tex", IsValid = function() return true end }
+local RL = { IsValid = function() return true end,
+  ImportFileAsTexture2D = function(self, w, path) IMPORTED = path; return TEX end }
+local PARENT = { name = "w3d", IsValid = function() return true end }
+local oldFind = StaticFindObject
+StaticFindObject = function(p)
+  if p:find("KismetRenderingLibrary") then return RL end
+  return oldFind(p)
+end
+ASSETS["/Engine/EngineMaterials/Widget3DPassThrough.Widget3DPassThrough"] = PARENT
+local SET = {}
+COMP.GetNumMaterials = function() return 2 end
+COMP.CreateDynamicMaterialInstance = function(self, i, parent)
+  local mid = { IsValid = function() return true end }
+  mid.SetTextureParameterValue = function(self, p, tx) SET[#SET + 1] = i .. ":" .. tostring(p) .. ":" .. tx.name; mid.t = tx end
+  mid.K2_GetTextureParameterValue = function() return mid.t end
+  return mid
+end
+FAKEBODY.skin = { hd = "big_fat_fish.spm", dir = "/r/skins/" }
+FAKEBODY.world = "w"
+local pet, note = require("uepet").build(FAKEBODY, CFG)
+return note, IMPORTED, table.concat(SET, ",")
+''')
+    note, imported, sets = res
+    assert imported == "/r/skins/big_fat_fish_0.png", imported
+    assert sets == "0:SlateUI:tex,1:SlateUI:tex", sets
+    assert "材质 2 槽贴上 big_fat_fish_0.png" in note, note
+
+
 if __name__ == "__main__":
+    test_skin_texture_on_pet()
     test_short_name_and_live_setting()
     test_state_and_fallback()
     test_build_and_update_only_on_change()

@@ -369,6 +369,34 @@ M.PROBE_SCALAR = { "Roughness", "RoughnessMult", "RoughnessScale", "Metallic", "
     "RimIntensity", "SubsurfaceIntensity" }
 M.PROBE_VECTOR = { "BaseColorTint", "Tint", "Color", "BaseColor", "Emissive", "EmissiveColor", "RimColor", "FresnelColor" }
 
+-- 给别的组件（比如虚幻打包的骨骼模型）贴上导入模型那张烘好调好色的贴图，用不受光照材质。
+-- 贴图名按 export_hd 的规则：<spm 文件名去掉 .spm>_<序号>.png，这里取第 0 张。成功返回 动态材质, 说明
+function M.skinMaterial(comp, index, skin, world, cfg)
+    if not (skin and skin.hd and skin.dir) then return nil, "没有导入的贴图" end
+    local file = skin.hd:gsub("%.spm$", "") .. "_0.png"
+    if not safeFile(file) then return nil, "贴图名不对" end
+    M.skinTexCache = M.skinTexCache or {}
+    local tex = M.skinTexCache[skin.dir .. file]
+    if not U.valid(tex) then
+        local rl = U.find("/Script/Engine.Default__KismetRenderingLibrary")
+        if not rl then return nil, "没有 KismetRenderingLibrary" end
+        local okt, t = pcall(function() return rl:ImportFileAsTexture2D(world, skin.dir .. file) end)
+        if not (okt and U.valid(t)) then return nil, "读不了贴图 " .. file end
+        tex = t
+        if U.field(tex, "SRGB") == false and (cfg.HDTextureSRGB == nil or cfg.HDTextureSRGB == true) then
+            pcall(function() tex.SRGB = true end)
+            U.ok(tex, "UpdateResource")
+        end
+        M.skinTexCache[skin.dir .. file] = tex
+    end
+    for _, m in ipairs(M.UNLIT) do
+        local parent = U.load(m[1])
+        local mid = parent and tryParent(comp, index, parent, { m[2] }, tex)
+        if mid then return mid, file .. " + " .. (m[1]:match("([^/%.]+)$") or m[1]) end
+    end
+    return nil, "没有能贴图的材质"
+end
+
 function M.describe(mid)
     local tex, sc, vec = {}, {}, {}
     for _, n in ipairs(M.PROBE_TEX) do

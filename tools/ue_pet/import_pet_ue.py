@@ -13,6 +13,10 @@ import sys
 import unreal
 
 fbx, name = sys.argv[1].replace("\\", "/"), sys.argv[2]
+# 默认不在包里放自己的材质和贴图：12-14 实机，带自建材质的包整个加载不了；别人做的影之刃零模型 mod 都只引用游戏
+# 已有的材质。模型的材质槽留引擎默认材质，游戏里由 mod 换成导入模型那张调好色的贴图（uepet.lua，PetMaterial = "skin"）。
+# 加 --with-material 才建 M_<Name>（受光照，留作以后试）。
+WITH_MAT = "--with-material" in sys.argv[3:]
 dest = f"/Game/AIGamePal/{name}"
 eal = unreal.EditorAssetLibrary
 tools = unreal.AssetToolsHelpers.get_asset_tools()
@@ -52,8 +56,8 @@ setp(opt, "import_as_skeletal", True)
 setp(opt, "mesh_type_to_import", unreal.FBXImportType.FBXIT_SKELETAL_MESH)
 setp(opt, "import_animations", True)
 setp(opt, "create_physics_asset", False)
-setp(opt, "import_materials", True)
-setp(opt, "import_textures", True)
+setp(opt, "import_materials", WITH_MAT)
+setp(opt, "import_textures", WITH_MAT)
 sk = opt.get_editor_property("skeletal_mesh_import_data")
 setp(sk, "import_morph_targets", False)
 setp(sk, "convert_scene", True)
@@ -97,38 +101,47 @@ for path in assets_of("AnimSequence"):
         eal.rename_asset(path, new)
     anims[take] = new
 
-# 受光照材质
-textures = assets_of("Texture2D")
-mat = tools.create_asset(f"M_{name}", dest, unreal.Material, unreal.MaterialFactoryNew())
-tint = mel.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -600, 120)
-tint.set_editor_property("parameter_name", "Tint")
-tint.set_editor_property("default_value", unreal.LinearColor(1, 1, 1, 1))
-mul = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -250, 0)
-if textures:
-    tex = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSampleParameter2D, -600, -100)
-    tex.set_editor_property("parameter_name", "BaseColorTex")
-    tex.set_editor_property("texture", unreal.load_asset(textures[0]))
-    mel.connect_material_expressions(tex, "RGB", mul, "A")
-else:
-    vc = mel.create_material_expression(mat, unreal.MaterialExpressionVertexColor, -600, -100)
-    mel.connect_material_expressions(vc, "", mul, "A")
-mel.connect_material_expressions(tint, "", mul, "B")
-mel.connect_material_property(mul, "", unreal.MaterialProperty.MP_BASE_COLOR)
-rough = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -400, 250)
-rough.set_editor_property("parameter_name", "Roughness")
-rough.set_editor_property("default_value", 0.75)
-mel.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
-spec = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -400, 350)
-spec.set_editor_property("parameter_name", "Specular")
-spec.set_editor_property("default_value", 0.3)
-mel.connect_material_property(spec, "", unreal.MaterialProperty.MP_SPECULAR)
-mat.set_editor_property("used_with_skeletal_mesh", True)
-mel.recompile_material(mat)
+textures = []
+if WITH_MAT:
+    # 受光照材质
+    textures = assets_of("Texture2D")
+    mat = tools.create_asset(f"M_{name}", dest, unreal.Material, unreal.MaterialFactoryNew())
+    tint = mel.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -600, 120)
+    tint.set_editor_property("parameter_name", "Tint")
+    tint.set_editor_property("default_value", unreal.LinearColor(1, 1, 1, 1))
+    mul = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -250, 0)
+    if textures:
+        tex = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSampleParameter2D, -600, -100)
+        tex.set_editor_property("parameter_name", "BaseColorTex")
+        tex.set_editor_property("texture", unreal.load_asset(textures[0]))
+        mel.connect_material_expressions(tex, "RGB", mul, "A")
+    else:
+        vc = mel.create_material_expression(mat, unreal.MaterialExpressionVertexColor, -600, -100)
+        mel.connect_material_expressions(vc, "", mul, "A")
+    mel.connect_material_expressions(tint, "", mul, "B")
+    mel.connect_material_property(mul, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    rough = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -400, 250)
+    rough.set_editor_property("parameter_name", "Roughness")
+    rough.set_editor_property("default_value", 0.75)
+    mel.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    spec = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -400, 350)
+    spec.set_editor_property("parameter_name", "Specular")
+    spec.set_editor_property("default_value", 0.3)
+    mel.connect_material_property(spec, "", unreal.MaterialProperty.MP_SPECULAR)
+    mat.set_editor_property("used_with_skeletal_mesh", True)
+    mel.recompile_material(mat)
 
-mats = mesh.get_editor_property("materials")
-for m in mats:
-    m.set_editor_property("material_interface", mat)
-mesh.set_editor_property("materials", mats)
+    mats = mesh.get_editor_property("materials")
+    for m in mats:
+        m.set_editor_property("material_interface", mat)
+    mesh.set_editor_property("materials", mats)
+else:
+    # 材质槽全部换成引擎默认材质（游戏里一定有）
+    default = unreal.load_asset("/Engine/EngineMaterials/WorldGridMaterial")
+    mats = mesh.get_editor_property("materials")
+    for m in mats:
+        m.set_editor_property("material_interface", default)
+    mesh.set_editor_property("materials", mats)
 eal.save_directory(dest)
 
 print(f"OK {dest}/SK_{name} 动作 {len(anims)} 段 贴图 {len(textures)} 张")

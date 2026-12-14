@@ -81,9 +81,17 @@ function M.diagnose(path)
         "已在内存 " .. try(StaticFindObject, path),
         "按包名加载 " .. try(LoadAsset, pkg),
         "完整路径再加载 " .. try(LoadAsset, path),
+    }
+    -- 同一个包里别的资源（骨架、一段动作）：它们能加载而模型不能，说明包挂上了，是模型引用的东西（材质、贴图）在游戏里找不到
+    local dir, n = path:match("^(.*)/SK_([%w_]+)%.")
+    if dir then
+        out[#out + 1] = "骨架 " .. try(LoadAsset, ("%s/SK_%s_Skeleton.SK_%s_Skeleton"):format(dir, n, n))
+        out[#out + 1] = "动作 " .. try(LoadAsset, dir .. "/A_idle.A_idle")
+    end
+    for _, s in ipairs({
         -- 引擎自带的小资源：这个能加载说明 LoadAsset 是好的，问题在我们的包没挂上或版本不对
         "引擎自带资源 " .. try(LoadAsset, "/Engine/EngineMeshes/Sphere.Sphere"),
-    }
+    }) do out[#out + 1] = s end
     local s = "；诊断：" .. table.concat(out, "，")
     U.log("虚幻模型加载诊断 " .. path .. s)
     return s
@@ -104,6 +112,19 @@ function M.build(body, cfg)
     end
     U.ok(comp, "SetCollisionEnabled", 0)
     U.ok(comp, "SetCastShadow", cfg.PetCastShadow ~= false)
+    -- 材质：默认（PetMaterial = "skin"）贴导入模型那张调好色的贴图，用游戏里一定有的不受光照材质。
+    -- 包里不放自己的材质：新材质要带着色器，和游戏定制的引擎对不上就整个包加载失败（12-14 调研：别人的模型 mod 都复用游戏已有的材质）
+    local matNote = "包里自带材质"
+    if cfg.PetMaterial ~= "asset" then
+        local nm = U.call(comp, "GetNumMaterials")
+        local n = tonumber(nm) or 1
+        local okn, bad, why = 0, 0, nil
+        for i = 0, math.max(0, n - 1) do
+            local mid, w = require("hdmesh").skinMaterial(comp, i, body.skin, body.world, cfg)
+            if mid then okn = okn + 1; why = w else bad = bad + 1; why = w end
+        end
+        matNote = ("材质 %d 槽贴上 %s"):format(okn, tostring(why)) .. (bad > 0 and ("，%d 槽没贴上"):format(bad) or "")
+    end
     U.ok(comp, "SetAnimationMode", 1)   -- 1 = 直接放动作资源（不用动画蓝图）
     local s = cfg.PetScale or 1
     local foot = cfg.PetFootOffset or 20
@@ -125,7 +146,7 @@ function M.build(body, cfg)
     end
     table.sort(names)
     table.sort(missing)
-    local note = "动作 " .. (#names > 0 and table.concat(names, " ") or "无")
+    local note = matNote .. "；动作 " .. (#names > 0 and table.concat(names, " ") or "无")
     if #missing > 0 then note = note .. "，加载不了的动作 " .. table.concat(missing, " ") end
     return { comp = comp, anims = anims, foot = foot, cur = nil, oneShotUntil = nil }, note
 end

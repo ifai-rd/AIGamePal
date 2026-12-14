@@ -8,7 +8,9 @@ param(
   [Parameter(Mandatory=$true)][string]$Name,
   [string]$Work = "D:\AI\ue",
   # 包文件名（不带扩展名）。默认 zzz_AIGamePal_<Name>_P；有的游戏只挂特定名字的包时可以改，比如 pakchunk99-Windows_P
-  [string]$ContainerName = ""
+  [string]$ContainerName = "",
+  # 在包里建自己的受光照材质（默认不建：自建材质的包在游戏里整个加载不了，见 import_pet_ue.py）
+  [switch]$WithMaterial
 )
 $ErrorActionPreference = "Stop"
 if ($Name -notmatch '^[A-Za-z][A-Za-z0-9_]*$') { throw "Name 只能用英文字母、数字、下划线" }
@@ -33,7 +35,7 @@ function Log([string]$pattern) { process { $_ | Out-File $log -Append -Encoding 
 # 上次半路失败留下的旧资源（空骨骼的动作）会让虚幻删目录时报错，先直接删文件
 Remove-Item -Recurse -Force (Join-Path $proj (Join-Path "Content\AIGamePal" $Name)) -ErrorAction SilentlyContinue
 Write-Host "1/3 导入 fbx、建材质……"
-& $cmd $uproject -run=pythonscript "-script=`"$py`" `"$fbxArg`" $Name" -AllowStdOutLogVerbosity -unattended -nosplash -stdout 2>&1 | Log "OK /Game|PetAsset|PetAnims|Error|导入失败|认不出"
+& $cmd $uproject -run=pythonscript "-script=`"$py`" `"$fbxArg`" $Name$(if ($WithMaterial) { ' --with-material' })" -AllowStdOutLogVerbosity -unattended -nosplash -stdout 2>&1 | Log "OK /Game|PetAsset|PetAnims|Error|导入失败|认不出"
 if (-not (Select-String -Path $log -Pattern "OK /Game/AIGamePal/$Name/" -Quiet)) { throw "导入没成功（日志里没有 OK 行），先别烹饪，详见 $log" }
 Write-Host "2/3 烹饪（第一次要编译着色器，可能要十几分钟）……"
 & $cmd $uproject -run=Cook -TargetPlatform=Windows "-CookDir=$(($proj -replace '\\','/'))/Content/AIGamePal/$Name" -NoDefaultMaps -NoGameAlwaysCook -unattended -nullrhi -nosplash -stdout 2>&1 | Log "Success|Error|LogCook: Display: Cook"
