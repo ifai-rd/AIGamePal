@@ -16,14 +16,16 @@ log = logging.getLogger("spiritpal.speaker")
 SPLIT_AT = re.compile(r"[，,、；;：:]")
 
 
-def split_for_speed(text: str, min_len: int = 14, min_part: int = 5) -> list[str]:
-    """长句在逗号处切成两三段（合成慢的声音先念前半句，开口更快）。短句、没有逗号的不切；切出来太短的段并回去。"""
+def split_for_speed(text: str, min_len: int = 14, min_part: int = 5, first_min: int = 3) -> list[str]:
+    """长句在逗号处切成两三段（合成慢的声音先念前半句，开口更快）。短句、没有逗号的不切；切出来太短的段并回去。
+    第一段可以更短（“听好了，”这种 4 个字的也单独先念，1 秒多就能开口）。"""
     if len(text) < min_len:
         return [text]
     parts, start = [], 0
     for m in SPLIT_AT.finditer(text):
         end = m.end()
-        if end - start >= min_part and len(text) - end >= min_part:
+        need = first_min if not parts else min_part
+        if end - start >= need and len(text) - end >= min_part:
             parts.append(text[start:end])
             start = end
     parts.append(text[start:])
