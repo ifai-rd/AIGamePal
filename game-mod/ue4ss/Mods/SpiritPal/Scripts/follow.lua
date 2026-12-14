@@ -52,6 +52,8 @@ function Follow.new(cfg)
     self.idleTime = 0
     self.idleBlend = 0
     self.perchBlend = 0              -- 0..1 落在肩上歇着
+    self.walkBlend = 0               -- 0..1 落地走路
+    self.stepPhase = 0               -- 走路的步子相位（弧度）
     self.faceYaw = nil               -- 玩家最后移动的方向（站着时就当作他面朝的方向）
     self.flapPhase = 0
     self.excite = 0                  -- 0..1，说话/情绪时拉高
@@ -200,9 +202,10 @@ function Follow:anchor(input)
         local ix = cx + fx * ox + rx * oy
         local iy = cy + fy * ox + ry * oy
         local iz = az + 25 * sin(a * 1.5)
-        ax = lerp(ax, ix, self.idleBlend)
-        ay = lerp(ay, iy, self.idleBlend)
-        az = lerp(az, iz, self.idleBlend)
+        local ib = self.idleBlend * (1 - self.walkBlend)
+        ax = lerp(ax, ix, ib)
+        ay = lerp(ay, iy, ib)
+        az = lerp(az, iz, ib)
     end
 
     -- 站得更久：落到玩家肩上歇着（跟着玩家朝向，不随镜头转动绕圈）
@@ -217,6 +220,21 @@ function Follow:anchor(input)
         local py = p.Y + pry * ps - pfy * (c.PerchBack or 4)
         local pz = p.Z + (c.PerchHeight or 62)
         ax, ay, az = lerp(ax, px, pb), lerp(ay, py, pb), lerp(az, pz, pb)
+    end
+
+    -- 落地走路：在角色身边稍后一点的地上，跟着角色走（脚踩地面：地面高度 + 模型脚底到中心的距离）
+    local wb = self.walkBlend
+    if wb > 0.001 and input.playerFootZ then
+        local fy2 = rad(self.faceYaw or input.camYaw or 0)
+        local wfx, wfy = cos(fy2), sin(fy2)
+        local wrx, wry = -sin(fy2), cos(fy2)
+        local gs = c.GroundSide or 70
+        if self.mode == "shoulder_left" then gs = -gs end
+        local gb = c.GroundBack or 25
+        local gx = p.X + wrx * gs - wfx * gb + v.X * c.LeadSeconds
+        local gy = p.Y + wry * gs - wfy * gb + v.Y * c.LeadSeconds
+        local gz = (type(input.groundZ) == "number" and input.groundZ or input.playerFootZ) + (input.footOffset or 21)
+        ax, ay, az = lerp(ax, gx, wb), lerp(ay, gy, wb), lerp(az, gz, wb)
     end
     return { X = ax, Y = ay, Z = az }
 end
@@ -240,8 +258,25 @@ function Follow:step(dt, input)
     self.idleBlend = self.idleBlend + (wantIdle - self.idleBlend) * min(1, dt * 1.2)
     -- 记下玩家移动方向；站着时玩家一般面朝最后走的方向
     if speed > 60 then self.faceYaw = math.deg(math.atan(v.Y, v.X)) end
-    -- 落肩：站够 PerchDelay 秒才落；一动就立刻起飞（起飞比落下快）
-    local perchOn = (c.IdleStyle or "perch") == "perch"
+    -- 落地走路：角色在地上走或站着、不在战斗时，落到身边地上跟着走；一跑、一跳、一打架就起飞。
+    -- 脚下是空的、和角色脚底差太多（台阶太高、悬崖）、离得太远要追，也先飞着
+    local wantWalk = 0
+    if input.canWalk and input.playerFootZ then
+        local airborne = abs(v.Z or 0) > (c.GroundAirSpeed or 80)
+        local gz = input.groundZ
+        local groundOk = gz ~= false and (type(gz) ~= "number" or abs(gz - input.playerFootZ) < (c.GroundMaxStep or 70))
+        local far = false
+        if self.pos and input.player then
+            far = len3(self.pos.X - input.player.X, self.pos.Y - input.player.Y, 0) > (c.GroundCatchUp or 450)
+        end
+        if not input.combat and not airborne and groundOk and not far and speed < (c.GroundMaxSpeed or 420) then wantWalk = 1 end
+    end
+    local wrate = wantWalk > self.walkBlend and (c.GroundLandRate or 1.6) or (c.GroundTakeoffRate or 5)
+    self.walkBlend = self.walkBlend + (wantWalk - self.walkBlend) * min(1, dt * wrate)
+    if self.walkBlend < 1e-3 then self.walkBlend = 0 end
+
+    -- 落肩：站够 PerchDelay 秒才落；一动就立刻起飞（起飞比落下快）。能下地走路时就在地上待着，不落肩
+    local perchOn = (c.IdleStyle or "perch") == "perch" and wantWalk == 0 and self.walkBlend < 0.5
     local wantPerch = (perchOn and self.idleTime > (c.PerchDelay or 7) and not input.talking) and 1 or 0
     local prate = wantPerch > self.perchBlend and 1.0 or 6.0
     self.perchBlend = self.perchBlend + (wantPerch - self.perchBlend) * min(1, dt * prate)
@@ -312,10 +347,11 @@ function Follow:step(dt, input)
 
     -- 悬浮起伏 + 情绪跳跃
     local bob = sin(self.t * 2 * pi * c.BobHz) * c.BobAmplitude * (1 + self.excite * 0.5) * (1 - 0.85 * self.perchBlend)
+        * (1 - self.walkBlend)
     local hopZ = 0
     if self.hop > 0 then
         local k = 1 - self.hop / 0.45
-        hopZ = sin(k * pi) * 28
+        hopZ = sin(k * pi) * 28 * (1 - 0.6 * self.walkBlend)
         self.hop = max(0, self.hop - dt)
     end
 
@@ -347,7 +383,7 @@ function Follow:step(dt, input)
     local ax, ay = (vel.X - prevVX) / max(dt, 1e-3), (vel.Y - prevVY) / max(dt, 1e-3)
     local fwdSpeed = vel.X * fwdx + vel.Y * fwdy
     local latAcc = ax * rgtx + ay * rgty
-    local wantPitch = clamp(-fwdSpeed * 0.025, -c.MaxLean, c.MaxLean)
+    local wantPitch = clamp(-fwdSpeed * 0.025, -c.MaxLean, c.MaxLean) * (1 - 0.75 * self.walkBlend)   -- 走路不前倾
     local wantRoll = clamp(latAcc * 0.004, -c.MaxLean, c.MaxLean)
     self.pitch = self.pitch + (wantPitch - self.pitch) * min(1, dt * 6)
     self.roll = self.roll + (wantRoll - self.roll) * min(1, dt * 6)
@@ -382,7 +418,7 @@ function Follow:step(dt, input)
     local warped = ph + gp.down * sin(ph)
     local wing = gp.raise + sin(warped) * amp
     -- 落肩：翅膀收拢，偶尔轻轻抖一下
-    local pbw = self.perchBlend
+    local pbw = max(self.perchBlend, self.walkBlend)   -- 落肩、在地上走：翅膀都收着
     if pbw > 0.001 then
         local twitch = (sin(self.t * 0.9) > 0.985) and sin(self.t * 40) * 12 or 0
         -- 实玩：落在肩上时翅膀一动不动，直愣愣的。收拢后也慢慢轻扇（约 0.7 次/秒，幅度 PerchFlutter 度）
@@ -397,8 +433,10 @@ function Follow:step(dt, input)
     self.lastWing = wing
 
     -- 每扇一下身体被托起一点（下拍时）；奔跑时一窜一窜往前
-    local liftZ = gp.lift * max(0, sin(warped)) * (1 - self.perchBlend)
-    local surge = gp.surge * sin(ph)
+    local liftZ = gp.lift * max(0, sin(warped)) * (1 - pbw)
+    -- 走路的步子：按自己的水平速度推进，步长 GroundStride 厘米（一步走半个相位）
+    self.stepPhase = (self.stepPhase + dt * myspeed / max(5, c.GroundStride or 22) * pi) % (2 * pi)
+    local surge = gp.surge * sin(ph) * (1 - self.walkBlend)
     local sfx, sfy = 0, 0
     if myspeed > 1 then sfx, sfy = vel.X / myspeed * surge, vel.Y / myspeed * surge end
     -- 呼吸式缩放 + 说话时的“嘴巴”节奏（身体轻微挤压）
@@ -421,6 +459,7 @@ function Follow:step(dt, input)
         scaleMul = (1 - (1 - (c.CombatScale or 1)) * cb) * self.sizeMul,
         combat = cb, gait = gname, tooClose = self.tooClose,
         teleported = self.teleported, speed = myspeed, idle = self.idleBlend, perch = self.perchBlend,
+        walk = self.walkBlend, step = self.stepPhase,
     }
 end
 

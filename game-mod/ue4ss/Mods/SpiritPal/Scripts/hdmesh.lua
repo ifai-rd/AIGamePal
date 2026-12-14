@@ -77,6 +77,132 @@ function M.scanLit()
     return out
 end
 
+-- 烘明暗前的原色贴图：x_0.png → x_0_raw.png（和 companion/spiritpal/skins.py 的 raw_texture_name 相同）
+function M.rawName(file)
+    if type(file) ~= "string" then return nil end
+    local stem, ext = file:match("^(.*)%.([^.]+)$")
+    if stem then return stem .. "_raw." .. ext end
+    return file .. "_raw"
+end
+
+-- 参数名像“底色贴图”的（不分大小写）
+M.BASE_WORDS = { "basecolor", "base color", "base_color", "albedo", "diffuse", "maintex", "colortex", "colormap", "bc" }
+-- 游戏里现成贴图的名字结尾像底色图的（T_Xxx_D、_BC、_Albedo、_BaseColor……）
+M.BASE_TEX_SUFFIX = { "_d", "_bc", "_b", "_albedo", "_basecolor", "_diffuse", "_diff", "_col", "_color", "_c" }
+-- 其它贴图参数：换成中性的引擎贴图，免得原材质的法线、自发光图按我们的贴图坐标印在宠物身上
+M.NEUTRAL = {
+    { words = { "normal", "nrm", "_n" }, tex = "/Engine/EngineMaterials/FlatNormal.FlatNormal" },
+    { words = { "emissive", "emit", "glow" }, tex = "/Engine/EngineResources/Black.Black" },
+}
+
+local function looksBase(param, texName)
+    local p = lower(param)
+    for _, w in ipairs(M.BASE_WORDS) do
+        if p == w or p:find(w, 1, true) and w ~= "bc" then return true end
+    end
+    if p == "bc" or p:match("^bc[_ ]") or p:match("[_ ]bc$") then return true end
+    local t = lower(texName)
+    for _, suf in ipairs(M.BASE_TEX_SUFFIX) do
+        if #t > #suf and t:sub(-#suf) == suf and (p:find("color", 1, true) or p:find("tex", 1, true) or p == "") then return true end
+    end
+    return false
+end
+
+-- 读材质实例自己记着的贴图参数（名字是材质里真有的，比按常见名字瞎猜准）：返回 { {name=, tex=物体, texName=} }
+function M.micTextures(mic)
+    local out = {}
+    local arr = U.field(mic, "TextureParameterValues")
+    if arr == nil then return out end
+    local n = 0
+    local okn, num = pcall(function() return arr:GetArrayNum() end)
+    if okn and tonumber(num) then n = tonumber(num) elseif type(arr) == "table" then n = #arr end
+    for i = 1, math.min(n, 24) do
+        local e = U.field(arr, i)
+        if e ~= nil then
+            local info = U.field(e, "ParameterInfo")
+            local name = U.str(info and U.field(info, "Name"))
+            local tex = U.field(e, "ParameterValue")
+            if name and name ~= "" then
+                local tn = U.valid(tex) and (U.str(U.call(tex, "GetName")) or "") or ""
+                out[#out + 1] = { name = name, tex = tex, texName = tn }
+            end
+        end
+    end
+    return out
+end
+
+-- 在游戏已加载的“材质实例”里找能贴底色图的受光照材质：材质实例记着自己用的每张贴图的参数名，
+-- 有一张底色图（T_Xxx_D 之类）挂在某个参数上，说明这个参数真的决定颜色（12-12 的 BasePBR 是按名字猜的，猜错了整只纯白）。
+-- 其它贴图越少越好（法线、ORM 之类会按我们的贴图坐标印出怪纹理）。
+function M.scanMIC()
+    if M._mics then return M._mics end
+    local out = {}
+    M._mics = out
+    if type(FindAllOf) ~= "function" then return out end
+    local ok, all = pcall(FindAllOf, "MaterialInstanceConstant")
+    if not ok or type(all) ~= "table" then return out end
+    local scored = {}
+    for i, mic in ipairs(all) do
+        if i > (M.MAX_SCAN_MIC or 1500) then break end
+        if U.valid(mic) then
+            local path = U.str(U.call(mic, "GetFullName")) or ""
+            local base = U.call(mic, "GetBaseMaterial")
+            if not U.valid(base) then   -- 没有这个函数就顺着 Parent 往上找
+                base = mic
+                for _ = 1, 8 do
+                    local p = U.field(base, "Parent")
+                    if not U.valid(p) then break end
+                    base = p
+                end
+            end
+            local bpath = U.valid(base) and (U.str(U.call(base, "GetFullName")) or "") or ""
+            local domain = tonumber(U.field(base, "MaterialDomain")) or 0
+            local blend = tonumber(U.field(base, "BlendMode")) or 0
+            local shading = tonumber(U.field(base, "ShadingModel"))
+            if path:find("/Game/", 1, true) and not skipName(path) and not skipName(bpath)
+                and domain == 0 and (blend == 0 or blend == 1) and (shading == nil or shading == 1) then
+                local texs = M.micTextures(mic)
+                local param, others = nil, 0
+                for _, t in ipairs(texs) do
+                    if not param and looksBase(t.name, t.texName) then param = t.name else others = others + 1 end
+                end
+                if param then
+                    local n = lower(path .. bpath)
+                    local score = 10 - others * 2 + (blend == 0 and 1 or 0)
+                    for _, w in ipairs({ "prop", "master", "base", "standard", "simple", "common", "general", "opaque", "char", "npc" }) do
+                        if n:find(w, 1, true) then score = score + 1 end
+                    end
+                    local names = {}
+                    for _, t in ipairs(texs) do names[#names + 1] = t.name .. "=" .. (t.texName ~= "" and t.texName or "?") end
+                    scored[#scored + 1] = { m = mic, param = param, path = path, base = bpath, score = score,
+                        texs = texs, desc = table.concat(names, " ") }
+                end
+            end
+        end
+    end
+    table.sort(scored, function(a, b) if a.score ~= b.score then return a.score > b.score end return a.path < b.path end)
+    for i = 1, math.min(#scored, M.MAX_TRY) do out[#out + 1] = scored[i] end
+    return out
+end
+
+-- 把材质实例里底色以外的贴图换成中性的（平的法线、黑的自发光）
+local function neutralize(mid, cand)
+    for _, t in ipairs(cand.texs or {}) do
+        if t.name ~= cand.param then
+            local n = lower(t.name)
+            for _, rule in ipairs(M.NEUTRAL) do
+                local hit = false
+                for _, w in ipairs(rule.words) do if n:find(w, 1, true) then hit = true end end
+                if hit then
+                    local nt = U.load(rule.tex)
+                    if nt then U.ok(mid, "SetTextureParameterValue", FName(t.name), nt) end
+                    break
+                end
+            end
+        end
+    end
+end
+
 -- 试着把贴图挂到某个材质的某个参数上：成功返回动态材质
 local function tryParent(comp, index, parent, params, tex)
     local mid = U.call(comp, "CreateDynamicMaterialInstance", index, parent, FName("None"))
@@ -202,47 +328,68 @@ function M.describe(mid)
         .. "；颜色 " .. (#vec > 0 and table.concat(vec, " ") or "无")
 end
 
--- 给一段网格找一个能贴图的材质，返回 动态材质, 材质名, 是否受光照。找到的组合记下来，后面几段和下次生成直接用
-local function texturedMaterial(comp, index, tex, cfg)
+-- 给一段网格找一个能贴图的材质，返回 动态材质, 材质名, 是否受光照。找到的组合记下来，后面几段和下次生成直接用。
+-- texLit：给受光照材质用的原色贴图；texUnlit：给不受光照材质用的、烘过明暗的贴图
+local function texturedMaterial(comp, index, texLit, texUnlit, cfg)
+    texUnlit = texUnlit or texLit
+    texLit = texLit or texUnlit
     if cfg.HDMaterial == "unlit" then
         -- 手动切到不受光照的材质（对比颜色用）
         for _, m in ipairs(M.UNLIT) do
             local parent = U.load(m[1])
-            local mid = parent and tryParent(comp, index, parent, { m[2] }, tex)
+            local mid = parent and tryParent(comp, index, parent, { m[2] }, texUnlit)
             if mid then return mid, m[1], false end
         end
         return nil
     end
     if type(cfg.HDMaterial) == "string" and cfg.HDMaterial ~= "" and cfg.HDMaterial ~= "auto" then
-        local parent = U.load(cfg.HDMaterial)
-        local mid = parent and tryParent(comp, index, parent, { cfg.HDMaterialParam or "Texture" }, tex)
-        if mid then return mid, cfg.HDMaterial, cfg.HDMaterialLit ~= false end
+        local parent = U.load(cfg.HDMaterial) or U.find(cfg.HDMaterial)
+        local lit = cfg.HDMaterialLit ~= false
+        local mid = parent and tryParent(comp, index, parent, { cfg.HDMaterialParam or "Texture" }, lit and texLit or texUnlit)
+        if mid then return mid, cfg.HDMaterial, lit end
         return nil
     end
     if M.chosen then
-        local mid = tryParent(comp, index, M.chosen.parent, { M.chosen.param }, tex)
-        if mid then return mid, M.chosen.path, M.chosen.lit end
+        local mid = tryParent(comp, index, M.chosen.parent, { M.chosen.param }, M.chosen.lit and texLit or texUnlit)
+        if mid then
+            if M.chosen.cand then neutralize(mid, M.chosen.cand) end
+            return mid, M.chosen.path, M.chosen.lit
+        end
     end
-    local function remember(mid, parent, param, path, lit)
-        M.chosen = { parent = parent, param = param, path = path, lit = lit }
+    local function remember(mid, parent, param, path, lit, cand)
+        M.chosen = { parent = parent, param = param, path = path, lit = lit, cand = cand }
         return mid, path, lit
     end
     if cfg.HDPreferLit ~= false then
         for _, m in ipairs(M.LIT) do
             local parent = U.load(m[1])
-            local mid = parent and tryParent(comp, index, parent, { m[2] }, tex)
+            local mid = parent and tryParent(comp, index, parent, { m[2] }, texLit)
             if mid then return remember(mid, parent, m[2], m[1], true) end
         end
         if cfg.HDScanGameMaterials ~= false then
-            for _, c in ipairs(M.scanLit()) do
-                local mid, p = tryParent(comp, index, c.m, M.BASE_PARAMS, tex)
-                if mid then return remember(mid, c.m, p, c.path .. "（" .. p .. "）", true) end
+            local skip = math.max(0, math.floor(tonumber(cfg.HDMaterialSkip) or 0))   -- 实机试下一个候选用
+            for _, c in ipairs(M.scanMIC()) do
+                local mid = tryParent(comp, index, c.m, { c.param }, texLit)
+                if mid then
+                    if skip > 0 then
+                        skip = skip - 1
+                    else
+                        neutralize(mid, c)
+                        return remember(mid, c.m, c.param, c.path .. "（" .. c.param .. "）", true, c)
+                    end
+                end
+            end
+            if cfg.HDGuessParams == true then   -- 按常见名字猜（12-12 猜中 BasePBR 却纯白，默认不猜）
+                for _, c in ipairs(M.scanLit()) do
+                    local mid, p = tryParent(comp, index, c.m, M.BASE_PARAMS, texLit)
+                    if mid then return remember(mid, c.m, p, c.path .. "（" .. p .. "）", true) end
+                end
             end
         end
     end
     for _, m in ipairs(M.UNLIT) do
         local parent = U.load(m[1])
-        local mid = parent and tryParent(comp, index, parent, { m[2] }, tex)
+        local mid = parent and tryParent(comp, index, parent, { m[2] }, texUnlit)
         if mid then return remember(mid, parent, m[2], m[1], false) end
     end
     return nil
@@ -261,7 +408,8 @@ function M.build(body, skin, world, cfg)
         local c, cerr = body:_addComponent("/Script/ProceduralMeshComponent.ProceduralMeshComponent")
         if c then
             U.ok(c, "SetCollisionEnabled", 0)
-            U.ok(c, "SetCastShadow", false)
+            -- 投影子：场景的光照下地上有它的影子，才像在同一个世界里（之前关着，看着像贴在画面上）
+            U.ok(c, "SetCastShadow", cfg.HDCastShadow ~= false)
         end
         return c, cerr
     end
@@ -304,8 +452,12 @@ function M.build(body, skin, world, cfg)
         end)
         if not ok then return "画网格出错：" .. tostring(e) end
         local tex = loadTex(sec.tex)
+        -- 原色贴图（导入时另存的 _raw.png）给受光照材质用；旧导入的没有，就用烘过的那张
+        local raw = tex and cfg.HDMaterial ~= "unlit" and io.open(skin.dir .. (M.rawName(sec.tex) or ""), "rb")
+        if raw then raw:close() end
+        local texRaw = raw and loadTex(M.rawName(sec.tex)) or nil
         local mid, name, lit = nil, nil, nil
-        if tex then mid, name, lit = texturedMaterial(c, idx, tex, cfg) end
+        if tex then mid, name, lit = texturedMaterial(c, idx, texRaw or tex, tex, cfg) end
         if mid and lit and not paramNote then
             local okd, d = pcall(M.describe, mid)   -- 先记下母材质原来的参数，再改
             paramNote = okd and d or ("参数读不出：" .. tostring(d))
@@ -372,8 +524,10 @@ function M.build(body, skin, world, cfg)
         for _, pt in ipairs(parts) do names[#names + 1] = pt.role end
         note = note .. "，单独动的部件：" .. table.concat(names, " ")
     end
+    if cfg.HDCastShadow ~= false then note = note .. "，投影子" end
     if paramNote then note = note .. "。材质原来的" .. paramNote end
-    return comp, note, used ~= nil, parts
+    M.lastLit = usedLit
+    return comp, note, used ~= nil, parts, usedLit
 end
 
 return M

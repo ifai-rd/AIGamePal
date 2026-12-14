@@ -19,6 +19,19 @@ return {
     IdleOrbitPeriod = 9.0,
     IdleStyle = "perch",        -- perch（站久了落到你肩上歇着）/ orbit（一直绕着你飞）
     PerchDelay = 7,             -- 站多久落肩（秒）
+    -- 落地走路（只对导入的高清模型）：你在地上走或站着时，它落到你身边地上跟着走；一跑、一跳、一打架就起飞
+    GroundWalk = true,
+    GroundSide = 70,            -- 走在你右边多远（厘米；跟随模式是左肩时在左边）
+    GroundBack = 25,            -- 比你靠后多少
+    GroundMaxSpeed = 420,       -- 你移动快过这个（厘米/秒，大约是跑起来）它就飞
+    GroundMaxStep = 70,         -- 它脚下的地面和你脚底差太多（台阶太高、悬崖）就飞着
+    GroundCatchUp = 450,        -- 离你太远就先飞过来再落地
+    GroundFootOffset = 21,      -- 模型中心到脚底的距离（厘米，导入时默认模型高 42 厘米；脚陷进地里就调大，悬空就调小）
+    GroundStride = 22,          -- 步长（厘米，越小迈得越碎）
+    GroundBounce = 2.5,         -- 走路一颠一颠的高度
+    GroundWaddle = 6,           -- 走路左右晃的角度
+    GroundTrace = true,         -- 用射线找精灵脚下的地面（台阶、坡）；关掉就按你的脚底高度
+    GroundTraceEvery = 0.2,     -- 多久找一次地面（秒）
     PerchSide = 24,             -- 落肩点离角色中心的横向距离
     PerchHeight = 62,           -- 落肩点相对角色中心的高度
     PerchBack = 4,              -- 落肩点往身后退多少
@@ -119,6 +132,10 @@ return {
     HDParts = true,             -- 拆块动：模型在 Blender 里拆成头、手、翅膀、裙摆、尾巴等几块并命名的，每块单独摆动
     HDMaxParts = 6,             -- 最多几块单独动（多了每帧引擎调用变多；部件多时隔一帧动一半）
     HDPartAmp = 1.0,            -- 部件摆动幅度倍数
+    HDIdleActs = true,          -- 待机小动作：平静时每隔一阵做一个（伸懒腰、东张西望、转圈、蹦一下、甩尾巴、挥手、挠头、打瞌睡）
+    HDActMin = 9,               -- 两个小动作之间最少隔几秒
+    HDActMax = 20,              -- 最多隔几秒
+    -- HDActs = { "look", "hop" },  -- 只想要其中几个就取消注释，填动作代号
     HDWingFlap = 0.9,           -- 翅膀部件跟着扇翅角度扇多少
     HDRoughness = 0.85,         -- 受光照材质的粗糙度（越大越哑光、越不发白）
     HDSpecular = 0.2,
@@ -127,7 +144,12 @@ return {
     HDLightColor = { R = 255, G = 250, B = 240 },   -- 用高清模型时自带点光的颜色（白光，不把模型染橙）
     HDPreferLit = true,         -- 优先用受光照的材质（有明暗，不发白）；找不到才用不受光照的
     HDScanGameMaterials = true, -- 在游戏自己已加载的材质里找一个能贴底色贴图的受光照材质
-    HDMaterial = "unlit",       -- 贴图用的材质：unlit＝不受光照（默认；明暗在导入时已经烘进贴图）；auto＝试受光照的（12-12 实机：游戏母材质不吃贴图，整只纯白）；也可以填材质路径，配合 HDMaterialParam
+    HDMaterial = "auto",        -- 贴图用的材质：auto＝先在游戏的材质实例里找受光照、真用底色贴图的（找不到才不受光照）；
+                                -- unlit＝强制不受光照（明暗是导入时烘进贴图的）；也可以填材质路径，配合 HDMaterialParam
+    HDMaterialSkip = 0,         -- auto 找到的候选材质跳过前几个（实机上第一个效果不好时，改成 1、2 试下一个）
+    HDGuessParams = false,      -- 按常见参数名猜游戏母材质（12-12 实机猜中 BasePBR 却整只纯白，默认不猜）
+    HDCastShadow = true,        -- 高清模型投影子（和场景在同一个世界里的关键）
+    HDLightScaleLit = 0,        -- 用上受光照材质时自带点光的倍数（0＝不要，交给场景的光）
     -- 颜色（0~1）。陪伴程序换角色时会通过指令覆盖。
     BodyColor = { R = 1.00, G = 0.86, B = 0.55 },
     WingColor = { R = 0.55, G = 0.92, B = 1.00 },

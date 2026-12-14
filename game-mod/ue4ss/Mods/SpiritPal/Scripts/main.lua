@@ -47,6 +47,7 @@ local S = {
     enabled = cfg.Enabled ~= false,
     userHidden = false,
     follow = Follow.new(cfg),
+    ground = require("ground").new(cfg),
     body = Body.new(cfg, initialSkin),
     skinId = initialSkinId,
     pendingSkin = nil,
@@ -360,10 +361,17 @@ local function frame()
     dt = math.max(0.001, math.min(dt, 0.1))
     S.gameFps = S.gameFps and (S.gameFps + (1 / dt - S.gameFps) * 0.05) or 1 / dt
 
+    -- 落地走路（高清模型才走；小方块精灵一直飞）：玩家脚底高度 + 精灵脚下的地面，射线 5 次/秒
+    local canWalk = cfg.GroundWalk ~= false and S.body.hasHD == true
+    local footZ, groundZ = nil, nil
+    if canWalk then footZ, groundZ = S.ground:update(now, ctx.world, ctx.pawn, ploc, S.follow.pos) end
+
     local out = S.follow:step(dt, {
         fps = S.gameFps,
         player = ploc, playerVel = pvel, camYaw = yaw, camPitch = camPitch, camPos = camPos,
         combat = inCombat(), talking = talkingNow, emoteExcite = excite,
+        canWalk = canWalk, playerFootZ = footZ, groundZ = groundZ,
+        footOffset = (cfg.GroundFootOffset or 21) * (cfg.Scale or 1),
     })
 
     if S.body:alive() then
@@ -377,7 +385,7 @@ local function frame()
             S.body:place(pos, out.yaw, out.pitch, out.roll, scl, out.teleported or S.leaveJump)
             S.leaveJump = false
             S.scaleSet = true
-            S.body:applyTransforms(out.wing, out.scale, out.glow, dt)
+            S.body:applyTransforms(out.wing, out.scale, out.glow, dt, out)
             if out.teleported then S.follow:pulseHop() end
         end
     end
