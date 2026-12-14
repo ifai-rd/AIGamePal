@@ -132,6 +132,7 @@ function M.build(body, cfg)
         return nil, "设置骨骼模型失败"
     end
     U.ok(comp, "SetCollisionEnabled", 0)
+    local staleNote = M.clearStale(comp, mesh)
     U.ok(comp, "SetCastShadow", cfg.PetCastShadow ~= false)
     -- 材质：默认（PetMaterial = "skin"）贴导入模型那张调好色的贴图，用游戏里一定有的不受光照材质。
     -- 包里不放自己的材质：新材质要带着色器，和游戏定制的引擎对不上就整个包加载失败（12-14 调研：别人的模型 mod 都复用游戏已有的材质）
@@ -244,7 +245,37 @@ function M.build(body, cfg)
         end
         note = note .. "；转骨头动（" .. (#found > 0 and table.concat(found, " ") or "没找到能动的骨头") .. "）"
     end
+    if staleNote then note = note .. "；" .. staleNote end
     return pet, note
+end
+
+-- 12-15 实机：重建后改材质、换贴图、改颜色，画面都不变，像是屏幕上画的不是我们正在改的那个组件。
+-- 生成时把场景里别的、用着同一个模型的骨骼组件找出来（旧的没销毁干净的精灵），藏起来再销毁，并写进日志。
+function M.clearStale(comp, mesh)
+    if type(FindAllOf) ~= "function" then return nil end
+    local me, meshA = U.addr(comp), U.addr(mesh)
+    local n, total, owners = 0, 0, {}
+    for _, cls in ipairs({ "PoseableMeshComponent", "SkeletalMeshComponent" }) do
+        local ok, all = pcall(FindAllOf, cls)
+        if ok and type(all) == "table" then
+            for _, c in ipairs(all) do
+                if U.valid(c) and U.addr(c) ~= me then
+                    local m = U.call(c, "GetSkinnedAsset") or U.field(c, "SkeletalMesh") or U.field(c, "SkinnedAsset")
+                    if U.valid(m) and meshA and U.addr(m) == meshA then
+                        total = total + 1
+                        local owner = U.call(c, "GetOwner")
+                        local on = U.valid(owner) and (U.str(U.call(owner, "GetName")) or "?") or "无"
+                        owners[#owners + 1] = cls .. "@" .. on
+                        U.ok(c, "SetVisibility", false, true)
+                        U.ok(c, "SetHiddenInGame", true, true)
+                        if U.ok(c, "K2_DestroyComponent", c) then n = n + 1 end
+                    end
+                end
+            end
+        end
+    end
+    if total == 0 then return "场景里没有别的同模型组件" end
+    return ("场景里另有 %d 个同模型组件（%s），已藏起、销毁 %d 个"):format(total, table.concat(owners, " "), n)
 end
 
 M.BONE_ROLES = { "head", "arm_l", "arm_r", "wing_l", "wing_r", "leg_l", "leg_r", "tail", "skirt", "ear_l", "ear_r", "hair" }

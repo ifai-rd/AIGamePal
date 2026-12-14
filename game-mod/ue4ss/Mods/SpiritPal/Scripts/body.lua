@@ -647,7 +647,10 @@ function Body:setHidden(h)
 end
 
 function Body:destroy()
-    if self:alive() then U.ok(self.actor, "K2_DestroyActor") end
+    if self:alive() and not U.ok(self.actor, "K2_DestroyActor") then
+        U.log("精灵销毁失败，先藏起来")
+        U.ok(self.actor, "SetActorHiddenInGame", true)
+    end
     self.actor, self.parts, self.light, self.trail = nil, {}, nil, nil
 end
 
