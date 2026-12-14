@@ -122,6 +122,27 @@ return y1, o2.pos.X, o2.pos.Y
     assert y2 > 120, "过一会儿换到镜头新的前方"
 
 
+def test_step_hysteresis():
+    L = new_lua()
+    L.execute(SIM)
+    res = L.execute(r'''
+local f = NEWF()
+-- 已经在地上：她脚下比角色高 74（12-14 实机台阶）也不起飞
+SIM(f, 5, STAND)
+local o1, _, w1 = SIM(f, 3, function(t) return { X = 0, Y = 0, Z = 90 }, { X = 0, Y = 0, Z = 0 }, { groundZ = 30 + 44 * math.abs(math.sin(t * 3)) } end)
+local mn = 1
+for i = 60, #w1 do if w1[i] < mn then mn = w1[i] end end
+-- 飞着：高差 60 不落地
+local g = NEWF()
+local o2 = SIM(g, 5, function(t) return { X = 0, Y = 0, Z = 90 }, { X = 0, Y = 0, Z = 0 }, { groundZ = 60 } end)
+return mn, o2.walk
+''')
+    mn, w2 = res
+    print(f"台阶：在地上时最低 {mn:.2f}；飞着遇到 60 的高差 {w2:.2f}")
+    assert mn > 0.95, "台阶上不来回落地、起飞"
+    assert w2 < 0.05
+
+
 def test_small_step_follows_ground():
     L = new_lua()
     L.execute(SIM)
@@ -204,6 +225,7 @@ if __name__ == "__main__":
     test_walks_along_and_steps()
     test_takes_off_when_running_jumping_fighting()
     test_follows_camera_slowly()
+    test_step_hysteresis()
     test_small_step_follows_ground()
     test_ground_module()
     test_body_walk_motion()

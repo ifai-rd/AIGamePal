@@ -266,7 +266,9 @@ function Follow:step(dt, input)
     if input.canWalk and input.playerFootZ then
         local airborne = abs(v.Z or 0) > (c.GroundAirSpeed or 80)
         local gz = input.groundZ
-        local groundOk = gz ~= false and (type(gz) ~= "number" or abs(gz - input.playerFootZ) < (c.GroundMaxStep or 70))
+        -- 台阶：落地要高差小于 GroundLandStep，已经在地上要超过 GroundMaxStep 才起飞（12-14 实机卡在 70 附近来回落地、起飞）
+        local stepLimit = self.walkBlend > 0.5 and (c.GroundMaxStep or 90) or (c.GroundLandStep or 50)
+        local groundOk = gz ~= false and (type(gz) ~= "number" or abs(gz - input.playerFootZ) < stepLimit)
         local far = false
         if self.pos and input.player then
             far = len3(self.pos.X - input.player.X, self.pos.Y - input.player.Y, 0) > (c.GroundCatchUp or 450)

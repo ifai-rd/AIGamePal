@@ -378,8 +378,13 @@ local function frame()
     if canWalk and (S.groundLogs or 0) < 20 and now >= (S.nextGroundLog or 0) then
         S.groundLogs = (S.groundLogs or 0) + 1
         S.nextGroundLog = now + 3
-        U.log(string.format("落地走路检查：角色 Z %.0f，精灵 Z %.0f，在地上 %.2f，脚底偏移 %.0f；", ploc.Z, out.pos and out.pos.Z or 0,
-            out.walk or 0, (cfg.GroundFootOffset or 21) * (cfg.Scale or 1)) .. S.ground:describe())
+        local tg, pp = out.target or {}, out.pos or {}
+        U.log(string.format("落地走路检查：角色 (%.0f, %.0f, %.0f)，精灵 (%.0f, %.0f, %.0f)，目标点 (%.0f, %.0f, %.0f)，"
+            .. "镜头 yaw %.0f，站位 yaw %.0f，角色走向 yaw %s，在地上 %.2f，脚底偏移 %.0f，藏起来的原因 %s，隐藏 %s；",
+            ploc.X, ploc.Y, ploc.Z, pp.X or 0, pp.Y or 0, pp.Z or 0, tg.X or 0, tg.Y or 0, tg.Z or 0,
+            yaw or 0, S.follow.groundYaw or 0, S.follow.faceYaw and string.format("%.0f", S.follow.faceYaw) or "无",
+            out.walk or 0, (cfg.GroundFootOffset or 21) * (cfg.Scale or 1), tostring(reason), tostring(S.body.hidden))
+            .. S.ground:describe())
     end
 
     if S.body:alive() then
