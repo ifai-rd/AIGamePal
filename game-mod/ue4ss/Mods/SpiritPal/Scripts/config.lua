@@ -20,7 +20,7 @@ return {
     IdleStyle = "perch",        -- perch（站久了落到你肩上歇着）/ orbit（一直绕着你飞）
     PerchDelay = 7,             -- 站多久落肩（秒）
     -- 落地走路（只对导入的高清模型）：你在地上走或站着时，它落到你身边地上跟着走；一跑、一跳、一打架就起飞
-    GroundWalk = false,         -- 12-14 实机：站着时还找不到她，查清前默认关（打开时日志有“落地走路检查”）
+    GroundWalk = false,         -- 12-14 实机：站在地形（草地）上时还看不见，先默认关（打开时日志有“落地走路检查”）
     GroundAhead = 180,          -- 站在你前方多远（按镜头朝向算，厘米；12-14 实机：放身后会出画面）
     GroundSide = 80,            -- 偏右多远（跟随模式是左肩时偏左）
     GroundTurnRate = 1.2,       -- 镜头转了以后，她换位置跟上的快慢
@@ -146,8 +146,10 @@ return {
     HDLightColor = { R = 255, G = 250, B = 240 },   -- 用高清模型时自带点光的颜色（白光，不把模型染橙）
     HDPreferLit = true,         -- 优先用受光照的材质（有明暗，不发白）；找不到才用不受光照的
     HDScanGameMaterials = true, -- 在游戏自己已加载的材质里找一个能贴底色贴图的受光照材质
-    HDMaterial = "auto",        -- 贴图用的材质：auto＝先在游戏的材质实例里找受光照、真用底色贴图的（找不到才不受光照）；
-                                -- unlit＝强制不受光照（明暗是导入时烘进贴图的）；也可以填材质路径，配合 HDMaterialParam
+    HDMaterial = "unlit",       -- 贴图用的材质：unlit＝不受光照（默认；明暗导入时已烘进贴图，颜色最稳）；
+                                -- auto＝在游戏的材质实例里找受光照、真用底色贴图的（12-14 实机：只找到 HLOD 材质，颜色不稳，先不默认）；
+                                -- 也可以填材质路径，配合 HDMaterialParam
+    HDAllowHLOD = false,        -- auto 时也用 HLOD（远处简化模型）的材质：实机颜色不稳、贴着地形会被吃掉，默认不用
     HDMaterialSkip = 0,         -- auto 找到的候选材质跳过前几个（实机上第一个效果不好时，改成 1、2 试下一个）
     HDGuessParams = false,      -- 按常见参数名猜游戏母材质（12-12 实机猜中 BasePBR 却整只纯白，默认不猜）
     HDLitSwapRB = true,         -- 受光照材质用红蓝对调的原色贴图（12-14 实机三种 HLOD 材质都是对调后最接近原色）；

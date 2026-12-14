@@ -78,7 +78,7 @@ function M.run(body, world, scriptsDir)
     local okm, HD = pcall(require, "hdmesh")
     if okm then
         HD._mics = nil
-        local okc, list = pcall(HD.scanMIC)
+        local okc, list = pcall(HD.scanMIC, (body and body.cfg) or {})
         if not okc then
             log("受光照材质候选：查找出错 " .. tostring(list))
         else

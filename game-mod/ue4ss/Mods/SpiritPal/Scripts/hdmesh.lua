@@ -169,8 +169,17 @@ M.BLEND_WORDS = { "rvt", "virtualtexture", "landscape", "terrain", "blend", "gro
 -- 在游戏已加载的“材质实例”里找能贴底色图的受光照材质：材质实例记着自己用的每张贴图的参数名，
 -- 有一张底色图（T_Xxx_D 之类）挂在某个参数上，说明这个参数真的决定颜色（12-12 的 BasePBR 是按名字猜的，猜错了整只纯白）。
 -- 其它贴图越少越好（法线、ORM 之类会按我们的贴图坐标印出怪纹理）。
-function M.scanMIC()
-    if M._mics then return M._mics end
+-- HLOD（远处简化模型）的材质：12-14 实机颜色不稳定、贴着地形会被吃掉看不见，默认不用（HDAllowHLOD = true 才用）
+M.HLOD_WORDS = { "hlod", "approximate", "flatten", "simplified", "proxy" }
+local function isHLOD(n)
+    for _, w in ipairs(M.HLOD_WORDS) do if n:find(w, 1, true) then return true end end
+    return false
+end
+
+function M.scanMIC(cfg)
+    local allowHLOD = cfg and cfg.HDAllowHLOD == true
+    if M._mics and M._micsHLOD == allowHLOD then return M._mics end
+    M._micsHLOD = allowHLOD
     local out = {}
     M._mics = out
     if type(FindAllOf) ~= "function" then return out end
@@ -195,6 +204,7 @@ function M.scanMIC()
             local blend = tonumber(U.field(base, "BlendMode")) or 0
             local shading = tonumber(U.field(base, "ShadingModel"))
             if path:find("/Game/", 1, true) and not skipName(path) and not skipName(bpath)
+                and (allowHLOD or not isHLOD(lower(path .. " " .. bpath)))
                 and domain == 0 and (blend == 0 or blend == 1) and (shading == nil or shading == 1) then
                 local texs = M.micTextures(mic)
                 local param, others = nil, 0
@@ -423,7 +433,7 @@ local function texturedMaterial(comp, index, texLit, texUnlit, cfg)
         end
         if cfg.HDScanGameMaterials ~= false then
             local skip = math.max(0, math.floor(tonumber(cfg.HDMaterialSkip) or 0))   -- 实机试下一个候选用
-            for _, c in ipairs(M.scanMIC()) do
+            for _, c in ipairs(M.scanMIC(cfg)) do
                 local mid = tryParent(comp, index, c.m, { c.param }, lt(c.path))
                 if mid then
                     if skip > 0 then
