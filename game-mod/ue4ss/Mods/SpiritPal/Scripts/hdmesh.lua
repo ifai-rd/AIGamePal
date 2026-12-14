@@ -375,7 +375,8 @@ M.PROBE_VECTOR = { "BaseColorTint", "Tint", "Color", "BaseColor", "Emissive", "E
 M.CHAR_SKIP = { "hair", "eye", "skin", "face", "head", "teeth", "brow", "lash", "fx", "glow", "trans" }
 M.CHAR_PREFER = { "cloth", "cap", "hat", "coat", "body", "robe", "cloak", "armor", "dress", "pants" }
 
-function M.charCandidates(player)
+function M.charCandidates(player, match)
+    match = (match and match ~= "") and lower(match) or nil
     local out, seen = {}, {}
     local diag = { comps = 0, mats = {} }
     M.charDiag = diag
@@ -402,7 +403,12 @@ function M.charCandidates(player)
                 local short = name:match("([^/%.]+)$") or name
                 local low = lower(short)
                 local skip = false
-                for _, w in ipairs(M.CHAR_SKIP) do if low:find(w, 1, true) then skip = true end end
+                if match then
+                    -- 指定了名字（PetCharMaterialMatch）：只要名字里带这几个字的，不管跳过表
+                    skip = not low:find(match, 1, true)
+                else
+                    for _, w in ipairs(M.CHAR_SKIP) do if low:find(w, 1, true) then skip = true end end
+                end
                 local texs = M.micTextures(mi)
                 -- 运行时生成的动态材质常常自己不记贴图，往上找父材质实例（最多 3 层），借的时候也借那个父材质
                 local up = 0
@@ -440,7 +446,7 @@ function M.charDiagText()
     if not d then return "" end
     if d.noPlayer then return "没拿到玩家角色" end
     local list = {}
-    for i = 1, math.min(#d.mats, 8) do list[i] = d.mats[i] end
+    for i = 1, math.min(#d.mats, 16) do list[i] = d.mats[i] end
     return ("组件 %d 个%s，材质 %d 个：%s"):format(d.comps, d.fromMesh and "（读 Mesh 字段）" or "", #d.mats,
         #list > 0 and table.concat(list, "，") or "无")
 end
@@ -527,7 +533,7 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
         end
     end
     if not tex then return nil, "读不了贴图" end
-    if not (M.charList and #M.charList > 0) then M.charList = M.charCandidates(player) end
+    if not (M.charList and #M.charList > 0) then M.charList = M.charCandidates(player, cfg.PetCharMaterialMatch) end
     local skipN = cfg.PetCharMaterialSkip or 0
     for i, c in ipairs(M.charList) do
         if i > skipN then
@@ -541,7 +547,11 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
                 for _, sc in ipairs(c.scalars or {}) do
                     if #scal < 16 then scal[#scal + 1] = ("%s=%.2f"):format(sc.name, tonumber(sc.value) or 0) end
                 end
-                return mid, ("%s（%s）+ %s，候选 %d 个，其它贴图参数：%s；换成纯色：%s；数值参数：%s"):format(short, p, used, #M.charList,
+                local names = {}
+                for j, cc in ipairs(M.charList) do
+                    if j <= 12 then names[#names + 1] = (cc.path:match("([^/%.]+)$") or cc.path):gsub("^MID_", ""):gsub("_%d+$", "") end
+                end
+                return mid, ("%s（%s）+ %s，候选 %d 个（" .. table.concat(names, " ") .. "），其它贴图参数：%s；换成纯色：%s；数值参数：%s"):format(short, p, used, #M.charList,
                     #others > 0 and table.concat(others, " ") or "无", #filled > 0 and table.concat(filled, " ") or "无",
                     #scal > 0 and table.concat(scal, " ") or "无")
             end
