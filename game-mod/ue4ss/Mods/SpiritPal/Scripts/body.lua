@@ -170,7 +170,7 @@ function Body:_build()
     self.report.material = material and "ok" or "missing"
     -- 虚幻打包的骨骼模型（PetAsset）：有就优先用，带自己的材质和动作（uepet.lua）
     self.uePet = nil
-    if type(self.cfg.PetAsset) == "string" and self.cfg.PetAsset ~= "" then
+    if type(self.cfg.PetAsset) == "string" and self.cfg.PetAsset ~= "" and self.cfg.PetAsset ~= "none" then
         local okp, pet, pnote = pcall(function() return require("uepet").build(self, self.cfg) end)
         if okp and pet then
             self.uePet = pet

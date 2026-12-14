@@ -102,7 +102,39 @@ return b.report.ue, b.uePet == nil
     assert any("改用导入的模型" in s for s in L.eval("LOGS").values())
 
 
+def test_short_name_and_live_setting():
+    """settings.txt 里写 PetAsset<Tab>BigFatFish 就够了：路径和 14 段动作自动展开，改了会重新生成精灵。"""
+    L = new_lua()
+    L.execute(FAKE)
+    res = L.execute(r'''
+local P = require("uepet")
+local path, anims = P.expand({ PetAsset = "BigFatFish", PetAnims = {} })
+local n = 0
+for _ in pairs(anims) do n = n + 1 end
+local none = P.expand({ PetAsset = "none" })
+local LC = require("livecfg")
+local cfg = { PetAsset = "", PetYaw = 0, Skin = "ayin" }
+local S = { skinId = "ayin" }
+LC.apply("PetAsset\tBigFatFish\n", cfg, S)
+local first = S.pendingSkin
+S.pendingSkin = nil
+LC.apply("PetAsset\tBigFatFish\nPetYaw\t-90\n", cfg, S)
+local yaw = S.pendingSkin
+S.pendingSkin = nil
+LC.apply("PetAsset\tBigFatFish\nPetYaw\t-90\n", cfg, S)
+return path, anims.flyfast, n, none == nil, cfg.PetAsset, first, cfg.PetYaw, yaw, S.pendingSkin == nil
+''')
+    path, ff, n, none, asset, first, yaw, yawre, same = res
+    assert path == "/Game/AIGamePal/BigFatFish/SK_BigFatFish.SK_BigFatFish", path
+    assert ff == "/Game/AIGamePal/BigFatFish/A_flyfast.A_flyfast" and n == 14
+    assert none, "none 表示不用"
+    assert asset == "BigFatFish" and first == "ayin", "换了模型要重新生成"
+    assert yaw == -90 and yawre == "ayin", "改朝向也要重新生成"
+    assert same, "没变就不重新生成"
+
+
 if __name__ == "__main__":
+    test_short_name_and_live_setting()
     test_state_and_fallback()
     test_build_and_update_only_on_change()
     test_body_falls_back_when_pak_missing()

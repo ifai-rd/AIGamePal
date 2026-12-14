@@ -34,7 +34,10 @@ def setp(obj, key, value):
 
 
 if eal.does_directory_exist(dest):
-    eal.delete_directory(dest)          # 重新打包时清掉旧的
+    try:
+        eal.delete_directory(dest)      # 重新打包时清掉旧的
+    except Exception as e:  # noqa: BLE001
+        unreal.log_warning(f"旧目录删不掉（打包脚本会先删文件），接着覆盖导入：{e}")
 
 task = unreal.AssetImportTask()
 task.filename = fbx

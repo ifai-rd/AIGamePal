@@ -126,11 +126,12 @@ return {
     -- 高清模型：设置页导入的 3D 模型会同时存一份高清版（原模型的三角形 + 贴图）。
     -- true＝游戏里能画就用高清版，画不了自动退回小方块；false＝一直用小方块。
     -- 虚幻打包的宠物（tools/ue/ 打的 pak 放进 Paks\~mods 后填）。填了就优先用它：自己的受光照材质 + 骨骼动作
-    PetAsset = "",              -- 例："/Game/AIGamePal/BigFatFish/SK_BigFatFish.SK_BigFatFish"
+    -- 也可以在 runtime/settings.txt 里写一行 "PetAsset<Tab>BigFatFish"（只写打包时的名字，动作自动找），改了立即重新生成
+    PetAsset = "",              -- 例："BigFatFish" 或 "/Game/AIGamePal/BigFatFish/SK_BigFatFish.SK_BigFatFish"
     PetAnims = {},              -- 例：{ idle = "/Game/AIGamePal/BigFatFish/A_Idle.A_Idle", walk = "...", fly = "...", wave = "..." }
                                 -- 能用的名字：idle walk fly flyfast hover perch talk，小动作 stretch look spin hop wag wave scratch doze
     PetScale = 1.0,
-    PetYaw = 0,                 -- 模型正面和游戏前方差几度（Blender 导出朝 -Y 时一般填 90 或 -90）
+    PetYaw = 0,                 -- 模型正面和游戏前方差几度（Blender 导出朝 -Y 时一般填 90 或 -90）；settings.txt 里也能改
     PetFootOffset = 20,         -- 模型原点在脚底：从精灵中心往下挪多少厘米（大约是模型高度的一半）
     PetCastShadow = true,
     HDModel = true,

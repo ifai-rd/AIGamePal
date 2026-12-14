@@ -28,8 +28,10 @@ Remove-Item $log -ErrorAction SilentlyContinue
 # 日志统一写 UTF-8（Tee-Object 在 PowerShell 5.1 里是 UTF-16，混着追加会乱码）
 function Log([string]$pattern) { process { $_ | Out-File $log -Append -Encoding utf8; if ("$_" -match $pattern) { "$_" } } }
 
+# 上次半路失败留下的旧资源（空骨骼的动作）会让虚幻删目录时报错，先直接删文件
+Remove-Item -Recurse -Force (Join-Path $proj (Join-Path "Content\AIGamePal" $Name)) -ErrorAction SilentlyContinue
 Write-Host "1/3 导入 fbx、建材质……"
-& $cmd $uproject -run=pythonscript "-script=`"$py`" `"$fbxArg`" $Name" -unattended -nosplash -stdout 2>&1 | Log "OK /Game|PetAsset|PetAnims|Error|导入失败|认不出"
+& $cmd $uproject -run=pythonscript "-script=`"$py`" `"$fbxArg`" $Name" -AllowStdOutLogVerbosity -unattended -nosplash -stdout 2>&1 | Log "OK /Game|PetAsset|PetAnims|Error|导入失败|认不出"
 if (-not (Select-String -Path $log -Pattern "OK /Game/AIGamePal/$Name/" -Quiet)) { throw "导入没成功（日志里没有 OK 行），先别烹饪，详见 $log" }
 Write-Host "2/3 烹饪（第一次要编译着色器，可能要十几分钟）……"
 & $cmd $uproject -run=Cook -TargetPlatform=Windows "-CookDir=$(($proj -replace '\\','/'))/Content/AIGamePal/$Name" -NoDefaultMaps -NoGameAlwaysCook -unattended -nullrhi -nosplash -stdout 2>&1 | Log "Success|Error|LogCook: Display: Cook"
@@ -53,4 +55,6 @@ $cn = "zzz_AIGamePal_${Name}_P"
 & $pak "$Work\out\~mods\$cn.pak" "-Create=$tmp\marker-resp.txt" | Out-Null
 Get-ChildItem "$Work\out\~mods\$cn.*" | Select-Object Name, Length
 Write-Host "把上面三个文件复制到 <游戏>\ProjectPBZ\Content\Paks\~mods\，再把下面两行填进 config.lua："
-Select-String -Path $log -Pattern "^PetAsset|^PetAnims" | ForEach-Object { $_.Line }
+# 日志行前面带时间和 "LogPython: "，只取 PetAsset / PetAnims 开始的部分
+Select-String -Path $log -Pattern "(PetAsset|PetAnims) = .*" | Select-Object -Last 2 | ForEach-Object { $_.Matches[0].Value }
+Write-Host "或者不改 config.lua：在 runtime\settings.txt 里加一行  PetAsset<Tab>$Name  （动作自动找，改了立即生效）"

@@ -44,10 +44,29 @@ function M.pick(anims, state)
     return nil
 end
 
+-- 打包脚本做出来的标准动作名
+M.TAKES = { "idle", "walk", "fly", "flyfast", "hover", "talk", "stretch", "look", "spin", "hop", "wag", "wave", "scratch", "doze" }
+
+-- PetAsset 可以只写打包时的名字（比如 BigFatFish）：自动展开成
+-- /Game/AIGamePal/BigFatFish/SK_BigFatFish.SK_BigFatFish，PetAnims 没填时按标准动作名找 A_idle、A_walk……
+function M.expand(cfg)
+    local path, anims = cfg.PetAsset, cfg.PetAnims or {}
+    if type(path) ~= "string" or path == "" or path == "none" then return nil, anims end
+    if not path:find("/", 1, true) then
+        local n = path
+        path = ("/Game/AIGamePal/%s/SK_%s.SK_%s"):format(n, n, n)
+        if next(anims) == nil then
+            anims = {}
+            for _, k in ipairs(M.TAKES) do anims[k] = ("/Game/AIGamePal/%s/A_%s.A_%s"):format(n, k, k) end
+        end
+    end
+    return path, anims
+end
+
 -- 在精灵身上挂骨骼模型。成功返回 { comp, anims = {名字 = 动作资源}, foot }；失败返回 nil, 原因
 function M.build(body, cfg)
-    local path = cfg.PetAsset
-    if type(path) ~= "string" or path == "" then return nil, "没设 PetAsset" end
+    local path, animPaths = M.expand(cfg)
+    if not path then return nil, "没设 PetAsset" end
     local mesh = U.load(path)
     if not mesh then return nil, "加载不了 " .. path .. "（pak 放进 Paks\\~mods 了吗？名字要以 _P 结尾）" end
     local comp, err = body:_addComponent("/Script/Engine.SkeletalMeshComponent")
@@ -69,7 +88,7 @@ function M.build(body, cfg)
         Scale3D = { X = s, Y = s, Z = s },
     }, false, {}, true)
     local anims, names, missing = {}, {}, {}
-    for k, p in pairs(cfg.PetAnims or {}) do
+    for k, p in pairs(animPaths) do
         local a = type(p) == "string" and p ~= "" and U.load(p) or nil
         if a then
             anims[k] = a
