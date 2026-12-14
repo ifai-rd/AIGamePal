@@ -134,15 +134,18 @@ function M.build(body, cfg)
     U.ok(comp, "SetCollisionEnabled", 0)
     local staleNote = M.clearStale(comp, mesh)
     U.ok(comp, "SetCastShadow", cfg.PetCastShadow ~= false)
-    -- 材质：默认（PetMaterial = "skin"）贴导入模型那张调好色的贴图，用游戏里一定有的不受光照材质。
-    -- 包里不放自己的材质：新材质要带着色器，和游戏定制的引擎对不上就整个包加载失败（12-14 调研：别人的模型 mod 都复用游戏已有的材质）
     local matNote = "包里自带材质"
     -- PetMaterial：
-    --   char（默认）：借玩家角色身上的材质实例，换上我们的贴图 —— 受场景光照，和游戏角色一个质感。
-    --     12-14 实机：Widget3DPassThrough 套在骨骼模型上不显示（没开“用于骨骼模型”），整只灰白。
-    --   skin：不受光照的 Widget3DPassThrough（骨骼模型上不显示，留作对照）；keep：不动模型自带的引擎默认材质
+    --   auto（默认）：模型槽上是包里带的材质实例（MI_<名字>，打包时用“替身母材质”接到游戏角色材质上、贴图烹好写死）就用它；
+    --     不是的话（旧包）按 char 处理。12-15 实机：这样宠物有颜色、受光照，和游戏角色一个质感。
+    --   keep：不动模型槽上的材质；char：运行时借场景里角色身上的材质、换上我们的贴图（贴图参数要写到材质图层 0）；
+    --   skin：不受光照的 Widget3DPassThrough（骨骼模型上不显示，留作对照）；也可以写包里某个材质的名字
     local want = cfg.PetMaterial
-    if want == nil or want == "" then want = "char" end
+    if want == nil or want == "" or want == "auto" then
+        local m0 = U.call(comp, "GetMaterial", 0)
+        local full = U.valid(m0) and (U.str(U.call(m0, "GetFullName")) or "") or ""
+        want = (full:find("/AIGamePal/", 1, true) and full:find("MI_", 1, true)) and "keep" or "char"
+    end
     if want == "char" or want == "skin" then
         local nm = U.call(comp, "GetNumMaterials")
         local n = tonumber(nm) or 1

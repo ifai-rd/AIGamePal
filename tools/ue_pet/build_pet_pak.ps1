@@ -42,7 +42,7 @@ function Log([string]$pattern) { process { $_ | Out-File $log -Append -Encoding 
 # 上次半路失败留下的旧资源（空骨骼的动作）会让虚幻删目录时报错，先直接删文件
 Remove-Item -Recurse -Force (Join-Path $proj (Join-Path "Content\AIGamePal" $Name)) -ErrorAction SilentlyContinue
 Write-Host "1/3 导入 fbx、建材质……"
-& $cmd $uproject -run=pythonscript "-script=`"$py`" `"$fbxArg`" $Name$(if ($WithMaterial) { ' --with-material' })$(if ($ExtraArgs) { ' ' + $ExtraArgs })" -AllowStdOutLogVerbosity -unattended -nosplash -stdout 2>&1 | Log "OK /Game|PetAsset|PetAnims|Error|导入失败|认不出|动作压缩|压缩|贴图|材质槽|替身|材质实例|  参数"
+& $cmd $uproject -run=pythonscript "-script=`"$py`" `"$fbxArg`" $Name$(if ($WithMaterial) { ' --with-material' })$(if ($ExtraArgs) { ' ' + $ExtraArgs })" -AllowStdOutLogVerbosity -unattended -nosplash -stdout 2>&1 | Log "OK /Game|PetAsset|PetAnims|Error|导入失败|认不出|动作压缩|压缩|贴图|材质槽|替身|材质实例|材质参数"
 if (-not (Select-String -Path $log -Pattern "OK /Game/AIGamePal/$Name/" -Quiet)) { throw "导入没成功（日志里没有 OK 行），先别烹饪，详见 $log" }
 Write-Host "2/3 烹饪（第一次要编译着色器，可能要十几分钟）……"
 & $cmd $uproject -run=Cook -TargetPlatform=Windows "-CookDir=$(($proj -replace '\\','/'))/Content/AIGamePal/$Name" -NoDefaultMaps -NoGameAlwaysCook -unattended -nullrhi -nosplash -stdout 2>&1 | Log "Success|Error|LogCook: Display: Cook"

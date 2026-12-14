@@ -258,9 +258,10 @@ if WITH_MAT:
     #   --dummy-parent=/Game/.../MI_Xxx.MI_Xxx   我们的材质实例的父（游戏里的材质或材质实例的完整路径）
     #   --dummy-base=/Game/.../M_Master.M_Master 父是材质实例时，它自己的母材质（也做成空壳）
     #   --tex-param=Albedo                       底色贴图参数名（默认 Albedo）
-    #   --vt                                     游戏的底色取样器是虚拟贴图时加上（用 T_<Name>_VT）
+    #   --no-vt                                  底色不用虚拟贴图版（默认用 T_<Name>_VT，游戏角色材质要求虚拟贴图）
     #   --normal-param=Normal --mix-param=Mix    法线、混合图参数名；包里放平法线 T_<Name>_N 和纯色 T_<Name>_Mix
-    #   --mix=1,0.7,0                            混合图的颜色（默认按 AO/粗糙度/金属度 猜：不遮挡、偏哑光、不是金属）
+    #   --mix=1,1,0                              混合图的颜色（默认 1,1,0：不遮挡、哑光、不是金属；0.7 粗糙度会有偏黄高光）
+    #   不写 --dummy-parent 时默认女匪身体材质 + MAI_Character；--no-dummy 不做替身
     # 12-15 实机：女匪身体材质的链是 MI_Monster_FemaleThug_Body → /AkashaEffects/MaterialLibrary/Template/Character/MAI_Character
     #   → /AkashaEffects/MaterialLibrary/Material/MA_Character，参数 Albedo / Normal / Mix
     def arg(key, default=None):
@@ -273,15 +274,19 @@ if WITH_MAT:
         pkg = p.split(".")[0]
         return pkg.rsplit("/", 1)[0], pkg.rsplit("/", 1)[1]
 
-    dparent = arg("--dummy-parent")
+    # 默认用女匪身体材质当父（12-15 实机：干净、有光照；2B 用的主角衣服材质偏暗偏蓝），--no-dummy 关掉替身
+    DEFAULT_PARENT = "/Game/PBZContent/Characters/Monster/FemaleThug/Material/MI_Monster_FemaleThug_Body.MI_Monster_FemaleThug_Body"
+    DEFAULT_BASE = "/AkashaEffects/MaterialLibrary/Template/Character/MAI_Character.MAI_Character"
+    dparent = None if "--no-dummy" in sys.argv[3:] else arg("--dummy-parent", DEFAULT_PARENT)
     if dparent and textures:
         tex_param = arg("--tex-param", "Albedo")
-        vt = "--vt" in sys.argv[3:]
+        # 游戏角色材质的底色取样器是虚拟贴图：给普通贴图宠物会整个看不见（12-15 实机），默认用 T_<Name>_VT；--no-vt 关掉
+        vt = "--no-vt" not in sys.argv[3:]
         our_tex = unreal.load_asset(f"{dest}/T_{name}{'_VT' if vt else ''}")
 
         normal_param = arg("--normal-param", "Normal")
         mix_param = arg("--mix-param", "Mix")
-        mix_val = [float(x) for x in arg("--mix", "1,0.7,0").split(",")][:3]
+        mix_val = [float(x) for x in arg("--mix", "1,1,0").split(",")][:3]   # 12-15 实机：1,1,0 最哑光自然
 
         def solid_png(path, rgb):
             """写一张 4×4 纯色 png（不依赖第三方库）"""
@@ -363,7 +368,7 @@ if WITH_MAT:
             print(f"替身材质实例：{d}/{n}")
             return mi
 
-        dbase = arg("--dummy-base")
+        dbase = arg("--dummy-base", DEFAULT_BASE if dparent == DEFAULT_PARENT else None)
         if dbase:
             parent = dummy_instance(dparent, dummy_material(dbase))
         else:
@@ -433,7 +438,7 @@ if WITH_MAT:
             for v in ours.get_editor_property("texture_parameter_values"):
                 pi = v.get_editor_property("parameter_info")
                 pv = v.get_editor_property("parameter_value")
-                print(f"  参数 {pi.get_editor_property('name')} {pi.get_editor_property('association')} "
+                print(f"材质参数：{pi.get_editor_property('name')} {pi.get_editor_property('association')} "
                       f"{pi.get_editor_property('index')} = {pv.get_name() if pv else '空'}")
         except Exception:  # noqa: BLE001
             pass

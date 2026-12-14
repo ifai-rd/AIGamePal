@@ -134,7 +134,7 @@ return {
     PetYaw = 0,                 -- 模型正面和游戏前方差几度（12-14 实机：tools/ue_pet 做的模型 0 就是正对前方）；settings.txt 里也能改
     PetFootOffset = 20,         -- 模型原点在脚底：从精灵中心往下挪多少厘米（大约是模型高度的一半）
     PetCastShadow = true,
-    PetMaterial = "char",       -- char：借玩家角色身上的材质、换上我们的贴图（受光照）；skin：不受光照（骨骼模型上不显示）；keep：引擎默认材质
+    PetMaterial = "auto",       -- auto：包里带了 MI_<名字>（替身母材质打包）就用它，不然运行时借角色材质；keep / char / skin / 包里材质名
     PetCharMaterialSkip = 0,    -- 角色材质候选跳过前几个（第一个不好看时试下一个）
     PetCharMaterialMatch = "",  -- 只借名字里带这几个字的材质（比如 "face"、"skin"），写了就不管默认的跳过表
     PetCharSource = "world",    -- world：主角和场景里别的角色身上都找（默认）；player：只找主角
