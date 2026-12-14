@@ -430,6 +430,28 @@ if WITH_MAT:
                 v.set_editor_property("parameter_value", ptex)
                 vals.append(v)
             ours.set_editor_property("texture_parameter_values", vals)
+            # --vec="Color=1,1,1;Tint=1,1,1"：颜色参数（全局 + 图层），比如把母材质默认的暖色倍数改成白色
+            #（12-15 实机：主角衣服材质 Cloth_03_b 带 Color=(1,0.52,0.18)，宠物围裙偏橙、裙子偏紫）
+            vec_arg = arg("--vec", "")
+            if vec_arg:
+                vv = list(ours.get_editor_property("vector_parameter_values"))
+                for item in vec_arg.split(";"):
+                    if "=" not in item:
+                        continue
+                    vn, vs = item.split("=", 1)
+                    c = [float(x) for x in vs.split(",")] + [1.0]
+                    for assoc, idx in ((unreal.MaterialParameterAssociation.GLOBAL_PARAMETER, -1),
+                                       (unreal.MaterialParameterAssociation.LAYER_PARAMETER, layer_idx)):
+                        info = unreal.MaterialParameterInfo()
+                        info.set_editor_property("name", vn.strip())
+                        info.set_editor_property("association", assoc)
+                        info.set_editor_property("index", idx)
+                        v = unreal.VectorParameterValue()
+                        v.set_editor_property("parameter_info", info)
+                        v.set_editor_property("parameter_value", unreal.LinearColor(c[0], c[1], c[2], c[3]))
+                        vv.append(v)
+                ours.set_editor_property("vector_parameter_values", vv)
+                print(f"材质参数：颜色 {vec_arg}（全局 + 图层 {layer_idx}）")
             print(f"材质实例 {mi_path}：图层 {layer_idx} 也写了 {tex_param} {normal_param} {mix_param}")
         except Exception as e:  # noqa: BLE001
             print(f"材质实例 {mi_path}：写图层参数失败 {e}")
