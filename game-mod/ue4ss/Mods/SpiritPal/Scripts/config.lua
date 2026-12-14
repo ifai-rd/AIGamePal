@@ -138,6 +138,7 @@ return {
     PetCharMaterialSkip = 0,    -- 角色材质候选跳过前几个（第一个不好看时试下一个）
     PetCharMaterialMatch = "",  -- 只借名字里带这几个字的材质（比如 "face"、"skin"），写了就不管默认的跳过表
     PetCharSource = "world",    -- world：主角和场景里别的角色身上都找（默认）；player：只找主角
+    PetCharVector = "",         -- 改借来材质的颜色参数，例："SkinTint=1,1,1,1"
     PetCharScalar = "",         -- 改借来材质的数值参数，例："ColorTiling=1; NormalTiling=1"（衣服材质会把贴图平铺几十倍）
     PetCharTexture = "raw",     -- raw：原色贴图（默认）；lit：调过色的贴图
     PetCharFill = "",           -- 把借来材质的其它贴图换成纯色，去掉主角衣服的布纹，例："Mix=1,0.5,0,1; MaskTex=0,0,0,0"

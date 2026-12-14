@@ -163,6 +163,33 @@ function M.micScalars(mic)
     return out
 end
 
+-- 读材质实例记着的颜色参数（连同父材质实例往上找 3 层）：返回 { {name=, value={R,G,B,A}} }
+function M.micVectors(mic)
+    local out, seen = {}, {}
+    local m, up = mic, 0
+    while U.valid(m) and up <= 3 do
+        local arr = U.field(m, "VectorParameterValues")
+        if arr ~= nil then
+            local n = 0
+            local okn, num = pcall(function() return arr:GetArrayNum() end)
+            if okn and tonumber(num) then n = tonumber(num) elseif type(arr) == "table" then n = #arr end
+            for i = 1, math.min(n, 24) do
+                local e = U.field(arr, i)
+                local info = e ~= nil and U.field(e, "ParameterInfo") or nil
+                local name = U.str(info and U.field(info, "Name"))
+                if name and name ~= "" and not seen[name] then
+                    seen[name] = true
+                    local v = U.field(e, "ParameterValue")
+                    local function c(k) return tonumber(v and U.field(v, k)) or 0 end
+                    out[#out + 1] = { name = name, value = { c("R"), c("G"), c("B"), c("A") } }
+                end
+            end
+        end
+        m, up = U.field(m, "Parent"), up + 1
+    end
+    return out
+end
+
 -- 场景材质里“按离地高度 / 地形混色”的开关：12-14 实机落到地上整只变鲜绿（像混进了草地颜色），这些数值清零
 M.BLEND_WORDS = { "rvt", "virtualtexture", "landscape", "terrain", "blend", "ground", "height", "moss", "grass", "snow",
     "wet", "puddle", "dirt", "dust", "fade", "tint", "foliage", "worldaligned", "world_aligned" }
@@ -447,7 +474,7 @@ function M.charCandidates(player, match, source)
                     if #texs <= 4 then score = score + 5 end
                     for _, w in ipairs(M.CHAR_PREFER) do if low:find(w, 1, true) then score = score + 10; break end end
                     for _, w in ipairs(M.CHAR_AVOID) do if low:find(w, 1, true) then score = score - 15; break end end
-                    out[#out + 1] = { m = mi, path = name, param = base or texs[1].name, texs = texs, scalars = M.micScalars(mi), score = score }
+                    out[#out + 1] = { m = mi, path = name, param = base or texs[1].name, texs = texs, scalars = M.micScalars(mi), vectors = M.micVectors(mi), score = score }
                 end
             end
         end
@@ -521,6 +548,27 @@ local function applyScalars(mid, cand, cfg)
     return done
 end
 
+-- PetCharVector："SkinColor=1,1,1,1; Tint=1,1,1"：改借来材质的颜色参数（皮肤材质可能把底色和固定肤色混在一起）
+local function applyVectors(mid, cand, cfg)
+    local done = {}
+    for item in tostring(cfg.PetCharVector or ""):gmatch("[^;]+") do
+        local k, v = item:match("^%s*([^=]-)%s*=%s*(.-)%s*$")
+        local x = {}
+        for s in tostring(v or ""):gmatch("[%d%.%-]+") do x[#x + 1] = tonumber(s) end
+        if k and k ~= "" and #x >= 3 then
+            local name, lk = k, lower(k)
+            for _, vc in ipairs(cand.vectors or {}) do
+                local n = lower(vc.name)
+                if n == lk then name = vc.name; break end
+                if n:find(lk, 1, true) then name = vc.name end
+            end
+            U.ok(mid, "SetVectorParameterValue", FName(name), { R = x[1], G = x[2], B = x[3], A = x[4] or 1 })
+            done[#done + 1] = name .. "=" .. v
+        end
+    end
+    return done
+end
+
 local function applyFill(mid, cand, world, cfg)
     local done = {}
     local rules = M.parseFill(cfg.PetCharFill)
@@ -556,6 +604,9 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
     M.charTexCache = M.charTexCache or {}
     local order = { stem .. "_raw.png", stem .. "_lit.png", stem .. ".png" }
     if cfg.PetCharTexture == "lit" then order = { stem .. "_lit.png", stem .. "_raw.png", stem .. ".png" } end
+    -- 写文件名（比如 uv_test.png，放在皮肤文件夹里）：排查用，看贴图坐标和颜色能不能正常出来
+    local ct = cfg.PetCharTexture
+    if type(ct) == "string" and ct:match("%.png$") then order = { ct, stem .. "_raw.png" } end
     for _, f in ipairs(order) do
         local fh = safeFile(f) and io.open(skin.dir .. f, "rb")
         if fh then
@@ -582,11 +633,17 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
                 neutralize(mid, c)
                 local filled = applyFill(mid, c, world, cfg)
                 for _, s in ipairs(applyScalars(mid, c, cfg)) do filled[#filled + 1] = s end
+                for _, s in ipairs(applyVectors(mid, c, cfg)) do filled[#filled + 1] = s end
                 local short = c.path:match("([^/%.]+)$") or c.path
                 local others, scal = {}, {}
                 for _, tx in ipairs(c.texs) do if tx.name ~= c.param then others[#others + 1] = tx.name end end
                 for _, sc in ipairs(c.scalars or {}) do
                     if #scal < 16 then scal[#scal + 1] = ("%s=%.2f"):format(sc.name, tonumber(sc.value) or 0) end
+                end
+                for _, vc in ipairs(c.vectors or {}) do
+                    if #scal < 28 then
+                        scal[#scal + 1] = ("%s=(%.2f,%.2f,%.2f,%.2f)"):format(vc.name, vc.value[1], vc.value[2], vc.value[3], vc.value[4])
+                    end
                 end
                 local names = {}
                 for j, cc in ipairs(M.charList) do
