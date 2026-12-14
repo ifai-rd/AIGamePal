@@ -33,3 +33,25 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def test_llm_down():
+    import httpx  # noqa: F401
+    from spiritpal.llm import LLMDown
+    llm = LLM({"provider": "ollama", "base_url": "http://127.0.0.1:9", "auto_launch": False})
+    llm.vram_free = lambda: None
+    try:
+        list(llm.stream([{"role": "user", "content": "hi"}]))
+        raise AssertionError("服务没开应该报 LLMDown")
+    except LLMDown:
+        pass
+    calls = []
+    llm2 = LLM({"provider": "ollama", "base_url": "http://127.0.0.1:9", "launch": "fake-ollama"})
+    llm2._launch_cmd = lambda: calls.append(1) or None
+    assert llm2.ensure_server(wait=0.1) is False and calls == [1]
+    assert llm2.ensure_server(wait=0.1) is False and calls == [1], "一分钟内不重复拉"
+    print("PASS llm down")
+
+
+if __name__ == "__main__":
+    test_llm_down()

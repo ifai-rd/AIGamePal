@@ -11,6 +11,10 @@ import httpx
 log = logging.getLogger("spiritpal.llm")
 
 
+class LLMDown(RuntimeError):
+    """本机大模型服务没开、也拉不起来。"""
+
+
 class LowVRAM(RuntimeError):
     """显存太紧，这次先不问大模型（免得它分配失败崩掉、连带游戏一起崩）。"""
 
@@ -41,9 +45,13 @@ class LLM:
         self.vram_image_min = int(cfg.get("vram_image_min_mb", 1500))
         self.vram_min = int(cfg.get("vram_min_mb", 600))
         self.vram_free = None   # 测试时可以换成假函数
+        # 本机 Ollama 没开时自动拉起（auto_launch = false 关掉；launch 可填 Ollama 的路径）
+        self.auto_launch = bool(cfg.get("auto_launch", True))
+        self.launch = str(cfg.get("launch", "") or "")
+        self._launch_t = 0.0
 
     def _vram_guard(self, messages: list[dict]) -> list[dict]:
-        if self.provider != "ollama" or not self.base.split("//")[-1].startswith(("127.0.0.1", "localhost")):
+        if not self._local():
             return messages
         if not (self.vram_image_min or self.vram_min):
             return messages
@@ -67,8 +75,69 @@ class LLM:
             return out
         return messages
 
+    def _local(self) -> bool:
+        return self.provider == "ollama" and self.base.split("//")[-1].startswith(("127.0.0.1", "localhost"))
+
+    def _launch_cmd(self) -> list[str] | None:
+        """怎么拉起本机的 Ollama：[llm] launch 填了就用它；Windows 上找默认安装位置；再不行用 ollama serve。"""
+        import os
+        import shutil
+        from pathlib import Path
+
+        if self.launch:
+            return [self.launch]
+        if os.name == "nt":
+            app = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama app.exe"
+            if app.exists():
+                return [str(app)]
+        exe = shutil.which("ollama")
+        return [exe, "serve"] if exe else None
+
+    def ensure_server(self, wait: float = 30.0) -> bool:
+        """本机 Ollama 没开就拉起来（12-14 实测：电脑重启后 Ollama 没自启，她一直“积极拒绝”、不说话）。
+        每分钟最多试一次。返回服务现在能不能连上。"""
+        import socket
+        import subprocess
+        import time
+        from urllib.parse import urlparse
+
+        u = urlparse(self.base)
+
+        def up():
+            try:
+                with socket.create_connection((u.hostname or "127.0.0.1", u.port or 11434), timeout=1.0):
+                    return True
+            except OSError:
+                return False
+        if up():
+            return True
+        if not self._local() or not self.auto_launch or time.time() - self._launch_t < 60:
+            return False
+        self._launch_t = time.time()
+        cmd = self._launch_cmd()
+        if not cmd:
+            log.warning("本机大模型服务没开，也没找到 Ollama，没法自动拉起")
+            return False
+        log.info("本机大模型服务没开，自动拉起：%s", " ".join(cmd))
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+            subprocess.Popen(cmd, creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except OSError as e:
+            log.warning("拉起 Ollama 失败：%s", e)
+            return False
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            if up():
+                log.info("大模型服务起来了")
+                return True
+            time.sleep(0.5)
+        log.warning("等了 %d 秒大模型服务还没起来", int(wait))
+        return False
+
     def check(self) -> str | None:
         """返回 None 表示正常，否则返回给人看的错误说明。"""
+        self.ensure_server()
         try:
             if self.provider == "ollama":
                 r = self.client.get(f"{self.base}/api/tags")
@@ -121,6 +190,8 @@ class LLM:
             tools = None
         temp = self.temperature if temperature is None else float(temperature)
         messages = self._vram_guard(messages)
+        if self._local() and not self.ensure_server(wait=20):
+            raise LLMDown(f"连不上本机大模型服务 {self.base}")
         try:
             if self.provider == "ollama":
                 yield from self._ollama(messages, tools, max_tokens, temp)

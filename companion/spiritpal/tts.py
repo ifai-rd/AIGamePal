@@ -508,12 +508,46 @@ class GptSovitsTTS(TTS):
             self._kokoro = KokoroTTS(self.cfg.get("_kokoro", {}) or {}, self.voice)
         return self._kokoro.synth(text)
 
+    def _revive(self) -> bool:
+        """服务连不上：自己拉起的那个挂了就重新拉（每分钟最多试一次）。返回服务现在能不能用。
+        12-14 实测：服务中途退出后，每句都报“目标计算机积极拒绝”，她一直不出声。"""
+        if self._alive():
+            return True
+        if not self.cfg.get("launch"):
+            return False
+        if self.proc is not None and self.proc.poll() is not None:
+            log.warning("GPT-SoVITS 服务退出了（退出码 %s），重新拉起", self.proc.returncode)
+            self.proc = None
+            PID_FILE.unlink(missing_ok=True)
+        now = time.time()
+        if self.proc is not None or now - getattr(self, "_revive_t", 0) < 60:
+            return False   # 还在启动中，或者刚试过：这句先用备用声音
+        self._revive_t = now
+
+        def bg():   # 在后台拉（CPU 版要 15 秒左右），这期间先用备用声音说，不卡住她
+            try:
+                self._ensure_server()
+                self._set_weights(*self._weights)
+            except Exception as e:  # noqa: BLE001
+                log.warning("GPT-SoVITS 重新拉起失败：%s（先用备用声音说）", e)
+        import threading
+
+        threading.Thread(target=bg, daemon=True, name="gsv-revive").start()
+        return False
+
+    def _fallback(self, text, why: str):
+        if not getattr(self, "_fallback_warned", False):
+            log.warning("GPT-SoVITS 用不了（%s），先用 Kokoro 说，服务恢复后自动换回", why)
+            self._fallback_warned = True
+        if self._kokoro is None:
+            self._kokoro = KokoroTTS(self.cfg.get("_kokoro", {}) or {}, self.voice)
+        return self._kokoro.synth(text)
+
     def synth(self, text):
         if in_quiet_hours(self.quiet):
             return self._quiet_fallback(text)
-        if self.proc is None and self.cfg.get("launch") and not self._alive():
-            self._ensure_server()   # 过了安静时段，重新拉起
-            self._set_weights(*self._weights)
+        if not self._revive():
+            return self._fallback(text, f"连不上 {self.url}")
         params = {
             "text": text, "text_lang": "zh",
             "ref_audio_path": self.ref,
@@ -521,8 +555,14 @@ class GptSovitsTTS(TTS):
             "prompt_lang": self.cfg.get("prompt_lang", "zh"),
             "media_type": "wav", "streaming_mode": False, "speed_factor": self.speed,
         }
-        r = self.client.post(self.cfg.get("url", "http://127.0.0.1:9880/tts"), json=params)
+        import httpx
+
+        try:
+            r = self.client.post(self.cfg.get("url", "http://127.0.0.1:9880/tts"), json=params)
+        except httpx.ConnectError as e:   # 刚才还在，这一下挂了
+            return self._fallback(text, str(e))
         r.raise_for_status()
+        self._fallback_warned = False
         return _wav_bytes_to_np(r.content)
 
 

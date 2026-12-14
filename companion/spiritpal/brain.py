@@ -879,11 +879,14 @@ class Brain:
                 else:
                     self._react(payload)
             except Exception as e:
-                from .llm import LowVRAM
-                if isinstance(e, LowVRAM):
+                import httpx
+                from .llm import LLMDown, LowVRAM
+                if isinstance(e, (LowVRAM, LLMDown, httpx.ConnectError)):
                     if kind == "user":   # 玩家问的不能一声不吭
-                        self.speaker.say(self._p("显卡这会儿太忙啦，{me}缓一下，你过几秒再问我~").replace(
-                            "{me}", self.persona.names["me"]), "neutral")
+                        line = ("显卡这会儿太忙啦，{me}缓一下，你过几秒再问我~" if isinstance(e, LowVRAM)
+                                else "{me}的脑子还没开机（大模型连不上），等我一会儿再问~")
+                        self.speaker.say(self._p(line).replace("{me}", self.persona.names["me"]), "neutral")
+                    log.warning("这次没想出话：%s", e)
                     continue
                 log.exception("处理失败")
                 if self.ui:
