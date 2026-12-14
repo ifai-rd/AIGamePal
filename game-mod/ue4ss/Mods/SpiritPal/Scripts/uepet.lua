@@ -158,6 +158,33 @@ function M.build(body, cfg)
             if mid then okn = okn + 1; why = w else bad = bad + 1; why = w end
         end
         matNote = ("材质 %d 槽贴上 %s"):format(okn, tostring(why)) .. (bad > 0 and ("，%d 槽没贴上"):format(bad) or "")
+    elseif want ~= "keep" then
+        -- 写材质名字（比如 M_BigFatFish_UV）：从模型同一个文件夹加载，也可以写完整路径
+        local mp = want
+        if not mp:find("/", 1, true) then
+            local dir = path:match("^(.*)/[^/]*$") or ""
+            mp = dir .. "/" .. want .. "." .. want
+        elseif not mp:find(".", 1, true) then
+            mp = mp .. "." .. (mp:match("([^/]+)$") or "")
+        end
+        local m = U.load(mp)
+        if m then
+            local n = tonumber((U.call(comp, "GetNumMaterials"))) or 1
+            for i = 0, math.max(0, n - 1) do U.ok(comp, "SetMaterial", i, m) end
+            matNote = "材质换成 " .. want
+        else
+            matNote = "材质加载不了 " .. mp
+        end
+    end
+    if want == "keep" or not (want == "char" or want == "skin") then
+        -- 写出现在每个槽实际用的材质，确认用的是包里哪一个
+        local used = {}
+        local n = tonumber((U.call(comp, "GetNumMaterials"))) or 0
+        for i = 0, math.min(n, 4) - 1 do
+            local m = U.call(comp, "GetMaterial", i)
+            used[#used + 1] = U.valid(m) and (U.str(U.call(m, "GetName")) or "?") or "空"
+        end
+        matNote = matNote .. "（槽：" .. table.concat(used, " ") .. "）"
     end
     if mode == "anim" then U.ok(comp, "SetAnimationMode", 1) end   -- 1 = 直接放动作资源（不用动画蓝图）
     local s = cfg.PetScale or 1

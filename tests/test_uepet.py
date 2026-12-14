@@ -295,7 +295,25 @@ return why, HD.charList == nil
     assert cleared
 
 
+def test_named_material():
+    """PetMaterial 写材质名字：从模型同一个文件夹加载，所有槽都换上，日志写出槽里实际的材质。"""
+    L = new_lua()
+    L.execute(FAKE)
+    note = L.execute(r'''
+local DBG = { IsValid = function() return true end, GetName = function() return "M_Fish_UV" end }
+ASSETS["/Game/P/M_Fish_UV.M_Fish_UV"] = DBG
+local slots = {}
+COMP.GetNumMaterials = function() return 2 end
+COMP.SetMaterial = function(self, i, m) slots[i] = m end
+COMP.GetMaterial = function(self, i) return slots[i] end
+local pet, note = require("uepet").build(FAKEBODY, { PetAsset = "/Game/P/SK_Fish.SK_Fish", PetMaterial = "M_Fish_UV" })
+return note
+''')
+    assert "材质换成 M_Fish_UV" in note and "槽：M_Fish_UV M_Fish_UV" in note, note
+
+
 if __name__ == "__main__":
+    test_named_material()
     test_char_material()
     test_bones_mode()
     test_load_falls_back_to_soft_ref()

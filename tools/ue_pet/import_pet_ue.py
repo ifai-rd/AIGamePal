@@ -194,18 +194,46 @@ if WITH_MAT:
     mel.connect_material_property(spec, "", unreal.MaterialProperty.MP_SPECULAR)
     mat.set_editor_property("used_with_skeletal_mesh", True)
     mel.recompile_material(mat)
+    eal.save_loaded_asset(mat)
 
-    mats = mesh.get_editor_property("materials")
-    for m in mats:
-        m.set_editor_property("material_interface", mat)
-    mesh.set_editor_property("materials", mats)
+    # 排查用的两个材质（游戏里 PetMaterial 写名字就能切过去）：
+    #   M_<Name>_UV：把贴图坐标直接当颜色（红绿渐变 = 坐标在；一个颜色 = 坐标丢了）
+    #   M_<Name>_Unlit：不受光照、只显示贴图（看贴图本身对不对）
+    dbg = tools.create_asset(f"M_{name}_UV", dest, unreal.Material, unreal.MaterialFactoryNew())
+    tc = mel.create_material_expression(dbg, unreal.MaterialExpressionTextureCoordinate, -600, 0)
+    frac = mel.create_material_expression(dbg, unreal.MaterialExpressionFrac, -400, 0)
+    mel.connect_material_expressions(tc, "", frac, "")
+    mel.connect_material_property(frac, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    dbg.set_editor_property("used_with_skeletal_mesh", True)
+    mel.recompile_material(dbg)
+    eal.save_loaded_asset(dbg)
+    if textures:
+        ul = tools.create_asset(f"M_{name}_Unlit", dest, unreal.Material, unreal.MaterialFactoryNew())
+        ul.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+        ut = mel.create_material_expression(ul, unreal.MaterialExpressionTextureSampleParameter2D, -600, 0)
+        ut.set_editor_property("parameter_name", "BaseColorTex")
+        ut.set_editor_property("texture", unreal.load_asset(textures[0]))
+        mel.connect_material_property(ut, "RGB", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        ul.set_editor_property("used_with_skeletal_mesh", True)
+        mel.recompile_material(ul)
+        eal.save_loaded_asset(ul)
+    use = mat
 else:
     # 材质槽全部换成引擎默认材质（游戏里一定有）
-    default = unreal.load_asset("/Engine/EngineMaterials/WorldGridMaterial")
-    mats = mesh.get_editor_property("materials")
-    for m in mats:
-        m.set_editor_property("material_interface", default)
-    mesh.set_editor_property("materials", mats)
+    use = unreal.load_asset("/Engine/EngineMaterials/WorldGridMaterial")
+
+# 注意：get_editor_property 拿到的是拷贝，改完要按下标放回去，不然材质槽还是 FBX 自带的那个
+# （12-15 实机：整只一个颜色，多半就是这个原因）
+mats = mesh.get_editor_property("materials")
+for i in range(len(mats)):
+    slot = mats[i]
+    slot.set_editor_property("material_interface", use)
+    mats[i] = slot
+mesh.set_editor_property("materials", mats)
+eal.save_loaded_asset(mesh)
+got = [str(s.get_editor_property("material_interface").get_path_name()) if s.get_editor_property("material_interface") else "空"
+       for s in mesh.get_editor_property("materials")]
+print(f"材质槽：{len(got)} 个 → " + "，".join(got))
 eal.save_directory(dest)
 
 print(f"OK {dest}/SK_{name} 动作 {len(anims)} 段 贴图 {len(textures)} 张")
