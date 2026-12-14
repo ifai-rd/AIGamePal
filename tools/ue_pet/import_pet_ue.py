@@ -1,0 +1,136 @@
+"""在虚幻编辑器（命令行）里运行：把 rig_pet.py 导出的 .fbx 导入成骨骼模型 + 动作，建受光照材质，保存。
+
+UnrealEditor-Cmd.exe ProjectPBZ.uproject -run=pythonscript -script="import_pet_ue.py <fbx> <Name>"
+
+产出（都在 /Game/AIGamePal/<Name>/）：
+  SK_<Name>（骨骼模型）、SK_<Name>_Skeleton、A_idle / A_walk / A_fly …（每段动作一个）、M_<Name>（材质）
+最后打印 config.lua 要填的 PetAsset / PetAnims 两行。
+材质：底色贴图 × Tint（颜色倍数，默认 1）→ 底色；Roughness 0.75、Specular 0.3（哑光，不发白）。
+这几个是材质参数，游戏里可以再调。
+"""
+import sys
+
+import unreal
+
+fbx, name = sys.argv[1].replace("\\", "/"), sys.argv[2]
+dest = f"/Game/AIGamePal/{name}"
+eal = unreal.EditorAssetLibrary
+tools = unreal.AssetToolsHelpers.get_asset_tools()
+mel = unreal.MaterialEditingLibrary
+
+# 用老的 FBX 导入器（5.x 默认走 Interchange，会不认下面这些 FbxImportUI 选项）
+try:
+    unreal.SystemLibrary.execute_console_command(None, "Interchange.FeatureFlags.Import.FBX False")
+except Exception as e:  # noqa: BLE001
+    unreal.log_warning(f"关不掉 Interchange：{e}")
+
+
+def setp(obj, key, value):
+    """不同小版本的虚幻选项名不一样：有就设，没有就跳过并记一笔。"""
+    try:
+        obj.set_editor_property(key, value)
+    except Exception:  # noqa: BLE001
+        unreal.log_warning(f"这个版本没有导入选项 {key}，跳过")
+
+
+if eal.does_directory_exist(dest):
+    try:
+        eal.delete_directory(dest)      # 重新打包时清掉旧的
+    except Exception as e:  # noqa: BLE001
+        unreal.log_warning(f"旧目录删不掉（打包脚本会先删文件），接着覆盖导入：{e}")
+
+task = unreal.AssetImportTask()
+task.filename = fbx
+task.destination_path = dest
+task.destination_name = f"SK_{name}"
+task.automated = True
+task.replace_existing = True
+task.save = True
+opt = unreal.FbxImportUI()
+setp(opt, "import_mesh", True)
+setp(opt, "import_as_skeletal", True)
+setp(opt, "mesh_type_to_import", unreal.FBXImportType.FBXIT_SKELETAL_MESH)
+setp(opt, "import_animations", True)
+setp(opt, "create_physics_asset", False)
+setp(opt, "import_materials", True)
+setp(opt, "import_textures", True)
+sk = opt.get_editor_property("skeletal_mesh_import_data")
+setp(sk, "import_morph_targets", False)
+setp(sk, "convert_scene", True)
+an = opt.get_editor_property("anim_sequence_import_data")
+setp(an, "import_bone_tracks", True)
+setp(an, "animation_length", unreal.FBXAnimationLengthImportType.FBXALIT_EXPORTED_TIME)
+task.options = opt
+tools.import_asset_tasks([task])
+
+mesh = unreal.load_asset(f"{dest}/SK_{name}")
+if not mesh:
+    print("导入失败：没有生成 SK_" + name)     # 打包脚本靠这行和下面的 OK 行判断成败
+    raise SystemExit(1)
+
+
+def assets_of(cls_name):
+    out = []
+    for a in eal.list_assets(dest, recursive=True, include_folder=False):
+        d = eal.find_asset_data(a)
+        if str(d.get_editor_property("asset_class_path").get_editor_property("asset_name")) == cls_name:
+            out.append(a.split(".")[0])
+    return out
+
+
+# 动作改名成 A_<动作名>（FBX 导入时叫 SK_<Name>_Anim_<动作名> 之类）
+TAKES = ["idle", "walk", "flyfast", "fly", "hover", "talk", "stretch", "look", "spin", "hop", "wag", "wave", "scratch", "doze"]
+anims = {}
+for path in assets_of("AnimSequence"):
+    base = path.rsplit("/", 1)[-1]
+    low = base.lower()
+    take = None
+    for t in TAKES:     # flyfast 排在 fly 前面，先认长的
+        if low.endswith("_" + t) or low.endswith("anim_" + t) or low == t:
+            take = t
+            break
+    if take is None or take in anims:
+        unreal.log_warning(f"认不出的动作：{base}")
+        continue
+    new = f"{dest}/A_{take}"
+    if path != new:
+        eal.rename_asset(path, new)
+    anims[take] = new
+
+# 受光照材质
+textures = assets_of("Texture2D")
+mat = tools.create_asset(f"M_{name}", dest, unreal.Material, unreal.MaterialFactoryNew())
+tint = mel.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -600, 120)
+tint.set_editor_property("parameter_name", "Tint")
+tint.set_editor_property("default_value", unreal.LinearColor(1, 1, 1, 1))
+mul = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -250, 0)
+if textures:
+    tex = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSampleParameter2D, -600, -100)
+    tex.set_editor_property("parameter_name", "BaseColorTex")
+    tex.set_editor_property("texture", unreal.load_asset(textures[0]))
+    mel.connect_material_expressions(tex, "RGB", mul, "A")
+else:
+    vc = mel.create_material_expression(mat, unreal.MaterialExpressionVertexColor, -600, -100)
+    mel.connect_material_expressions(vc, "", mul, "A")
+mel.connect_material_expressions(tint, "", mul, "B")
+mel.connect_material_property(mul, "", unreal.MaterialProperty.MP_BASE_COLOR)
+rough = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -400, 250)
+rough.set_editor_property("parameter_name", "Roughness")
+rough.set_editor_property("default_value", 0.75)
+mel.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+spec = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -400, 350)
+spec.set_editor_property("parameter_name", "Specular")
+spec.set_editor_property("default_value", 0.3)
+mel.connect_material_property(spec, "", unreal.MaterialProperty.MP_SPECULAR)
+mat.set_editor_property("used_with_skeletal_mesh", True)
+mel.recompile_material(mat)
+
+mats = mesh.get_editor_property("materials")
+for m in mats:
+    m.set_editor_property("material_interface", mat)
+mesh.set_editor_property("materials", mats)
+eal.save_directory(dest)
+
+print(f"OK {dest}/SK_{name} 动作 {len(anims)} 段 贴图 {len(textures)} 张")
+print(f'PetAsset = "{dest}/SK_{name}.SK_{name}",')
+print("PetAnims = { " + ", ".join(f'{k} = "{v}.{v.rsplit("/", 1)[-1]}"' for k, v in sorted(anims.items())) + " },")

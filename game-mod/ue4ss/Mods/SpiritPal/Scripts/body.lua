@@ -165,10 +165,30 @@ function Body:_build()
     self.hdPartCount = nil
     self.hasHD = nil
     self.hdFoot = nil
+    self.report.ue = nil
     local material = firstMaterial()
     self.report.material = material and "ok" or "missing"
+    -- 虚幻打包的骨骼模型（PetAsset）：有就优先用，带自己的材质和动作（uepet.lua）
+    self.uePet = nil
+    if type(self.cfg.PetAsset) == "string" and self.cfg.PetAsset ~= "" and self.cfg.PetAsset ~= "none" then
+        local okp, pet, pnote = pcall(function() return require("uepet").build(self, self.cfg) end)
+        if okp and pet then
+            self.uePet = pet
+            self.parts[#self.parts + 1] = { def = { name = "uepet", loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { 1, 1, 1 } }, comp = pet.comp, ue = true }
+            self.report.override = "ok"
+            self.report.ue = "ok"
+            self.hasHD = true            -- 和高清模型一样：能落地走路、做小动作
+            self.hdFoot = pet.foot
+            self.acts = nil
+            self.lightScale = self.cfg.PetLightScale or 0   -- 自己的受光照材质，不要自带小灯
+            U.log("虚幻模型 " .. self.cfg.PetAsset .. "：" .. tostring(pnote))
+        else
+            self.report.ue = tostring(okp and pnote or pet)
+            U.log("虚幻模型用不了，改用导入的模型：" .. self.report.ue)
+        end
+    end
     local override = self.cfg.BodyMeshOverride
-    if type(override) == "string" and override ~= "" then
+    if self.report.ue ~= "ok" and type(override) == "string" and override ~= "" then
         local mesh = U.load(override)
         local comp = mesh and self:_addComponent("/Script/Engine.StaticMeshComponent")
         if comp and U.call(comp, "SetStaticMesh", mesh) ~= false then
@@ -477,7 +497,14 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             local roles = {}
             for _, p in ipairs(self.parts) do if p.hdPart then roles[#roles + 1] = p.hdPart end end
             local IA = require("idleacts")
-            self.acts = IA.new(self.cfg, IA.hasFrom(roles))
+            local acfg = self.cfg
+            if self.uePet then
+                -- 虚幻模型：只做有对应动作的小动作（伸懒腰、挥手……要在虚幻里做好）
+                local only = {}
+                for _, k in ipairs(IA.ORDER) do if self.uePet.anims[k] then only[#only + 1] = k end end
+                acfg = setmetatable({ HDActs = only }, { __index = self.cfg })
+            end
+            self.acts = IA.new(acfg, IA.hasFrom(roles))
         end
         local talking = headScale and math.abs((headScale.Z or 1) - 1) > 0.02
         -- 站着不动或落在肩上、不在战斗、不在说话时才做
@@ -493,6 +520,10 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             U.log("小动作：" .. tostring(require("idleacts").CLIPS[key].name))
         elseif not key then
             self.actLogged = nil
+        end
+        if self.uePet then
+            -- 虚幻模型的动作由骨骼动画负责：状态变了才换动作，平时不调引擎
+            require("uepet").update(self.uePet, st, talking, self.hdTime, key)
         end
     end
     for pi_, p in ipairs(self.parts) do
@@ -515,7 +546,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             end
             goto continue
         end
-        if p.voxel then goto continue end
+        if p.voxel or p.ue then goto continue end
         -- 静态部件（眼睛、触角等）只摆一次，省掉每帧的引擎调用
         local squash = d.squash or d.name == "head" or d.name == "dress" or d.name == "hair"
         local animated = d.wing or d.lamp or squash

@@ -1,0 +1,141 @@
+"""虚幻打包的宠物（站长 12-14 选的方案）：pak 里的骨骼模型挂到精灵身上，按状态放动作，状态不变不调引擎；
+加载不了就退回导入的模型。"""
+import pathlib
+
+from lupa import lua54
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "game-mod/ue4ss/Mods/SpiritPal/Scripts"
+
+
+def new_lua():
+    L = lua54.LuaRuntime(unpack_returned_tuples=True)
+    L.execute(f'package.path = [[{SCRIPTS.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end')
+    return L
+
+
+FAKE = r'''
+U = require("util")
+U.log = function(s) LOGS[#LOGS + 1] = s end
+LOGS, CALLS = {}, {}
+local function obj(name, extra)
+  local o = { name = name, IsValid = function() return true end }
+  for k, v in pairs(extra or {}) do o[k] = v end
+  return o
+end
+ASSETS = {
+  ["/Game/P/SK_Fish.SK_Fish"] = obj("SK_Fish"),
+  ["/Game/P/A_Idle.A_Idle"] = obj("A_Idle", { GetPlayLength = function() return 3 end }),
+  ["/Game/P/A_Walk.A_Walk"] = obj("A_Walk", { GetPlayLength = function() return 1 end }),
+  ["/Game/P/A_Wave.A_Wave"] = obj("A_Wave", { GetPlayLength = function() return 2 end }),
+}
+LoadAsset = function(p) return ASSETS[p] end
+StaticFindObject = function(p) if p:find("SkeletalMeshComponent") then return obj("cls") end end
+COMP = obj("skc", {
+  SetSkeletalMeshAsset = function(self, m) CALLS[#CALLS + 1] = "mesh:" .. m.name end,
+  SetCollisionEnabled = function() end,
+  SetCastShadow = function(self, v) CALLS[#CALLS + 1] = "shadow:" .. tostring(v) end,
+  SetAnimationMode = function() end,
+  K2_SetRelativeTransform = function(self, t) CALLS[#CALLS + 1] = "z:" .. t.Translation.Z end,
+  PlayAnimation = function(self, a, loop) CALLS[#CALLS + 1] = "play:" .. a.name .. ":" .. tostring(loop) end,
+})
+FAKEBODY = { _addComponent = function() return COMP end }
+CFG = { PetAsset = "/Game/P/SK_Fish.SK_Fish", PetFootOffset = 25,
+  PetAnims = { idle = "/Game/P/A_Idle.A_Idle", walk = "/Game/P/A_Walk.A_Walk", wave = "/Game/P/A_Wave.A_Wave", fly = "/Game/P/A_Missing.A_Missing" } }
+'''
+
+
+def test_state_and_fallback():
+    L = new_lua()
+    P = L.eval('require("uepet")')[0]
+    st = lambda s: L.eval(s)  # noqa: E731
+    assert P.stateOf(st("{ walk = 1, speed = 100 }"), False) == "walk"
+    assert P.stateOf(st("{ walk = 1, speed = 0 }"), False) == "idle"
+    assert P.stateOf(st("{ perch = 1 }"), True) == "talk"
+    assert P.stateOf(st("{ speed = 600 }"), False) == "flyfast"
+    assert P.stateOf(st("{ speed = 0 }"), False) == "hover"
+    anims = L.eval("{ idle = true, walk = true }")
+    assert P.pick(anims, "flyfast") == "idle", "没有飞的动作就退回待机"
+    assert P.pick(anims, "walk") == "walk"
+
+
+def test_build_and_update_only_on_change():
+    L = new_lua()
+    L.execute(FAKE)
+    res = L.execute(r'''
+local P = require("uepet")
+local pet, note = P.build(FAKEBODY, CFG)
+local n0 = #CALLS
+for i = 1, 60 do P.update(pet, { walk = 1, speed = 0 }, false, i / 60, nil) end
+local n1 = #CALLS
+for i = 1, 60 do P.update(pet, { walk = 1, speed = 120 }, false, 1 + i / 60, nil) end
+-- 小动作 wave：放一次，放完回到待机
+P.update(pet, { walk = 1, speed = 0 }, false, 3, "wave")
+for i = 1, 60 do P.update(pet, { walk = 1, speed = 0 }, false, 3 + i / 60, "wave") end
+local during = pet.cur
+for i = 1, 120 do P.update(pet, { walk = 1, speed = 0 }, false, 4.1 + i / 60, nil) end
+return note, table.concat(CALLS, ","), n1 - n0, during, pet.cur
+''')
+    note, calls, idle_calls, during, after = res
+    print("虚幻模型：", note, "|", calls)
+    assert "mesh:SK_Fish" in calls and "shadow:true" in calls and "z:-25" in calls
+    assert "加载不了的动作 fly" in note
+    assert idle_calls == 1, "一直待机只放一次动作"
+    assert calls.count("play:A_Walk:true") == 1
+    assert "play:A_Wave:false" in calls and during == "wave" and after == "idle", "小动作放一次就回到待机"
+
+
+def test_body_falls_back_when_pak_missing():
+    L = new_lua()
+    L.execute(FAKE)
+    res = L.execute(r'''
+local Body = require("body")
+local cfg = setmetatable({ PetAsset = "/Game/P/Nope.Nope" }, { __index = require("config") })
+local b = Body.new(cfg, nil)
+b.world = "w"
+b._addComponent = function() return nil, "x" end
+pcall(function() b:_build() end)
+return b.report.ue, b.uePet == nil
+''')
+    why, none = res
+    assert none and "加载不了" in why and "~mods" in why, why
+    assert any("改用导入的模型" in s for s in L.eval("LOGS").values())
+
+
+def test_short_name_and_live_setting():
+    """settings.txt 里写 PetAsset<Tab>BigFatFish 就够了：路径和 14 段动作自动展开，改了会重新生成精灵。"""
+    L = new_lua()
+    L.execute(FAKE)
+    res = L.execute(r'''
+local P = require("uepet")
+local path, anims = P.expand({ PetAsset = "BigFatFish", PetAnims = {} })
+local n = 0
+for _ in pairs(anims) do n = n + 1 end
+local none = P.expand({ PetAsset = "none" })
+local LC = require("livecfg")
+local cfg = { PetAsset = "", PetYaw = 0, Skin = "ayin" }
+local S = { skinId = "ayin" }
+LC.apply("PetAsset\tBigFatFish\n", cfg, S)
+local first = S.pendingSkin
+S.pendingSkin = nil
+LC.apply("PetAsset\tBigFatFish\nPetYaw\t-90\n", cfg, S)
+local yaw = S.pendingSkin
+S.pendingSkin = nil
+LC.apply("PetAsset\tBigFatFish\nPetYaw\t-90\n", cfg, S)
+return path, anims.flyfast, n, none == nil, cfg.PetAsset, first, cfg.PetYaw, yaw, S.pendingSkin == nil
+''')
+    path, ff, n, none, asset, first, yaw, yawre, same = res
+    assert path == "/Game/AIGamePal/BigFatFish/SK_BigFatFish.SK_BigFatFish", path
+    assert ff == "/Game/AIGamePal/BigFatFish/A_flyfast.A_flyfast" and n == 14
+    assert none, "none 表示不用"
+    assert asset == "BigFatFish" and first == "ayin", "换了模型要重新生成"
+    assert yaw == -90 and yawre == "ayin", "改朝向也要重新生成"
+    assert same, "没变就不重新生成"
+
+
+if __name__ == "__main__":
+    test_short_name_and_live_setting()
+    test_state_and_fallback()
+    test_build_and_update_only_on_change()
+    test_body_falls_back_when_pak_missing()
+    print("PASS uepet")

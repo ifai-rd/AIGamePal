@@ -10,7 +10,10 @@ local NUM = {
     LightIntensity = { 0, 5000 }, LightRadius = { 50, 800 }, BubbleFontSize = { 12, 40 },
     WingAmplitude = { 0.3, 1.8 }, IdleOrbitRadius = { 40, 250 },
     PerchDelay = { 2, 60 }, PerchSide = { 0, 80 }, PerchHeight = { 20, 140 },
+    PetScale = { 0.2, 5 }, PetYaw = { -180, 180 }, PetFootOffset = { -100, 200 },
 }
+-- 改了这些键要把精灵重新生成一遍才看得到（虚幻打包的宠物：模型、大小、朝向、脚底高度）
+local REBUILD = { PetAsset = true, PetScale = true, PetYaw = true, PetFootOffset = true }
 -- 头顶名字换了个键（ShowName）：老的 settings.txt 里存着 ShowNameTag = 1，默认改成不显示后不能被它顶回去
 local BOOL = { ShowBubble = true, HideInCombat = true }
 local ALIAS = { ShowName = "ShowNameTag" }
@@ -46,6 +49,7 @@ function M.apply(text, cfg, S)
                     if cfg[k] ~= x then
                         cfg[k] = x
                         if k == "Scale" then S.scaleSet = false end
+                        if REBUILD[k] then S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin end
                     end
                     n = n + 1
                 end
@@ -71,6 +75,13 @@ function M.apply(text, cfg, S)
                     cfg.HideInCombat = (v == "hide")
                     n = n + 1
                 end
+            elseif k == "PetAsset" then
+                -- 虚幻打包的宠物：写打包时的名字（比如 BigFatFish）或完整路径；空或 none 表示不用
+                if cfg.PetAsset ~= v then
+                    cfg.PetAsset = v
+                    S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin
+                end
+                n = n + 1
             elseif STR[k] and v ~= "" then
                 cfg[k] = v
                 if k == "Mode" and S.follow then S.follow:setMode(v) end
