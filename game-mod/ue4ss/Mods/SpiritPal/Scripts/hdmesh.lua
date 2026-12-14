@@ -32,6 +32,7 @@ M.SKIP_WORDS = { "landscape", "terrain", "foliage", "grass", "tree", "water", "o
     "decal", "ui", "widget", "hud", "post", "pp_", "font", "text", "particle", "fx", "niagara", "cascade", "volume",
     "fog", "glass", "translucent", "skin", "debug", "editor", "preview", "wireframe",
     "basepbr" }   -- BasePBR：12-12 实机读得到 BaseColor 参数，但贴图不参与出色，整只纯白
+M.BAD_BASE_WORDS = { "environment", "env_", "statue", "moss", "rock", "stone", "cliff", "ground", "wall", "blend", "layer" }
 M.MAX_SCAN = 400       -- 最多看多少个已加载的材质
 M.MAX_TRY = 30         -- 最多真去试多少个
 
@@ -78,11 +79,13 @@ function M.scanLit()
 end
 
 -- 烘明暗前的原色贴图：x_0.png → x_0_raw.png（和 companion/spiritpal/skins.py 的 raw_texture_name 相同）
-function M.rawName(file)
+-- swapRB：红蓝对调的那份 x_0_rawbgr.png
+function M.rawName(file, swapRB)
     if type(file) ~= "string" then return nil end
+    local suf = swapRB and "_rawbgr" or "_raw"
     local stem, ext = file:match("^(.*)%.([^.]+)$")
-    if stem then return stem .. "_raw." .. ext end
-    return file .. "_raw"
+    if stem then return stem .. suf .. "." .. ext end
+    return file .. suf
 end
 
 -- 参数名像“底色贴图”的（不分大小写）
@@ -171,6 +174,12 @@ function M.scanMIC()
                     local score = 10 - others * 2 + (blend == 0 and 1 or 0)
                     for _, w in ipairs({ "prop", "master", "base", "standard", "simple", "common", "general", "opaque", "char", "npc" }) do
                         if n:find(w, 1, true) then score = score + 1 end
+                    end
+                    -- 12-14 实机：HLOD 的 FlattenMaterial 贴图和明暗都对（就是个简单的“底色 + 法线”材质），排最前；
+                    -- 环境母材质（MA_Environment 之类）会混自己的苔藓、石头纹，贴图不生效，排最后
+                    if n:find("flatten", 1, true) then score = score + 20 end
+                    for _, w in ipairs(M.BAD_BASE_WORDS) do
+                        if n:find(w, 1, true) then score = score - 20 end
                     end
                     local names = {}
                     for _, t in ipairs(texs) do names[#names + 1] = t.name .. "=" .. (t.texName ~= "" and t.texName or "?") end
@@ -453,9 +462,19 @@ function M.build(body, skin, world, cfg)
         if not ok then return "画网格出错：" .. tostring(e) end
         local tex = loadTex(sec.tex)
         -- 原色贴图（导入时另存的 _raw.png）给受光照材质用；旧导入的没有，就用烘过的那张
-        local raw = tex and cfg.HDMaterial ~= "unlit" and io.open(skin.dir .. (M.rawName(sec.tex) or ""), "rb")
-        if raw then raw:close() end
-        local texRaw = raw and loadTex(M.rawName(sec.tex)) or nil
+        -- 12-14 实机：HLOD 受光照材质红蓝通道是反的，默认用红蓝对调的那份（HDLitSwapRB = false 换回来）
+        local texRaw = nil
+        if tex and cfg.HDMaterial ~= "unlit" then
+            local names = cfg.HDLitSwapRB ~= false and { M.rawName(sec.tex, true), M.rawName(sec.tex) } or { M.rawName(sec.tex) }
+            for _, nm in ipairs(names) do
+                local f = io.open(skin.dir .. nm, "rb")
+                if f then
+                    f:close()
+                    texRaw = loadTex(nm)
+                    if texRaw then break end
+                end
+            end
+        end
         local mid, name, lit = nil, nil, nil
         if tex then mid, name, lit = texturedMaterial(c, idx, texRaw or tex, tex, cfg) end
         if mid and lit and not paramNote then
