@@ -375,6 +375,24 @@ if WITH_MAT:
         mel.set_material_instance_parent(ours, parent)
         # --albedo-game=/Game/.../T_Xxx.T_Xxx：底色改用游戏自己的一张贴图（排查用：看是不是我们烹的贴图游戏读不了）。
         # 本工程里在同一路径放一张替身贴图，打包时不进包，游戏里接到真正那张。
+        # --albedo-png=D:/x/uv_test.png：底色用一张直接从 png 新导入的贴图（不经 FBX 复制，排查用）
+        ap = arg("--albedo-png")
+        if ap:
+            task = unreal.AssetImportTask()
+            task.filename = ap
+            task.destination_path = dest
+            task.destination_name = f"T_{name}_Png"
+            task.automated = True
+            task.replace_existing = True
+            task.save = True
+            task.factory = unreal.TextureFactory()
+            tools.import_asset_tasks([task])
+            pt = unreal.load_asset(f"{dest}/T_{name}_Png")
+            if pt:
+                setp(pt, "lod_group", unreal.TextureGroup.TEXTUREGROUP_CHARACTER)
+                eal.save_asset(pt.get_path_name(), only_if_is_dirty=False)
+                our_tex = pt
+            print(f"贴图 {dest}/T_{name}_Png：从 {ap} 新导入{'' if pt else '，失败'}")
         ag = arg("--albedo-game")
         if ag:
             gd, gn = split_path(ag)
