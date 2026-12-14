@@ -63,12 +63,38 @@ function M.expand(cfg)
     return path, anims
 end
 
+-- 加载失败时查一下卡在哪（只在失败时跑一次）：包有没有挂上、LoadAsset 本身能不能用、换种写法能不能加载
+local function try(fn, arg)
+    if type(fn) ~= "function" then return "无此函数" end
+    local ok, r = pcall(fn, arg)
+    if not ok then return "报错 " .. tostring(r) end
+    if U.valid(r) then
+        local n = U.call(r, "GetFullName")
+        return "有（" .. tostring(n or "?") .. "）"
+    end
+    return "没有"
+end
+
+function M.diagnose(path)
+    local pkg = path:match("^([^%.]+)") or path
+    local out = {
+        "包对象 " .. try(StaticFindObject, pkg),
+        "按包名加载 " .. try(LoadAsset, pkg),
+        "完整路径再加载 " .. try(LoadAsset, path),
+        -- 引擎自带的小资源：这个能加载说明 LoadAsset 是好的，问题在我们的包没挂上或版本不对
+        "引擎自带资源 " .. try(LoadAsset, "/Engine/EngineMeshes/Sphere.Sphere"),
+    }
+    local s = "；诊断：" .. table.concat(out, "，")
+    U.log("虚幻模型加载诊断 " .. path .. s)
+    return s
+end
+
 -- 在精灵身上挂骨骼模型。成功返回 { comp, anims = {名字 = 动作资源}, foot }；失败返回 nil, 原因
 function M.build(body, cfg)
     local path, animPaths = M.expand(cfg)
     if not path then return nil, "没设 PetAsset" end
     local mesh = U.load(path)
-    if not mesh then return nil, "加载不了 " .. path .. "（pak 放进 Paks\\~mods 了吗？名字要以 _P 结尾）" end
+    if not mesh then return nil, "加载不了 " .. path .. "（pak 放进 Paks\\~mods 了吗？名字要以 _P 结尾）" .. M.diagnose(path) end
     local comp, err = body:_addComponent("/Script/Engine.SkeletalMeshComponent")
     if not comp then return nil, "骨骼模型组件加不上：" .. tostring(err) end
     -- UE5.1 以后叫 SetSkeletalMeshAsset，老的叫 SetSkeletalMesh
