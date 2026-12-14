@@ -24,12 +24,15 @@ if (-not (Test-Path $cmd)) { throw "找不到 $cmd（UnrealRoot 填虚幻的安�
 $py = (Join-Path $PSScriptRoot "import_pet_ue.py") -replace '\\','/'
 $fbxArg = (Resolve-Path $Fbx).Path -replace '\\','/'
 $log = Join-Path $Work "build_$Name.log"
+Remove-Item $log -ErrorAction SilentlyContinue
+# 日志统一写 UTF-8（Tee-Object 在 PowerShell 5.1 里是 UTF-16，混着追加会乱码）
+function Log([string]$pattern) { process { $_ | Out-File $log -Append -Encoding utf8; if ("$_" -match $pattern) { "$_" } } }
 
 Write-Host "1/3 导入 fbx、建材质……"
-& $cmd $uproject -run=pythonscript "-script=`"$py`" `"$fbxArg`" $Name" -unattended -nosplash -stdout 2>&1 | Tee-Object -FilePath $log | Select-String "OK /Game|PetAsset|PetAnims|Error|导入失败|认不出"
+& $cmd $uproject -run=pythonscript "-script=`"$py`" `"$fbxArg`" $Name" -unattended -nosplash -stdout 2>&1 | Log "OK /Game|PetAsset|PetAnims|Error|导入失败|认不出"
 if (-not (Select-String -Path $log -Pattern "OK /Game/AIGamePal/$Name/" -Quiet)) { throw "导入没成功（日志里没有 OK 行），先别烹饪，详见 $log" }
 Write-Host "2/3 烹饪（第一次要编译着色器，可能要十几分钟）……"
-& $cmd $uproject -run=Cook -TargetPlatform=Windows "-CookDir=$(($proj -replace '\\','/'))/Content/AIGamePal/$Name" -NoDefaultMaps -NoGameAlwaysCook -unattended -nullrhi -nosplash -stdout 2>&1 | Tee-Object -FilePath $log -Append | Select-String "Success|Error|LogCook: Display: Cook"
+& $cmd $uproject -run=Cook -TargetPlatform=Windows "-CookDir=$(($proj -replace '\\','/'))/Content/AIGamePal/$Name" -NoDefaultMaps -NoGameAlwaysCook -unattended -nullrhi -nosplash -stdout 2>&1 | Log "Success|Error|LogCook: Display: Cook"
 if ($LASTEXITCODE -ne 0) { throw "烹饪失败 $LASTEXITCODE，详见 $log" }
 
 Write-Host "3/3 打包……"
@@ -43,7 +46,7 @@ $resp = Join-Path $tmp "response.txt"
 ($files | ForEach-Object { '"{0}" "../../../{1}"' -f ($_.FullName -replace '\\','/'), (($_.FullName.Substring($cooked.Length + 1)) -replace '\\','/') }) | Out-File $resp -Encoding utf8
 $cn = "zzz_AIGamePal_${Name}_P"
 "-Output=`"$Work\out\~mods\$cn.utoc`" -ContainerName=$cn -ResponseFile=`"$resp`"" | Out-File (Join-Path $tmp "commands.txt") -Encoding utf8
-& $pak $uproject "-CreateGlobalContainer=$tmp\global.utoc" "-CookedDirectory=$cooked" "-Commands=$tmp\commands.txt" "-PackageStoreManifest=$cooked\ProjectPBZ\Metadata\packagestore.manifest" "-ScriptObjects=$cooked\ProjectPBZ\Metadata\scriptobjects.bin" -TargetPlatform=Windows -unattended 2>&1 | Tee-Object -FilePath $log -Append | Select-String "Error|Display: Done"
+& $pak $uproject "-CreateGlobalContainer=$tmp\global.utoc" "-CookedDirectory=$cooked" "-Commands=$tmp\commands.txt" "-PackageStoreManifest=$cooked\ProjectPBZ\Metadata\packagestore.manifest" "-ScriptObjects=$cooked\ProjectPBZ\Metadata\scriptobjects.bin" -TargetPlatform=Windows -unattended 2>&1 | Log "Error|Display: Done"
 # IoStore 容器旁边要有一个同名的小 .pak 才会被挂载
 "AIGamePal $Name" | Out-File "$tmp\marker.txt" -Encoding ascii
 "`"$($tmp -replace '\\','/')/marker.txt`" `"../../../ProjectPBZ/Content/AIGamePal/$Name/marker.txt`"" | Out-File "$tmp\marker-resp.txt" -Encoding ascii

@@ -70,7 +70,7 @@ def assets_of(cls_name):
     out = []
     for a in eal.list_assets(dest, recursive=True, include_folder=False):
         d = eal.find_asset_data(a)
-        if str(d.asset_class_path.asset_name) == cls_name:
+        if str(d.get_editor_property("asset_class_path").get_editor_property("asset_name")) == cls_name:
             out.append(a.split(".")[0])
     return out
 
@@ -98,13 +98,13 @@ for path in assets_of("AnimSequence"):
 textures = assets_of("Texture2D")
 mat = tools.create_asset(f"M_{name}", dest, unreal.Material, unreal.MaterialFactoryNew())
 tint = mel.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -600, 120)
-tint.parameter_name = "Tint"
-tint.default_value = unreal.LinearColor(1, 1, 1, 1)
+tint.set_editor_property("parameter_name", "Tint")
+tint.set_editor_property("default_value", unreal.LinearColor(1, 1, 1, 1))
 mul = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -250, 0)
 if textures:
     tex = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSampleParameter2D, -600, -100)
-    tex.parameter_name = "BaseColorTex"
-    tex.texture = unreal.load_asset(textures[0])
+    tex.set_editor_property("parameter_name", "BaseColorTex")
+    tex.set_editor_property("texture", unreal.load_asset(textures[0]))
     mel.connect_material_expressions(tex, "RGB", mul, "A")
 else:
     vc = mel.create_material_expression(mat, unreal.MaterialExpressionVertexColor, -600, -100)
@@ -112,12 +112,12 @@ else:
 mel.connect_material_expressions(tint, "", mul, "B")
 mel.connect_material_property(mul, "", unreal.MaterialProperty.MP_BASE_COLOR)
 rough = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -400, 250)
-rough.parameter_name = "Roughness"
-rough.default_value = 0.75
+rough.set_editor_property("parameter_name", "Roughness")
+rough.set_editor_property("default_value", 0.75)
 mel.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
 spec = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -400, 350)
-spec.parameter_name = "Specular"
-spec.default_value = 0.3
+spec.set_editor_property("parameter_name", "Specular")
+spec.set_editor_property("default_value", 0.3)
 mel.connect_material_property(spec, "", unreal.MaterialProperty.MP_SPECULAR)
 mat.set_editor_property("used_with_skeletal_mesh", True)
 mel.recompile_material(mat)
