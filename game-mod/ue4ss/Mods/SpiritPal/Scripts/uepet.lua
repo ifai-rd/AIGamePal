@@ -1,0 +1,110 @@
+-- 虚幻打包的宠物（站长 12-14 选的方案）：大肥鱼在虚幻编辑器里做成带骨骼、动作和自己材质的模型，
+-- 打成 pak 放进游戏的 Paks\~mods（打包脚本见 tools/ue/）。这里负责在游戏里把它挂到精灵身上，按状态放动作。
+-- 游戏自己的光、影子、雾都会照在它身上，和场景是同一个图层；动作是真骨骼动画，不再拆块硬摆。
+--
+-- config.lua：
+--   PetAsset = "/Game/AIGamePal/BigFatFish/SK_BigFatFish.SK_BigFatFish"   -- 骨骼模型
+--   PetAnims = { idle = "...", walk = "...", fly = "...", flyfast = "...", talk = "...", wave = "...", ... }
+--   PetScale / PetYaw（模型正面和游戏 +X 差几度）/ PetFootOffset（模型原点在脚底时，从精灵中心往下挪多少厘米）
+-- 放动作只在状态变了的时候调一次引擎（PlayAnimation），平时每帧不多调用。
+local U = require("util")
+
+local M = {}
+
+-- 每种状态没有对应动作时，按顺序退到下一个
+M.FALLBACK = {
+    walk = { "walk", "idle" },
+    idle = { "idle" },
+    perch = { "perch", "idle" },
+    hover = { "hover", "fly", "idle" },
+    fly = { "fly", "hover", "idle" },
+    flyfast = { "flyfast", "fly", "hover", "idle" },
+    talk = { "talk", "idle" },
+}
+
+-- 现在该放哪种动作（纯 Lua）。st：跟随状态；talking：在说话
+function M.stateOf(st, talking)
+    st = st or {}
+    local speed = st.speed or 0
+    if (st.walk or 0) > 0.5 then
+        if speed > 30 then return "walk" end
+        return talking and "talk" or "idle"
+    end
+    if (st.perch or 0) > 0.5 then return talking and "talk" or "perch" end
+    if speed > 450 then return "flyfast" end
+    if speed > 60 then return "fly" end
+    return talking and "talk" or "hover"
+end
+
+-- 按退路找有的动作名
+function M.pick(anims, state)
+    for _, k in ipairs(M.FALLBACK[state] or { state, "idle" }) do
+        if anims[k] then return k end
+    end
+    return nil
+end
+
+-- 在精灵身上挂骨骼模型。成功返回 { comp, anims = {名字 = 动作资源}, foot }；失败返回 nil, 原因
+function M.build(body, cfg)
+    local path = cfg.PetAsset
+    if type(path) ~= "string" or path == "" then return nil, "没设 PetAsset" end
+    local mesh = U.load(path)
+    if not mesh then return nil, "加载不了 " .. path .. "（pak 放进 Paks\\~mods 了吗？名字要以 _P 结尾）" end
+    local comp, err = body:_addComponent("/Script/Engine.SkeletalMeshComponent")
+    if not comp then return nil, "骨骼模型组件加不上：" .. tostring(err) end
+    -- UE5.1 以后叫 SetSkeletalMeshAsset，老的叫 SetSkeletalMesh
+    if not U.ok(comp, "SetSkeletalMeshAsset", mesh) and not U.ok(comp, "SetSkeletalMesh", mesh, true) then
+        U.ok(comp, "K2_DestroyComponent", comp)
+        return nil, "设置骨骼模型失败"
+    end
+    U.ok(comp, "SetCollisionEnabled", 0)
+    U.ok(comp, "SetCastShadow", cfg.PetCastShadow ~= false)
+    U.ok(comp, "SetAnimationMode", 1)   -- 1 = 直接放动作资源（不用动画蓝图）
+    local s = cfg.PetScale or 1
+    local foot = cfg.PetFootOffset or 20
+    local hy = math.rad(cfg.PetYaw or 0) / 2
+    U.ok(comp, "K2_SetRelativeTransform", {
+        Translation = { X = 0, Y = 0, Z = -foot },
+        Rotation = { X = 0, Y = 0, Z = math.sin(hy), W = math.cos(hy) },
+        Scale3D = { X = s, Y = s, Z = s },
+    }, false, {}, true)
+    local anims, names, missing = {}, {}, {}
+    for k, p in pairs(cfg.PetAnims or {}) do
+        local a = type(p) == "string" and p ~= "" and U.load(p) or nil
+        if a then
+            anims[k] = a
+            names[#names + 1] = k
+        else
+            missing[#missing + 1] = k
+        end
+    end
+    table.sort(names)
+    table.sort(missing)
+    local note = "动作 " .. (#names > 0 and table.concat(names, " ") or "无")
+    if #missing > 0 then note = note .. "，加载不了的动作 " .. table.concat(missing, " ") end
+    return { comp = comp, anims = anims, foot = foot, cur = nil, oneShotUntil = nil }, note
+end
+
+-- 每帧调用：状态变了才放新的动作。act：待机小动作的代号（伸懒腰、挥手……有对应动作就放一次）
+function M.update(pet, st, talking, now, act)
+    if not pet or not U.valid(pet.comp) then return end
+    if pet.oneShotUntil and now < pet.oneShotUntil then return end
+    pet.oneShotUntil = nil
+    if act and pet.anims[act] and pet.lastAct ~= act then
+        pet.lastAct = act
+        local a = pet.anims[act]
+        if U.ok(pet.comp, "PlayAnimation", a, false) then
+            local len = tonumber(U.call(a, "GetPlayLength")) or 2
+            pet.oneShotUntil = now + math.max(0.3, len)
+            pet.cur = act
+            return
+        end
+    end
+    if not act then pet.lastAct = nil end
+    local key = M.pick(pet.anims, M.stateOf(st, talking))
+    if key and key ~= pet.cur then
+        if U.ok(pet.comp, "PlayAnimation", pet.anims[key], true) then pet.cur = key end
+    end
+end
+
+return M
