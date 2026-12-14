@@ -13,7 +13,7 @@ local NUM = {
     PetScale = { 0.01, 200 }, PetCharMaterialSkip = { 0, 20 }, PetYaw = { -180, 180 }, PetFootOffset = { -100, 200 },
 }
 -- 改了这些键要把精灵重新生成一遍才看得到（虚幻打包的宠物：模型、大小、朝向、脚底高度）
-local REBUILD = { PetAsset = true, PetScale = true, PetYaw = true, PetFootOffset = true, PetAnimate = true, PetMaterial = true, PetAnimMode = true, PetCharMaterialSkip = true, PetCharFill = true, PetCharTexture = true, PetCharMaterialMatch = true, PetCharScalar = true }
+local REBUILD = { PetAsset = true, PetScale = true, PetYaw = true, PetFootOffset = true, PetAnimate = true, PetMaterial = true, PetAnimMode = true, PetCharMaterialSkip = true, PetCharFill = true, PetCharTexture = true, PetCharMaterialMatch = true, PetCharScalar = true, PetCharSource = true }
 -- 头顶名字换了个键（ShowName）：老的 settings.txt 里存着 ShowNameTag = 1，默认改成不显示后不能被它顶回去
 local BOOL = { ShowBubble = true, HideInCombat = true, PetAnimate = true }
 local ALIAS = { ShowName = "ShowNameTag" }
@@ -58,7 +58,7 @@ function M.apply(text, cfg, S)
                 if REBUILD[k] and cfg[k] ~= b and not (cfg[k] == nil and b) then S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin end
                 cfg[ALIAS[k] or k] = b
                 n = n + 1
-            elseif k == "PetMaterial" or k == "PetAnimMode" or k == "PetCharFill" or k == "PetCharTexture" or k == "PetCharMaterialMatch" or k == "PetCharScalar" then
+            elseif k == "PetMaterial" or k == "PetAnimMode" or k == "PetCharFill" or k == "PetCharTexture" or k == "PetCharMaterialMatch" or k == "PetCharScalar" or k == "PetCharSource" then
                 if (cfg[k] or "") ~= v then
                     cfg[k] = v
                     S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin

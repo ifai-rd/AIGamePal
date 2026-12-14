@@ -372,10 +372,13 @@ M.PROBE_VECTOR = { "BaseColorTint", "Tint", "Color", "BaseColor", "Emissive", "E
 -- 骨骼模型能用的受光照材质：借玩家角色身上的材质实例（12-14 实机：Widget3DPassThrough 贴到骨骼模型上不显示，
 -- 整只灰白，因为它没开“用于骨骼模型”；角色自己的材质一定开了，而且就是游戏角色的光照和质感）。
 -- 找底色参数（材质实例记着的贴图参数里像底色图的那个），换成我们的贴图；法线、自发光换成中性的。
-M.CHAR_SKIP = { "hair", "eye", "skin", "face", "head", "teeth", "brow", "lash", "fx", "glow", "trans" }
-M.CHAR_PREFER = { "cloth", "cap", "hat", "coat", "body", "robe", "cloak", "armor", "dress", "pants" }
+-- 12-15 实机：主角身上只有 Cloth_01~04，这些衣服材质把底色图按固定方式平铺（改 ColorTiling 也没用），贴出来是碎斑块。
+-- 所以也去场景里别的角色（NPC、敌人）身上找：脸、皮肤、身体这类材质一般按模型自己的贴图坐标采样，不平铺。
+M.CHAR_SKIP = { "hair", "eye", "teeth", "brow", "lash", "fx", "glow", "trans", "aigamepal", "widget", "decal", "outline" }
+M.CHAR_PREFER = { "face", "skin", "body", "head", "torso", "arm", "leg", "hand" }
+M.CHAR_AVOID = { "cloth", "fabric", "tile", "detail" }
 
-function M.charCandidates(player, match)
+function M.charCandidates(player, match, source)
     match = (match and match ~= "") and lower(match) or nil
     local out, seen = {}, {}
     local diag = { comps = 0, mats = {} }
@@ -390,6 +393,18 @@ function M.charCandidates(player, match)
     if #comps == 0 then
         local m = U.field(player, "Mesh")
         if U.valid(m) then comps[1] = m; diag.fromMesh = true end
+    end
+    if source ~= "player" and type(FindAllOf) == "function" then
+        -- 场景里所有骨骼模型组件（只在生成精灵时找一次，不是每帧）
+        local ok, all = pcall(FindAllOf, "SkeletalMeshComponent")
+        if ok and type(all) == "table" then
+            local n0 = #comps
+            for _, c in ipairs(all) do
+                if #comps - n0 >= 300 then break end
+                if U.valid(c) then comps[#comps + 1] = c end
+            end
+            diag.world = #comps - n0
+        end
     end
     diag.comps = #comps
     for _, c in ipairs(comps) do
@@ -430,7 +445,8 @@ function M.charCandidates(player, match)
                     -- 参数名认不出来时，拿第一个贴图参数凑合（排在后面，认得出来的优先）
                     local score = base and 0 or -20
                     if #texs <= 4 then score = score + 5 end
-                    for _, w in ipairs(M.CHAR_PREFER) do if low:find(w, 1, true) then score = score + 10 end end
+                    for _, w in ipairs(M.CHAR_PREFER) do if low:find(w, 1, true) then score = score + 10; break end end
+                    for _, w in ipairs(M.CHAR_AVOID) do if low:find(w, 1, true) then score = score - 15; break end end
                     out[#out + 1] = { m = mi, path = name, param = base or texs[1].name, texs = texs, scalars = M.micScalars(mi), score = score }
                 end
             end
@@ -447,7 +463,8 @@ function M.charDiagText()
     if d.noPlayer then return "没拿到玩家角色" end
     local list = {}
     for i = 1, math.min(#d.mats, 16) do list[i] = d.mats[i] end
-    return ("组件 %d 个%s，材质 %d 个：%s"):format(d.comps, d.fromMesh and "（读 Mesh 字段）" or "", #d.mats,
+    return ("组件 %d 个%s%s，材质 %d 个：%s"):format(d.comps, d.fromMesh and "（读 Mesh 字段）" or "",
+        d.world and ("（场景里 " .. d.world .. " 个）") or "", #d.mats,
         #list > 0 and table.concat(list, "，") or "无")
 end
 
@@ -497,7 +514,8 @@ local function applyScalars(mid, cand, cfg)
                 if n:find(lk, 1, true) then name = sc.name end
             end
             U.ok(mid, "SetScalarParameterValue", FName(name), x)
-            done[#done + 1] = name .. "=" .. v
+            local back = tonumber((U.call(mid, "K2_GetScalarParameterValue", FName(name))))
+            done[#done + 1] = name .. "=" .. v .. (back and ("(读回 " .. ("%.2f"):format(back) .. ")") or "(读不回)")
         end
     end
     return done
@@ -555,7 +573,7 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
         end
     end
     if not tex then return nil, "读不了贴图" end
-    if not (M.charList and #M.charList > 0) then M.charList = M.charCandidates(player, cfg.PetCharMaterialMatch) end
+    if not (M.charList and #M.charList > 0) then M.charList = M.charCandidates(player, cfg.PetCharMaterialMatch, cfg.PetCharSource) end
     local skipN = cfg.PetCharMaterialSkip or 0
     for i, c in ipairs(M.charList) do
         if i > skipN then
