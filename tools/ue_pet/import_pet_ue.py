@@ -302,6 +302,8 @@ if WITH_MAT:
             task.automated = True
             task.replace_existing = True
             task.save = True
+            # 用老的贴图工厂：命令行模式下 Interchange 会去调内容浏览器，触发断言崩溃（12-15 实机）
+            task.factory = unreal.TextureFactory()
             tools.import_asset_tasks([task])
             tx = unreal.load_asset(f"{dest}/{tname}")
             if tx:
@@ -365,10 +367,26 @@ if WITH_MAT:
             eal.delete_asset(mi_path)
         ours = tools.create_asset(f"MI_{name}", dest, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
         mel.set_material_instance_parent(ours, parent)
+        # --albedo-game=/Game/.../T_Xxx.T_Xxx：底色改用游戏自己的一张贴图（排查用：看是不是我们烹的贴图游戏读不了）。
+        # 本工程里在同一路径放一张替身贴图，打包时不进包，游戏里接到真正那张。
+        ag = arg("--albedo-game")
+        if ag:
+            gd, gn = split_path(ag)
+            if not eal.does_asset_exist(f"{gd}/{gn}"):
+                eal.duplicate_asset(f"{dest}/T_{name}", f"{gd}/{gn}")
+            our_tex = unreal.load_asset(f"{gd}/{gn}")
+            print(f"替身贴图：{gd}/{gn}（底色改用游戏自己的贴图）")
         ok = mel.set_material_instance_texture_parameter_value(ours, tex_param, our_tex)
         okn = flat_tex is not None and mel.set_material_instance_texture_parameter_value(ours, normal_param, flat_tex)
         okm = mix_tex is not None and mel.set_material_instance_texture_parameter_value(ours, mix_param, mix_tex)
-        eal.save_loaded_asset(ours)
+        eal.save_asset(ours.get_path_name(), only_if_is_dirty=False)
+        # 这个函数在 5.7 里设成功也可能返回 False，以读回为准
+        try:
+            got = {str(v.get_editor_property("parameter_info").get_editor_property("name")):
+                   v.get_editor_property("parameter_value") for v in ours.get_editor_property("texture_parameter_values")}
+            ok, okn, okm = tex_param in got, normal_param in got, mix_param in got
+        except Exception:  # noqa: BLE001
+            pass
         print(f"材质实例 {mi_path}：父 {dparent}，{tex_param} = {our_tex.get_name() if our_tex else '没有贴图'}（{'成功' if ok else '失败'}），"
               f"{normal_param} = 平（{'成功' if okn else '失败'}），{mix_param} = {mix_val}（{'成功' if okm else '失败'}）")
         use = ours
@@ -384,7 +402,8 @@ for i in range(len(mats)):
     slot.set_editor_property("material_interface", use)
     mats[i] = slot
 mesh.set_editor_property("materials", mats)
-eal.save_loaded_asset(mesh)
+# 改材质槽不会把包标成“已修改”，save_loaded_asset 会悄悄跳过（12-15 实机：之前所有包的槽其实都还是 FBX 自带材质）
+eal.save_asset(mesh.get_path_name(), only_if_is_dirty=False)
 got = [str(s.get_editor_property("material_interface").get_path_name()) if s.get_editor_property("material_interface") else "空"
        for s in mesh.get_editor_property("materials")]
 print(f"材质槽：{len(got)} 个 → " + "，".join(got))
