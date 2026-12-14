@@ -67,7 +67,7 @@ end
 local function try(fn, arg)
     if type(fn) ~= "function" then return "无此函数" end
     local ok, r = pcall(fn, arg)
-    if not ok then return "报错 " .. tostring(r) end
+    if not ok then return "报错 " .. (tostring(r):match("^[^\n]*") or "?") end
     if U.valid(r) then
         local n = U.call(r, "GetFullName")
         return "有（" .. tostring(n or "?") .. "）"
@@ -78,7 +78,7 @@ end
 function M.diagnose(path)
     local pkg = path:match("^([^%.]+)") or path
     local out = {
-        "包对象 " .. try(StaticFindObject, pkg),
+        "已在内存 " .. try(StaticFindObject, path),
         "按包名加载 " .. try(LoadAsset, pkg),
         "完整路径再加载 " .. try(LoadAsset, path),
         -- 引擎自带的小资源：这个能加载说明 LoadAsset 是好的，问题在我们的包没挂上或版本不对

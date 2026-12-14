@@ -6,7 +6,9 @@ param(
   [Parameter(Mandatory=$true)][string]$UnrealRoot,
   [Parameter(Mandatory=$true)][string]$Fbx,
   [Parameter(Mandatory=$true)][string]$Name,
-  [string]$Work = "D:\AI\ue"
+  [string]$Work = "D:\AI\ue",
+  # 包文件名（不带扩展名）。默认 zzz_AIGamePal_<Name>_P；有的游戏只挂特定名字的包时可以改，比如 pakchunk99-Windows_P
+  [string]$ContainerName = ""
 )
 $ErrorActionPreference = "Stop"
 if ($Name -notmatch '^[A-Za-z][A-Za-z0-9_]*$') { throw "Name 只能用英文字母、数字、下划线" }
@@ -46,7 +48,7 @@ if (-not $files) { throw "烹饪结果里没有 AIGamePal\$Name，详见 $log" }
 $tmp = New-Item -ItemType Directory -Force (Join-Path $env:TEMP "aigp-pak-$Name")
 $resp = Join-Path $tmp "response.txt"
 ($files | ForEach-Object { '"{0}" "../../../{1}"' -f ($_.FullName -replace '\\','/'), (($_.FullName.Substring($cooked.Length + 1)) -replace '\\','/') }) | Out-File $resp -Encoding utf8
-$cn = "zzz_AIGamePal_${Name}_P"
+$cn = if ($ContainerName) { $ContainerName } else { "zzz_AIGamePal_${Name}_P" }
 "-Output=`"$Work\out\~mods\$cn.utoc`" -ContainerName=$cn -ResponseFile=`"$resp`"" | Out-File (Join-Path $tmp "commands.txt") -Encoding utf8
 & $pak $uproject "-CreateGlobalContainer=$tmp\global.utoc" "-CookedDirectory=$cooked" "-Commands=$tmp\commands.txt" "-PackageStoreManifest=$cooked\ProjectPBZ\Metadata\packagestore.manifest" "-ScriptObjects=$cooked\ProjectPBZ\Metadata\scriptobjects.bin" -TargetPlatform=Windows -unattended 2>&1 | Log "Error|Display: Done"
 # IoStore 容器旁边要有一个同名的小 .pak 才会被挂载
