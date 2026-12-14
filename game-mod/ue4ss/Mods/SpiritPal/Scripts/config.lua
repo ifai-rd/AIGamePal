@@ -131,10 +131,11 @@ return {
     PetAnims = {},              -- 例：{ idle = "/Game/AIGamePal/BigFatFish/A_Idle.A_Idle", walk = "...", fly = "...", wave = "..." }
                                 -- 能用的名字：idle walk fly flyfast hover perch talk，小动作 stretch look spin hop wag wave scratch doze
     PetScale = 1.0,
-    PetYaw = -90,               -- 模型正面和游戏前方差几度。tools/ue_pet 做的模型正面朝 Blender 的 -Y，进虚幻后朝 +Y，要转 -90 才朝前；settings.txt 里也能改
+    PetYaw = 0,                 -- 模型正面和游戏前方差几度（12-14 实机：tools/ue_pet 做的模型 0 就是正对前方）；settings.txt 里也能改
     PetFootOffset = 20,         -- 模型原点在脚底：从精灵中心往下挪多少厘米（大约是模型高度的一半）
     PetCastShadow = true,
     PetMaterial = "skin",       -- skin：贴导入模型那张调好色的贴图；keep：用模型自己的材质（排查用）
+    PetAnimMode = "bones",      -- bones：Lua 每帧转骨头（默认）；anim：放包里的动作资源（12-14 实机会崩，别用）
     PetAnimate = true,          -- false：只摆模型不放动作（排查用）。这两个也能在 settings.txt 里改
     HDModel = true,
     HDDoubleSided = true,       -- 正反两面都画（防止模型朝向约定不同时看起来是空的）

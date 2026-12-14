@@ -117,10 +117,17 @@ function M.build(body, cfg)
     if not path then return nil, "没设 PetAsset" end
     local mesh = U.load(path)
     if not mesh then return nil, "加载不了 " .. path .. "（pak 放进 Paks\\~mods 了吗？名字要以 _P 结尾）" .. M.diagnose(path) end
-    local comp, err = body:_addComponent("/Script/Engine.SkeletalMeshComponent")
+    -- 动作方式（PetAnimMode）：
+    --   bones（默认）：用可摆骨头的模型组件，Lua 每帧直接转骨头（和导入模型的部件动法一样）。
+    --     12-14 实机：给骨骼模型放我们打包的动作资源，0.5 秒必崩（换压缩方式也一样），游戏定制引擎不认我们烹的动作数据。
+    --   anim：放包里的动作资源（会崩，留作以后对照）
+    local mode = cfg.PetAnimMode == "anim" and "anim" or "bones"
+    local cls = mode == "bones" and "/Script/Engine.PoseableMeshComponent" or "/Script/Engine.SkeletalMeshComponent"
+    local comp, err = body:_addComponent(cls)
     if not comp then return nil, "骨骼模型组件加不上：" .. tostring(err) end
-    -- UE5.1 以后叫 SetSkeletalMeshAsset，老的叫 SetSkeletalMesh
-    if not U.ok(comp, "SetSkeletalMeshAsset", mesh) and not U.ok(comp, "SetSkeletalMesh", mesh, true) then
+    -- UE5.1 以后叫 SetSkeletalMeshAsset / SetSkinnedAssetAndUpdate，老的叫 SetSkeletalMesh
+    if not U.ok(comp, "SetSkinnedAssetAndUpdate", mesh, true) and not U.ok(comp, "SetSkeletalMeshAsset", mesh)
+        and not U.ok(comp, "SetSkeletalMesh", mesh, true) then
         U.ok(comp, "K2_DestroyComponent", comp)
         return nil, "设置骨骼模型失败"
     end
@@ -140,7 +147,7 @@ function M.build(body, cfg)
         end
         matNote = ("材质 %d 槽贴上 %s"):format(okn, tostring(why)) .. (bad > 0 and ("，%d 槽没贴上"):format(bad) or "")
     end
-    U.ok(comp, "SetAnimationMode", 1)   -- 1 = 直接放动作资源（不用动画蓝图）
+    if mode == "anim" then U.ok(comp, "SetAnimationMode", 1) end   -- 1 = 直接放动作资源（不用动画蓝图）
     local s = cfg.PetScale or 1
     local foot = cfg.PetFootOffset or 20
     local hy = math.rad(cfg.PetYaw or 0) / 2
@@ -150,6 +157,7 @@ function M.build(body, cfg)
         Scale3D = { X = s, Y = s, Z = s },
     }, false, {}, true)
     local anims, names, missing = {}, {}, {}
+    if mode == "bones" then animPaths = {} end   -- 不放动作资源，也就不用加载
     for k, p in pairs(animPaths) do
         local a = type(p) == "string" and p ~= "" and U.load(p) or nil
         if a then
@@ -174,12 +182,96 @@ function M.build(body, cfg)
     -- PetAnimate = false：只摆出模型、不放任何动作（排查崩溃用）
     local still = cfg.PetAnimate == false
     if still then note = note .. "；不放动作（PetAnimate=0）" end
-    return { comp = comp, anims = anims, foot = foot, cur = nil, oneShotUntil = nil, still = still }, note
+    local pet = { comp = comp, anims = anims, foot = foot, cur = nil, oneShotUntil = nil, still = still, mode = mode,
+        scale = s, yawQ = { X = 0, Y = 0, Z = math.sin(hy), W = math.cos(hy) } }
+    if mode == "bones" then
+        -- 记下每根能动的骨头的初始朝向（组件空间），每帧在它上面叠加转角
+        pet.bones, pet.roles = {}, {}
+        local found = {}
+        for _, role in ipairs(M.BONE_ROLES) do
+            local idx = tonumber((U.call(comp, "GetBoneIndex", FName(role))))
+            if idx and idx >= 0 then
+                local rot = U.call(comp, "GetBoneRotationByName", FName(role), 1)   -- 1 = 组件空间
+                if rot then
+                    pet.bones[role] = M.rotToQuat(rot)
+                    pet.roles[#pet.roles + 1] = role
+                    found[#found + 1] = role
+                end
+            end
+        end
+        note = note .. "；转骨头动（" .. (#found > 0 and table.concat(found, " ") or "没找到能动的骨头") .. "）"
+    end
+    return pet, note
+end
+
+M.BONE_ROLES = { "head", "arm_l", "arm_r", "wing_l", "wing_r", "leg_l", "leg_r", "tail", "skirt", "ear_l", "ear_r", "hair" }
+
+-- 虚幻的 FRotator（度）↔ 四元数，公式和引擎 FRotator::Quaternion / FQuat::Rotator 一致
+function M.rotToQuat(r)
+    local d = math.pi / 360
+    local sp, cp = math.sin((r.Pitch or 0) * d), math.cos((r.Pitch or 0) * d)
+    local sy, cy = math.sin((r.Yaw or 0) * d), math.cos((r.Yaw or 0) * d)
+    local sr, cr = math.sin((r.Roll or 0) * d), math.cos((r.Roll or 0) * d)
+    return {
+        X = cr * sp * sy - sr * cp * cy,
+        Y = -cr * sp * cy - sr * cp * sy,
+        Z = cr * cp * sy - sr * sp * cy,
+        W = cr * cp * cy + sr * sp * sy,
+    }
+end
+
+function M.quatToRot(q)
+    local X, Y, Z, W = q.X, q.Y, q.Z, q.W
+    local test = Z * X - W * Y
+    local yawY, yawX = 2 * (W * Z + X * Y), 1 - 2 * (Y * Y + Z * Z)
+    local deg = 180 / math.pi
+    local yaw = math.atan(yawY, yawX) * deg
+    local function norm(a) a = a % 360; if a > 180 then a = a - 360 end; return a end
+    if test < -0.4999995 then
+        return { Pitch = -90, Yaw = yaw, Roll = norm(-yaw - 2 * math.atan(X, W) * deg) }
+    elseif test > 0.4999995 then
+        return { Pitch = 90, Yaw = yaw, Roll = norm(yaw - 2 * math.atan(X, W) * deg) }
+    end
+    return { Pitch = math.asin(2 * test) * deg, Yaw = yaw,
+        Roll = math.atan(-2 * (W * X + Y * Z), 1 - 2 * (X * X + Y * Y)) * deg }
+end
+
+function M.qmul(a, b)
+    return {
+        W = a.W * b.W - a.X * b.X - a.Y * b.Y - a.Z * b.Z,
+        X = a.W * b.X + a.X * b.W + a.Y * b.Z - a.Z * b.Y,
+        Y = a.W * b.Y - a.X * b.Z + a.Y * b.W + a.Z * b.X,
+        Z = a.W * b.Z + a.X * b.Y - a.Y * b.X + a.Z * b.W,
+    }
+end
+
+-- 转骨头的模式：每帧整体一次（呼吸、浮动、摇摆、小动作的整体部分）+ 骨头轮流转（每帧最多一半）。
+-- m：{ body = Body.hdMotion 的结果, part = function(role) -> 转角, frame = 帧号 }
+function M.pose(pet, m)
+    if not pet or pet.still or not U.valid(pet.comp) then return end
+    local h = m.body
+    if h then
+        local s = pet.scale or 1
+        U.ok(pet.comp, "K2_SetRelativeTransform", {
+            Translation = { X = 0, Y = 0, Z = -(pet.foot or 0) + (h.Translation.Z or 0) },
+            Rotation = M.qmul(pet.yawQ, h.Rotation),
+            Scale3D = { X = s * h.Scale3D.X, Y = s * h.Scale3D.Y, Z = s * h.Scale3D.Z },
+        }, false, {}, true)
+    end
+    local roles = pet.roles or {}
+    local n = #roles
+    for i, role in ipairs(roles) do
+        if n <= 2 or ((m.frame or 0) % 2) == (i % 2) then
+            local d = m.part(role)
+            local q = M.qmul(M.rotToQuat(d), pet.bones[role])
+            U.ok(pet.comp, "SetBoneRotationByName", FName(role), M.quatToRot(q), 1)
+        end
+    end
 end
 
 -- 每帧调用：状态变了才放新的动作。act：待机小动作的代号（伸懒腰、挥手……有对应动作就放一次）
 function M.update(pet, st, talking, now, act)
-    if not pet or not U.valid(pet.comp) or pet.still then return end
+    if not pet or not U.valid(pet.comp) or pet.still or pet.mode == "bones" then return end
     if pet.oneShotUntil and now < pet.oneShotUntil then return end
     pet.oneShotUntil = nil
     if act and pet.anims[act] and pet.lastAct ~= act then

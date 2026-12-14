@@ -40,7 +40,7 @@ COMP = obj("skc", {
   PlayAnimation = function(self, a, loop) CALLS[#CALLS + 1] = "play:" .. a.name .. ":" .. tostring(loop) end,
 })
 FAKEBODY = { _addComponent = function() return COMP end }
-CFG = { PetAsset = "/Game/P/SK_Fish.SK_Fish", PetFootOffset = 25,
+CFG = { PetAsset = "/Game/P/SK_Fish.SK_Fish", PetFootOffset = 25, PetAnimMode = "anim",
   PetAnims = { idle = "/Game/P/A_Idle.A_Idle", walk = "/Game/P/A_Walk.A_Walk", wave = "/Game/P/A_Wave.A_Wave", fly = "/Game/P/A_Missing.A_Missing" } }
 '''
 
@@ -184,7 +184,45 @@ return U.load("/Game/X/SK_X.SK_X") == OBJ, U.load("/Game/X/Nope.Nope") == nil
     assert res[0] and res[1], res
 
 
+def test_bones_mode():
+    """默认转骨头：不加载动作资源，每帧整体 1 次 + 骨头轮流转；四元数换算和引擎一致（来回换不变）。"""
+    L = new_lua()
+    L.execute(FAKE)
+    res = L.execute(r'''
+local P = require("uepet")
+-- 换算来回一致
+local ok = true
+for _, r in ipairs({ {Pitch=10,Yaw=20,Roll=30}, {Pitch=-45,Yaw=170,Roll=-80}, {Pitch=0,Yaw=0,Roll=0} }) do
+  local b = P.quatToRot(P.rotToQuat(r))
+  for _, k in ipairs({"Pitch","Yaw","Roll"}) do if math.abs(b[k] - r[k]) > 1e-6 then ok = false end end
+end
+local CALLS2 = {}
+COMP.SetSkinnedAssetAndUpdate = function(self, m) CALLS2[#CALLS2 + 1] = "mesh:" .. m.name end
+COMP.GetBoneIndex = function(self, n) if n == "head" or n == "arm_l" or n == "tail" then return 3 end return -1 end
+COMP.GetBoneRotationByName = function(self, n, sp) return { Pitch = 0, Yaw = 90, Roll = 0 } end
+COMP.SetBoneRotationByName = function(self, n, r, sp) CALLS2[#CALLS2 + 1] = "bone:" .. n end
+COMP.K2_SetRelativeTransform = function(self, t) CALLS2[#CALLS2 + 1] = "tf" end
+local cfg = { PetAsset = "/Game/P/SK_Fish.SK_Fish", PetFootOffset = 20 }
+local pet, note = P.build(FAKEBODY, cfg)
+local Body = require("body")
+for f = 1, 2 do
+  P.pose(pet, { body = Body.hdMotion(f / 60, 0, nil, {}, nil, 1, nil),
+    part = function(role) return Body.partMotion(role, f / 60, 0, nil, {}, nil, 1, nil) end, frame = f })
+end
+P.update(pet, { speed = 600 }, false, 1, nil)   -- 转骨头模式不放动作
+return ok, pet.mode, table.concat(pet.roles, " "), note, table.concat(CALLS2, ",")
+''')
+    ok, mode, roles, note, calls = res
+    assert ok, "四元数换算来回要一致"
+    assert mode == "bones" and roles == "head arm_l tail", roles
+    assert "转骨头动（head arm_l tail）" in note and "动作 无" in note, note
+    assert "play:" not in calls
+    # 每帧：整体 1 次 + 3 根骨头里的一半
+    assert calls.count("tf") == 3 and calls.count("bone:") == 3, calls   # 生成时摆 1 次 + 两帧各 1 次；骨头两帧轮完一遍
+
+
 if __name__ == "__main__":
+    test_bones_mode()
     test_load_falls_back_to_soft_ref()
     test_skin_texture_on_pet()
     test_short_name_and_live_setting()
