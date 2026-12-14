@@ -77,9 +77,9 @@ class Speaker:
         text = text.strip()
         if not text:
             return
-        if getattr(self.tts, "split_long", False):
-            # 边合成边播时后一段长一点也不会断，第一段尽量短、开口快；整句合成时后一段不能比前一段长太多
-            parts = split_for_speed(text, grow=99 if getattr(self.tts, "streams", False) else 1.5)
+        if getattr(self.tts, "split_long", False) and not getattr(self.tts, "streams", False):
+            # 整句合成时才切：边合成边播时服务端自己按标点流水线，切开反而每段都要重新起步、中间会空一下（12-14 实测）
+            parts = split_for_speed(text)
         else:
             parts = [text]
         with self._lock:   # 读 gen 和入队放在锁里：插队（say_urgent）同时进来的句子才不会被当成作废的

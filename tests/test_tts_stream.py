@@ -75,10 +75,6 @@ def main():
     assert sa2.done
     srv.shutdown()
 
-    # 播放器能播 StreamAudio（不出声，只验证读完）
-    from spiritpal import speaker as spk
-    parts = spk.split_for_speed("听好了，前面那个大家伙出招前会先抬手，看到就往右翻滚，别傻站着挨打。", grow=99)
-    assert parts[0] == "听好了，", parts
     print("PASS tts stream")
 
 
@@ -129,10 +125,10 @@ def test_speaker_streams():
     sp = Speaker(StreamTTS(), Player(), Link(), UI())
     sp.say("听好了，前面那个大家伙出招前会先抬手，看到就往右翻滚。")
     deadline = time.time() + 5
-    while (sp.busy or len(played) < 3) and time.time() < deadline:
+    while (sp.busy or len(played) < 1) and time.time() < deadline:
         time.sleep(0.05)
-    assert len(played) == 3 and all(p == 720 for p, _ in played), played
-    assert subs[0] == "听好了，", subs
+    assert len(played) == 1 and played[0][0] == 720, played   # 流式时整句一次请求，不切
+    assert subs[0].startswith("听好了，前面"), subs
     print("PASS speaker streams")
 
 
