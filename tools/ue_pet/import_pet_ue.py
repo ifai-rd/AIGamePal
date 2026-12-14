@@ -173,6 +173,7 @@ if WITH_MAT:
     # 但游戏的角色材质多半用“虚拟贴图”取样器，运行时从 png 建的普通贴图塞进去会被悄悄忽略（画面还是原来的贴图）。
     # 所以包里放两份贴图：T_<Name>（普通）和 T_<Name>_VT（虚拟贴图），游戏里 PetCharTexture 选。
     if textures:
+        arg_tex_format = next((a.split("=", 1)[1] for a in sys.argv[3:] if a.startswith("--tex-format=")), "bc7")
         for suffix, vt in (("", False), ("_VT", True)):
             dst = f"{dest}/T_{name}{suffix}"
             if eal.does_asset_exist(dst):
@@ -181,15 +182,20 @@ if WITH_MAT:
             if not dup:
                 print(f"贴图 {dst}：复制失败")
                 continue
+            # 照能正常显示的 2B 外观 Mod 的贴图设置（12-15 对比）：角色贴图组、带 mip、走流式加载（大数据在 .ubulk）。
+            # 压缩格式默认 BC7（--tex-format=default 用引擎默认的 DXT1；2B 是 DXT5）
             setp(dup, "srgb", True)
             setp(dup, "virtual_texture_streaming", vt)
-            setp(dup, "mip_gen_settings", unreal.TextureMipGenSettings.TMGS_FROM_TEXTURE_GROUP if vt
-                 else unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+            setp(dup, "never_stream", False)
+            setp(dup, "lod_group", unreal.TextureGroup.TEXTUREGROUP_CHARACTER)
+            setp(dup, "mip_gen_settings", unreal.TextureMipGenSettings.TMGS_FROM_TEXTURE_GROUP)
+            if arg_tex_format != "default":
+                setp(dup, "compression_settings", unreal.TextureCompressionSettings.TC_BC7)
             try:
                 dup.post_edit_change()
             except Exception:  # noqa: BLE001
                 pass
-            eal.save_loaded_asset(dup)
+            eal.save_asset(dup.get_path_name(), only_if_is_dirty=False)
             try:
                 got_vt = dup.get_editor_property("virtual_texture_streaming")
             except Exception:  # noqa: BLE001
