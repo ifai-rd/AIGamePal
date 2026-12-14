@@ -226,7 +226,7 @@ function Follow:anchor(input)
     -- 12-14 实机：放在角色身边稍后，镜头从背后取景、画面底边在角色腰部，42cm 高的她正好出画。
     -- 现在按镜头朝向放到角色前方 GroundAhead、侧面 GroundSide；镜头转动时慢慢跟过去，不会一转就跑
     local wb = self.walkBlend
-    if wb > 0.001 and input.playerFootZ then
+    if input.canWalk and input.playerFootZ then
         local fy2 = rad(self.groundYaw or input.camYaw or self.faceYaw or 0)
         local wfx, wfy = cos(fy2), sin(fy2)
         local wrx, wry = -sin(fy2), cos(fy2)
@@ -235,6 +235,7 @@ function Follow:anchor(input)
         local ga = c.GroundAhead or 180
         local gx = p.X + wrx * gs + wfx * ga + v.X * c.LeadSeconds
         local gy = p.Y + wry * gs + wfy * ga + v.Y * c.LeadSeconds
+        self.groundSpot = { X = gx, Y = gy }
         local gz = (type(input.groundZ) == "number" and input.groundZ or input.playerFootZ) + (input.footOffset or 21)
         ax, ay, az = lerp(ax, gx, wb), lerp(ay, gy, wb), lerp(az, gz, wb)
     end

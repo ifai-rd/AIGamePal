@@ -153,7 +153,7 @@ def test_build_lit_uses_raw_and_shadow():
     note, lit, texfiles, sets, shadow, tried = run_build("{}", d)
     print("受光照：", note, "|", texfiles, "|", sets)
     assert lit is True and "MI_Box" in note and "（受光照）" in note, note
-    assert "BaseColorMap=box_0_rawbgr.png" in sets, "受光照材质用原色贴图（默认红蓝对调的那份），不用烘过的"
+    assert "BaseColorMap=box_0_raw.png" in sets, "受光照材质用原色贴图，不用烘过的（MI_Box 不是 Flatten，不对调红蓝）"
     assert "Normal=FlatNormal" in sets, "原材质的法线图换成平的，免得印出箱子的花纹"
     assert shadow == "true" and "投影子" in note
 
@@ -164,6 +164,8 @@ def test_unlit_and_skip_and_old_import():
     note, lit, texfiles, sets, shadow, tried = run_build('{ HDMaterial = "unlit" }', d)
     assert lit is False and "Widget3DPassThrough" in note
     assert "_raw" not in sets and "SlateUI=box_0.png" in sets, sets
+    note, lit, texfiles, sets, *_ = run_build("{ HDLitSwapRB = true }", d)
+    assert "BaseColorMap=box_0_rawbgr.png" in sets, sets
     note, lit, texfiles, sets, *_ = run_build("{ HDLitSwapRB = false }", d)
     assert "BaseColorMap=box_0_raw.png" in sets, sets
     note, lit, *_ = run_build("{ HDMaterialSkip = 1 }", d)
@@ -220,7 +222,19 @@ return table.concat(out, ",")
     assert names.split(",")[-1].startswith("MI_MossyBuddha"), names
 
 
+def test_swap_rb_by_material():
+    L = new_lua()
+    sw = L.eval('require("hdmesh").swapRB')
+    cfg = L.eval('{ HDLitSwapRB = "auto" }')
+    # 12-14 实机：FlattenMaterial 要对调，Approximate_L1 对调了反而变橙
+    assert sw("MaterialInstanceConstant /Game/Maps/HLOD/FlattenMaterial_3.FlattenMaterial_3（BaseColorTexture）", cfg) is True
+    assert sw("MaterialInstanceConstant /Game/Maps/HLOD/Approximate_L1_X-9_Y19.Approximate_L1_X-9_Y19（BaseColorTexture）", cfg) is False
+    assert sw("/Game/Props/MI_Box.MI_Box", cfg) is False
+    assert sw("x", L.eval('{ HDLitSwapRB = true }')) is True
+
+
 if __name__ == "__main__":
+    test_swap_rb_by_material()
     test_prefers_flatten_and_skips_environment()
     test_raw_texture_saved()
     test_scan_mic_order()

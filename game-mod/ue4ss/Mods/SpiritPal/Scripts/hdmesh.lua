@@ -79,6 +79,16 @@ function M.scanLit()
 end
 
 -- 烘明暗前的原色贴图：x_0.png → x_0_raw.png（和 companion/spiritpal/skins.py 的 raw_texture_name 相同）
+-- 这个受光照材质要不要用红蓝对调的贴图。12-14 实机：HLOD 的 FlattenMaterial 红蓝是反的（要对调），
+-- Approximate_L1_xxx（近似网格 HLOD）是正的（对调了反而变橙）。HDLitSwapRB：true / false 强制，"auto"（默认）按名字
+function M.swapRB(path, cfg)
+    local v = cfg and cfg.HDLitSwapRB
+    if v == true or v == false then return v end
+    local n = lower(path)
+    if n:find("approximate", 1, true) then return false end
+    return n:find("flatten", 1, true) ~= nil
+end
+
 -- swapRB：红蓝对调的那份 x_0_rawbgr.png
 function M.rawName(file, swapRB)
     if type(file) ~= "string" then return nil end
@@ -178,6 +188,7 @@ function M.scanMIC()
                     -- 12-14 实机：HLOD 的 FlattenMaterial 贴图和明暗都对（就是个简单的“底色 + 法线”材质），排最前；
                     -- 环境母材质（MA_Environment 之类）会混自己的苔藓、石头纹，贴图不生效，排最后
                     if n:find("flatten", 1, true) then score = score + 20 end
+                    if n:find("approximate", 1, true) then score = score + 10 end   -- 近似网格 HLOD：实机也能用，排在 Flatten 后面
                     for _, w in ipairs(M.BAD_BASE_WORDS) do
                         if n:find(w, 1, true) then score = score - 20 end
                     end
@@ -339,9 +350,11 @@ end
 
 -- 给一段网格找一个能贴图的材质，返回 动态材质, 材质名, 是否受光照。找到的组合记下来，后面几段和下次生成直接用。
 -- texLit：给受光照材质用的原色贴图；texUnlit：给不受光照材质用的、烘过明暗的贴图
+-- texLit 也可以是函数 texLit(材质路径)：按材质挑红蓝对调还是原样的那张（12-14 实机：两种 HLOD 材质不一样）
 local function texturedMaterial(comp, index, texLit, texUnlit, cfg)
-    texUnlit = texUnlit or texLit
-    texLit = texLit or texUnlit
+    local litFor = type(texLit) == "function" and texLit or function() return texLit end
+    texUnlit = texUnlit or litFor("")
+    local function lt(path) return litFor(path or "") or texUnlit end
     if cfg.HDMaterial == "unlit" then
         -- 手动切到不受光照的材质（对比颜色用）
         for _, m in ipairs(M.UNLIT) do
@@ -354,12 +367,12 @@ local function texturedMaterial(comp, index, texLit, texUnlit, cfg)
     if type(cfg.HDMaterial) == "string" and cfg.HDMaterial ~= "" and cfg.HDMaterial ~= "auto" then
         local parent = U.load(cfg.HDMaterial) or U.find(cfg.HDMaterial)
         local lit = cfg.HDMaterialLit ~= false
-        local mid = parent and tryParent(comp, index, parent, { cfg.HDMaterialParam or "Texture" }, lit and texLit or texUnlit)
+        local mid = parent and tryParent(comp, index, parent, { cfg.HDMaterialParam or "Texture" }, lit and lt(cfg.HDMaterial) or texUnlit)
         if mid then return mid, cfg.HDMaterial, lit end
         return nil
     end
     if M.chosen then
-        local mid = tryParent(comp, index, M.chosen.parent, { M.chosen.param }, M.chosen.lit and texLit or texUnlit)
+        local mid = tryParent(comp, index, M.chosen.parent, { M.chosen.param }, M.chosen.lit and lt(M.chosen.path) or texUnlit)
         if mid then
             if M.chosen.cand then neutralize(mid, M.chosen.cand) end
             return mid, M.chosen.path, M.chosen.lit
@@ -372,13 +385,13 @@ local function texturedMaterial(comp, index, texLit, texUnlit, cfg)
     if cfg.HDPreferLit ~= false then
         for _, m in ipairs(M.LIT) do
             local parent = U.load(m[1])
-            local mid = parent and tryParent(comp, index, parent, { m[2] }, texLit)
+            local mid = parent and tryParent(comp, index, parent, { m[2] }, lt(m[1]))
             if mid then return remember(mid, parent, m[2], m[1], true) end
         end
         if cfg.HDScanGameMaterials ~= false then
             local skip = math.max(0, math.floor(tonumber(cfg.HDMaterialSkip) or 0))   -- 实机试下一个候选用
             for _, c in ipairs(M.scanMIC()) do
-                local mid = tryParent(comp, index, c.m, { c.param }, texLit)
+                local mid = tryParent(comp, index, c.m, { c.param }, lt(c.path))
                 if mid then
                     if skip > 0 then
                         skip = skip - 1
@@ -390,7 +403,7 @@ local function texturedMaterial(comp, index, texLit, texUnlit, cfg)
             end
             if cfg.HDGuessParams == true then   -- 按常见名字猜（12-12 猜中 BasePBR 却纯白，默认不猜）
                 for _, c in ipairs(M.scanLit()) do
-                    local mid, p = tryParent(comp, index, c.m, M.BASE_PARAMS, texLit)
+                    local mid, p = tryParent(comp, index, c.m, M.BASE_PARAMS, lt(c.path))
                     if mid then return remember(mid, c.m, p, c.path .. "（" .. p .. "）", true) end
                 end
             end
@@ -419,6 +432,8 @@ function M.build(body, skin, world, cfg)
             U.ok(c, "SetCollisionEnabled", 0)
             -- 投影子：场景的光照下地上有它的影子，才像在同一个世界里（之前关着，看着像贴在画面上）
             U.ok(c, "SetCastShadow", cfg.HDCastShadow ~= false)
+            -- 包围盒放大：贴着地面时引擎按包围盒做遮挡剔除，包围盒算小了或偏了就会整只不画（12-14 实机落地后看不见）
+            if (cfg.HDBoundsScale or 1) ~= 1 then U.ok(c, "SetBoundsScale", cfg.HDBoundsScale) end
         end
         return c, cerr
     end
@@ -462,21 +477,22 @@ function M.build(body, skin, world, cfg)
         if not ok then return "画网格出错：" .. tostring(e) end
         local tex = loadTex(sec.tex)
         -- 原色贴图（导入时另存的 _raw.png）给受光照材质用；旧导入的没有，就用烘过的那张
-        -- 12-14 实机：HLOD 受光照材质红蓝通道是反的，默认用红蓝对调的那份（HDLitSwapRB = false 换回来）
-        local texRaw = nil
-        if tex and cfg.HDMaterial ~= "unlit" then
-            local names = cfg.HDLitSwapRB ~= false and { M.rawName(sec.tex, true), M.rawName(sec.tex) } or { M.rawName(sec.tex) }
+        -- 原色贴图：按选中的材质决定用红蓝对调的还是原样的（M.swapRB），用到时才读
+        local function litTex(path)
+            if cfg.HDMaterial == "unlit" then return nil end
+            local names = M.swapRB(path, cfg) and { M.rawName(sec.tex, true), M.rawName(sec.tex) } or { M.rawName(sec.tex) }
             for _, nm in ipairs(names) do
                 local f = io.open(skin.dir .. nm, "rb")
                 if f then
                     f:close()
-                    texRaw = loadTex(nm)
-                    if texRaw then break end
+                    local t = loadTex(nm)
+                    if t then return t end
                 end
             end
+            return nil
         end
         local mid, name, lit = nil, nil, nil
-        if tex then mid, name, lit = texturedMaterial(c, idx, texRaw or tex, tex, cfg) end
+        if tex then mid, name, lit = texturedMaterial(c, idx, litTex, tex, cfg) end
         if mid and lit and not paramNote then
             local okd, d = pcall(M.describe, mid)   -- 先记下母材质原来的参数，再改
             paramNote = okd and d or ("参数读不出：" .. tostring(d))
