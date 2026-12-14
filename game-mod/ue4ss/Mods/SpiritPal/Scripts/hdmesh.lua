@@ -481,6 +481,28 @@ function M.parseFill(s)
     return out
 end
 
+-- PetCharScalar："ColorTiling=1; NormalIntensity=0"：改借来材质的数值参数（12-15 实机：Cloth_02/04 把底色图平铺了 40 倍）。
+-- 名字和材质里记着的参数对上（不分大小写，也可以写一部分）就用材质里的写法，对不上照原样设。
+local function applyScalars(mid, cand, cfg)
+    local done = {}
+    for item in tostring(cfg.PetCharScalar or ""):gmatch("[^;]+") do
+        local k, v = item:match("^%s*([^=]-)%s*=%s*(.-)%s*$")
+        local x = tonumber(v)
+        if k and k ~= "" and x then
+            local name = k
+            local lk = lower(k)
+            for _, sc in ipairs(cand.scalars or {}) do
+                local n = lower(sc.name)
+                if n == lk then name = sc.name; break end
+                if n:find(lk, 1, true) then name = sc.name end
+            end
+            U.ok(mid, "SetScalarParameterValue", FName(name), x)
+            done[#done + 1] = name .. "=" .. v
+        end
+    end
+    return done
+end
+
 local function applyFill(mid, cand, world, cfg)
     local done = {}
     local rules = M.parseFill(cfg.PetCharFill)
@@ -541,6 +563,7 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
             if mid then
                 neutralize(mid, c)
                 local filled = applyFill(mid, c, world, cfg)
+                for _, s in ipairs(applyScalars(mid, c, cfg)) do filled[#filled + 1] = s end
                 local short = c.path:match("([^/%.]+)$") or c.path
                 local others, scal = {}, {}
                 for _, tx in ipairs(c.texs) do if tx.name ~= c.param then others[#others + 1] = tx.name end end
@@ -551,7 +574,7 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
                 for j, cc in ipairs(M.charList) do
                     if j <= 12 then names[#names + 1] = (cc.path:match("([^/%.]+)$") or cc.path):gsub("^MID_", ""):gsub("_%d+$", "") end
                 end
-                return mid, ("%s（%s）+ %s，候选 %d 个（" .. table.concat(names, " ") .. "），其它贴图参数：%s；换成纯色：%s；数值参数：%s"):format(short, p, used, #M.charList,
+                return mid, ("%s（%s）+ %s，候选 %d 个（" .. table.concat(names, " ") .. "），其它贴图参数：%s；改了：%s；数值参数：%s"):format(short, p, used, #M.charList,
                     #others > 0 and table.concat(others, " ") or "无", #filled > 0 and table.concat(filled, " ") or "无",
                     #scal > 0 and table.concat(scal, " ") or "无")
             end

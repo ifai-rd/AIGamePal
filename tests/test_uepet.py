@@ -271,14 +271,14 @@ end
 FAKEBODY.skin = { hd = "fish.spm", dir = SKDIR }
 FAKEBODY.world = "w"
 FAKEBODY.player = PLAYER
-local cfg = { PetAsset = "/Game/P/SK_Fish.SK_Fish", PetCharFill = "mix = 1,0.5,0,1; MaskTex=keep" }
+local cfg = { PetAsset = "/Game/P/SK_Fish.SK_Fish", PetCharFill = "mix = 1,0.5,0,1; MaskTex=keep", PetCharScalar = "ColorTiling=1; bad" }
 local pet, note = require("uepet").build(FAKEBODY, cfg)
 return note, IMPORTED, table.concat(SET, ","), RTCOL and RTCOL.G
 ''')
     note, imported, sets, g = res
     assert imported.endswith("fish_0_raw.png"), imported
     assert "BaseColor=ourtex" in sets and "Normal=flat" in sets and "Mix=rt" in sets, sets
-    assert g == 0.5 and "Mix=1,0.5,0,1" in note, (g, note)
+    assert g == 0.5 and "Mix=1,0.5,0,1" in note and "ColorTiling=1" in note and "bad" not in note, (g, note)
     assert "MI_Hero_Cap_01" in note and "Hair" not in note, note
     # 角色身上什么都找不到时，日志要列出组件和材质，方便下一轮查
     res = L.execute(r'''

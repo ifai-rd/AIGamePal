@@ -182,7 +182,8 @@ function M.build(body, cfg)
         local n = tonumber((U.call(comp, "GetNumMaterials"))) or 0
         for i = 0, math.min(n, 4) - 1 do
             local m = U.call(comp, "GetMaterial", i)
-            used[#used + 1] = U.valid(m) and (U.str(U.call(m, "GetName")) or "?") or "空"
+            local full = U.valid(m) and (U.str(U.call(m, "GetFullName")) or U.str(U.call(m, "GetName"))) or nil
+            used[#used + 1] = full and (full:match("([^/%.:]+)$") or full) or (U.valid(m) and "?" or "空")
         end
         matNote = matNote .. "（槽：" .. table.concat(used, " ") .. "）"
     end
