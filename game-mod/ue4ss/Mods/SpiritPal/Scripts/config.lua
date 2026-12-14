@@ -131,7 +131,7 @@ return {
     PetAnims = {},              -- 例：{ idle = "/Game/AIGamePal/BigFatFish/A_Idle.A_Idle", walk = "...", fly = "...", wave = "..." }
                                 -- 能用的名字：idle walk fly flyfast hover perch talk，小动作 stretch look spin hop wag wave scratch doze
     PetScale = 1.0,
-    PetYaw = 0,                 -- 模型正面和游戏前方差几度（Blender 导出朝 -Y 时一般填 90 或 -90）；settings.txt 里也能改
+    PetYaw = -90,               -- 模型正面和游戏前方差几度。tools/ue_pet 做的模型正面朝 Blender 的 -Y，进虚幻后朝 +Y，要转 -90 才朝前；settings.txt 里也能改
     PetFootOffset = 20,         -- 模型原点在脚底：从精灵中心往下挪多少厘米（大约是模型高度的一半）
     PetCastShadow = true,
     HDModel = true,
