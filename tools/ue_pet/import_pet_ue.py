@@ -260,7 +260,7 @@ if WITH_MAT:
     #   --tex-param=Albedo                       底色贴图参数名（默认 Albedo）
     #   --no-vt                                  底色不用虚拟贴图版（默认用 T_<Name>_VT，游戏角色材质要求虚拟贴图）
     #   --normal-param=Normal --mix-param=Mix    法线、混合图参数名；包里放平法线 T_<Name>_N 和纯色 T_<Name>_Mix
-    #   --mix=1,1,0                              混合图的颜色（默认 1,1,0：不遮挡、哑光、不是金属；0.7 粗糙度会有偏黄高光）
+    #   --mix=0.6,1,0                            混合图的颜色（默认 0.6,1,0：12-15 实机比 1,1,0 略好；粗糙度 0.7 会有偏黄高光）
     #   不写 --dummy-parent 时默认女匪身体材质 + MAI_Character；--no-dummy 不做替身
     # 12-15 实机：女匪身体材质的链是 MI_Monster_FemaleThug_Body → /AkashaEffects/MaterialLibrary/Template/Character/MAI_Character
     #   → /AkashaEffects/MaterialLibrary/Material/MA_Character，参数 Albedo / Normal / Mix
@@ -286,7 +286,7 @@ if WITH_MAT:
 
         normal_param = arg("--normal-param", "Normal")
         mix_param = arg("--mix-param", "Mix")
-        mix_val = [float(x) for x in arg("--mix", "1,1,0").split(",")][:3]   # 12-15 实机：1,1,0 最哑光自然
+        mix_val = [float(x) for x in arg("--mix", "0.6,1,0").split(",")][:3]   # 12-15 实机：0.6,1,0 比 1,1,0 略好
 
         def solid_png(path, rgb):
             """写一张 4×4 纯色 png（不依赖第三方库）"""
@@ -439,6 +439,7 @@ if WITH_MAT:
                     if "=" not in item:
                         continue
                     vn, vs = item.split("=", 1)
+                    vn = vn.replace("_", " ").replace("%20", " ")   # 命令行里不能有空格：Albedo_Controls → Albedo Controls
                     c = [float(x) for x in vs.split(",")] + [1.0]
                     for assoc, idx in ((unreal.MaterialParameterAssociation.GLOBAL_PARAMETER, -1),
                                        (unreal.MaterialParameterAssociation.LAYER_PARAMETER, layer_idx)):

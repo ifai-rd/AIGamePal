@@ -190,6 +190,33 @@ function M.micVectors(mic)
     return out
 end
 
+-- 把母材质能调的全部参数名写进日志（只写一次）：材质实例自己只记着改过的那几个，
+-- 想知道 MA_Character 有没有“颜色倍数”之类的参数，要问材质本身。读不到就跳过，不影响宠物。
+function M.dumpParamNames(mi)
+    local kinds = { { "GetAllVectorParameterInfo", "颜色" }, { "GetAllScalarParameterInfo", "数值" }, { "GetAllTextureParameterInfo", "贴图" } }
+    for _, k in ipairs(kinds) do
+        local infos, ids = {}, {}
+        local ok, ret = pcall(function() return mi[k[1]](mi, infos, ids) end)
+        local arr = (type(ret) == "table" or type(ret) == "userdata") and ret or infos
+        local names = {}
+        if ok then
+            local n = 0
+            local okn, num = pcall(function() return arr:GetArrayNum() end)
+            if okn and tonumber(num) then n = tonumber(num) elseif type(arr) == "table" then n = #arr end
+            for i = 1, math.min(n, 120) do
+                local e = U.field(arr, i)
+                local nm = U.str(e and U.field(e, "Name"))
+                if nm and nm ~= "" then
+                    local assoc = tonumber(U.field(e, "Association")) or -1
+                    local idx = tonumber(U.field(e, "Index")) or -1
+                    names[#names + 1] = nm .. (assoc == 0 and ("@图层" .. idx) or assoc == 1 and ("@混合" .. idx) or "")
+                end
+            end
+        end
+        U.log("母材质参数（" .. k[2] .. "，共 " .. #names .. "）：" .. (ok and table.concat(names, "、") or "读不了"))
+    end
+end
+
 -- 场景材质里“按离地高度 / 地形混色”的开关：12-14 实机落到地上整只变鲜绿（像混进了草地颜色），这些数值清零
 M.BLEND_WORDS = { "rvt", "virtualtexture", "landscape", "terrain", "blend", "ground", "height", "moss", "grass", "snow",
     "wet", "puddle", "dirt", "dust", "fade", "tint", "foliage", "worldaligned", "world_aligned" }
@@ -548,6 +575,8 @@ local function applyScalars(mid, cand, cfg)
                 if n:find(lk, 1, true) then name = sc.name end
             end
             U.ok(mid, "SetScalarParameterValue", FName(name), x)
+            -- 游戏角色材质的参数放在材质图层 0 上（贴图已证实），图层参数也写一份
+            U.ok(mid, "SetScalarParameterValueByInfo", { Name = FName(name), Association = 0, Index = 0 }, x)
             local back = tonumber((U.call(mid, "K2_GetScalarParameterValue", FName(name))))
             done[#done + 1] = name .. "=" .. v .. (back and ("(读回 " .. ("%.2f"):format(back) .. ")") or "(读不回)")
         end
@@ -570,6 +599,8 @@ local function applyVectors(mid, cand, cfg)
                 if n:find(lk, 1, true) then name = vc.name end
             end
             U.ok(mid, "SetVectorParameterValue", FName(name), { R = x[1], G = x[2], B = x[3], A = x[4] or 1 })
+            U.ok(mid, "SetVectorParameterValueByInfo", { Name = FName(name), Association = 0, Index = 0 },
+                { R = x[1], G = x[2], B = x[3], A = x[4] or 1 })
             done[#done + 1] = name .. "=" .. v
         end
     end
@@ -669,6 +700,7 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
                 end
                 M.charChain = table.concat(chain, " → ")
                 U.log("借来的材质链：" .. M.charChain)
+                if not M.paramDumped then M.paramDumped = true; M.dumpParamNames(c.m) end
                 used = used .. "（读回 " .. nm(back) .. "；槽上 " .. nm(onSlot) .. (same == true and " =我们的" or same == false and " ≠我们的" or "") .. "）"
                 local filled = applyFill(mid, c, world, cfg)
                 for _, s in ipairs(applyScalars(mid, c, cfg)) do filled[#filled + 1] = s end
