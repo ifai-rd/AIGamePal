@@ -16,7 +16,7 @@
    以及小动作 stretch 伸懒腰、look 东张西望、spin 转圈、hop 蹦、wag 甩尾、wave 挥手、scratch 挠头、doze 打瞌睡。
    没有对应部位的动作照样导出（比如没有尾巴，甩尾就只有身子晃）。
 5. 导出 .fbx：一个骨骼模型 + 每个动作一段（虚幻导入时每段变成一个动作资源）。贴图一起打进去。
---preview：每个动作截几帧拼成一张图，方便先看效果再进虚幻。
+--preview：每个动作截四帧，并拼成一张总图 _sheet.png，方便先看效果再进虚幻（--preview-size 改单帧大小，默认 512）。
 """
 import math
 import os
@@ -31,10 +31,11 @@ FPS = 30
 # ---------------- 参数
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 if len(argv) < 2:
-    raise SystemExit("用法：blender -b -P rig_pet.py -- 输入.glb 输出.fbx [--height 42] [--preview 文件夹]")
+    raise SystemExit("用法：blender -b -P rig_pet.py -- 输入.glb 输出.fbx [--height 42] [--preview 文件夹] [--preview-size 512]")
 SRC, OUT = argv[0], argv[1]
 HEIGHT_CM = 42.0
 PREVIEW = None
+PREVIEW_SIZE = 512
 i = 2
 while i < len(argv):
     if argv[i] == "--height":
@@ -42,6 +43,9 @@ while i < len(argv):
         i += 2
     elif argv[i] == "--preview":
         PREVIEW = argv[i + 1]
+        i += 2
+    elif argv[i] == "--preview-size":
+        PREVIEW_SIZE = int(argv[i + 1])
         i += 2
     else:
         raise SystemExit("不认识的参数：" + argv[i])
@@ -261,6 +265,17 @@ def idle(u):
 def walk(u):
     p = u * pi2
     st = s(p)
+    if not (has("leg_l") or has("leg_r")):
+        # 没有腿（比如大肥鱼是长裙）：靠左右摇摆 + 每步一颠来表现走路，幅度要大才看得出不是待机
+        step = abs(st)
+        return pose(
+            body=(6 + step * 3, st * 11, st * 7, step * 0.08 * H, 1 - step * 0.03),
+            head=(-step * 6, -st * 7, -st * 4, 0, 1),
+            arm_l=(st * 32, -14, 0, 0, 1), arm_r=(-st * 32, 14, 0, 0, 1),
+            tail=(6, 0, st * 26, 0, 1), skirt=(-step * 6, -st * 9, st * 5, 0, 1),
+            wing_l=(0, -15, 0, 0, 1), wing_r=(0, 15, 0, 0, 1),
+            ear_l=(0, -step * 10, 0, 0, 1), ear_r=(0, step * 10, 0, 0, 1),
+        )
     return pose(
         body=(4, st * 6, st * 4, abs(st) * 0.06 * H, 1),
         head=(-abs(st) * 4, -st * 4, 0, 0, 1),
@@ -275,13 +290,17 @@ def fly_like(speed, tilt):
     def f(u):
         p = u * pi2 * 2      # 一个循环扇两下
         flap = s(p)
+        bob = s(p - 0.8)     # 身体跟着扇的节奏一起一落，比扇动慢半拍
         return pose(
-            body=(tilt, s(u * pi2) * 3, 0, flap * 0.03 * H, 1),
-            head=(-tilt * 0.6, 0, s(u * pi2) * 5, 0, 1),
-            arm_l=(-10 * speed, -(55 + 25 * flap), 0, 0, 1), arm_r=(-10 * speed, 55 + 25 * flap, 0, 0, 1),
-            wing_l=(0, -(40 + 35 * flap), 0, 0, 1), wing_r=(0, 40 + 35 * flap, 0, 0, 1),
+            body=(tilt, s(u * pi2) * 5, s(u * pi2) * 3, (0.04 + 0.03 * speed) * H * bob, 1),
+            head=(-tilt * 0.6 - bob * 4, -s(u * pi2) * 3, s(u * pi2) * 6, 0, 1),
+            arm_l=(-15 * speed, -(60 + 35 * flap), 0, 0, 1), arm_r=(-15 * speed, 60 + 35 * flap, 0, 0, 1),
+            wing_l=(0, -(40 + 40 * flap), 0, 0, 1), wing_r=(0, 40 + 40 * flap, 0, 0, 1),
             leg_l=(20 * speed, 0, 0, 0, 1), leg_r=(20 * speed, 0, 0, 0, 1),
-            tail=(-10 * speed, 0, s(p * 1.5) * (20 + 10 * speed), 0, 1), skirt=(-8 * speed, 0, 0, 0, 1),
+            # 裙摆和尾巴往后飘，并跟着扇动甩
+            tail=(-12 * speed - 6 * bob, 0, s(p * 1.5) * (24 + 12 * speed), 0, 1),
+            skirt=(-(8 + 14 * speed) - 5 * bob, s(p) * 4, 0, 0, 1),
+            ear_l=(0, -8 * flap, 0, 0, 1), ear_r=(0, 8 * flap, 0, 0, 1),
         )
     return f
 
@@ -350,7 +369,7 @@ def doze(u):
 
 
 ACTIONS = [
-    ("idle", 60, idle), ("walk", 24, walk), ("fly", 24, fly_like(0.5, 8)), ("flyfast", 18, fly_like(1.0, 18)),
+    ("idle", 60, idle), ("walk", 24, walk), ("fly", 24, fly_like(0.5, 12)), ("flyfast", 18, fly_like(1.0, 24)),
     ("hover", 36, fly_like(0.2, 3)), ("talk", 30, talk),
     ("stretch", 78, stretch), ("look", 90, look), ("spin", 48, spin), ("hop", 42, hop), ("wag", 66, wag),
     ("wave", 72, wave), ("scratch", 66, scratch), ("doze", 120, doze),
@@ -402,26 +421,63 @@ scene.frame_end = max(fr for _, fr in made) + 1
 if PREVIEW:
     os.makedirs(PREVIEW, exist_ok=True)
     try:
+        # 正交相机，按模型高度取景，人物占画面约八成高
         cam_d = bpy.data.cameras.new("cam")
+        cam_d.type = "ORTHO"
+        cam_d.ortho_scale = H * 1.45
         cam = bpy.data.objects.new("cam", cam_d)
         scene.collection.objects.link(cam)
-        cam.location = Vector((H * 1.6, -H * 3.2, H * 1.1))
-        direction = Vector((0, 0, H * 0.5)) - cam.location
-        cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+        aim = Vector((0, 0, H * 0.55))
+        cam.location = aim + Vector((0.45, -1.0, 0.18)).normalized() * H * 4
+        cam.rotation_euler = (aim - cam.location).to_track_quat("-Z", "Y").to_euler()
         scene.camera = cam
         scene.render.engine = "BLENDER_WORKBENCH"
         scene.display.shading.light = "STUDIO"
         scene.display.shading.color_type = "VERTEX" if not any(img for img in bpy.data.images) else "TEXTURE"
-        scene.render.resolution_x = 240
-        scene.render.resolution_y = 240
+        # 中灰背景：深色衣服在黑底上看不清
+        scene.display.shading.background_type = "VIEWPORT"
+        scene.display.shading.background_color = (0.42, 0.44, 0.47)
+        scene.world = scene.world or bpy.data.worlds.new("w")
+        scene.world.color = (0.42, 0.44, 0.47)
+        scene.view_settings.view_transform = "Standard"
+        R = PREVIEW_SIZE
+        scene.render.resolution_x = R
+        scene.render.resolution_y = R
+        scene.render.resolution_percentage = 100
         scene.render.film_transparent = False
+        shots = []
         for name, frames in made:
             rig.animation_data.action = bpy.data.actions[name]
+            row = []
             for j, fr in enumerate((1, frames // 4 + 1, frames // 2 + 1, frames * 3 // 4 + 1)):
                 scene.frame_set(fr)
-                scene.render.filepath = os.path.join(PREVIEW, f"{name}_{j}.png")
+                fp = os.path.join(PREVIEW, f"{name}_{j}.png")
+                scene.render.filepath = fp
                 bpy.ops.render.render(write_still=True)
+                row.append(fp)
+            shots.append(row)
         rig.animation_data.action = None
+        # 拼成一张总图（每行一个动作，四帧）
+        try:
+            import numpy as np
+            cell = R // 2
+            sheet = np.zeros((cell * len(shots), cell * 4, 4), dtype=np.float32)
+            for r, row in enumerate(shots):
+                for c, fp in enumerate(row):
+                    img = bpy.data.images.load(fp)
+                    img.scale(cell, cell)
+                    px = np.array(img.pixels[:], dtype=np.float32).reshape(cell, cell, 4)
+                    y0 = (len(shots) - 1 - r) * cell     # Blender 图片的第 0 行在最下面
+                    sheet[y0:y0 + cell, c * cell:(c + 1) * cell] = px
+                    bpy.data.images.remove(img)
+            out = bpy.data.images.new("sheet", cell * 4, cell * len(shots), alpha=True)
+            out.pixels = sheet.ravel().tolist()
+            out.filepath_raw = os.path.join(PREVIEW, "_sheet.png")
+            out.file_format = "PNG"
+            out.save()
+            print("总图：", out.filepath_raw, "（从上到下：" + "、".join(n for n, _ in made) + "）")
+        except Exception as e:  # noqa: BLE001
+            print("总图没拼出来：", e)
         print("预览：", PREVIEW)
     except Exception as e:  # noqa: BLE001
         print("预览没出来（不影响导出）：", e)
