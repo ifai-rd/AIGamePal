@@ -15,8 +15,13 @@ def main():
     parts = split_for_speed(long)
     assert len(parts) >= 2 and "".join(parts) == long, parts
     assert all(len(p) >= 5 for p in parts[1:]), parts
-    first = split_for_speed("听好了，前面那个大家伙出招前会先抬手，看到就往右翻滚，别傻站着挨打。")
-    assert first[0] == "听好了，", first
+    for t in ["听好了，前面那个大家伙出招前会先抬手，看到就往右翻滚，别傻站着挨打。",
+              "小跟班，本女王驾到，准你当上这江湖里最会藏拙的高手了！", "小跟班，这一刀还算像样，本女王给你记一功。"]:
+        ps = split_for_speed(t)
+        assert "".join(ps) == t
+        for a, b in zip(ps, ps[1:]):   # 后一段不能比前一段长太多，不然中间会断一下（12-14 实测）
+            assert len(b) <= len(a) * 1.5 + 1, ps
+    assert split_for_speed("小跟班，这一刀还算像样，本女王给你记一功。")[0] == "小跟班，这一刀还算像样，"
     assert "".join(split_for_speed("小跟班，本女王驾到，准你当上这江湖里最会藏拙的高手了！")).startswith("小跟班，本女王驾到，")
     assert getattr(ttsmod.GptSovitsTTS, "split_long", False) is True
     assert not getattr(ttsmod.KokoroTTS, "split_long", False), "快的声音不切，免得断句不自然"

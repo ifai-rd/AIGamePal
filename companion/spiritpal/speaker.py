@@ -16,19 +16,36 @@ log = logging.getLogger("spiritpal.speaker")
 SPLIT_AT = re.compile(r"[，,、；;：:]")
 
 
-def split_for_speed(text: str, min_len: int = 14, min_part: int = 5, first_min: int = 3) -> list[str]:
-    """长句在逗号处切成两三段（合成慢的声音先念前半句，开口更快）。短句、没有逗号的不切；切出来太短的段并回去。
-    第一段可以更短（“听好了，”这种 4 个字的也单独先念，1 秒多就能开口）。"""
+def split_for_speed(text: str, min_len: int = 14, min_part: int = 5, first_min: int = 3,
+                    grow: float = 1.5) -> list[str]:
+    """长句在逗号处切成几段（合成慢的声音先念前半句，开口更快）。短句、没有逗号的不切。
+    第一段可以很短（“听好了，”）；但后一段不能比前一段长太多（≤ 前一段 × grow + 1），
+    不然前一段念完了后一段还没合成好，中间会断一下（12-14 实测“听好了，”后空了 1.6 秒）。"""
     if len(text) < min_len:
         return [text]
-    parts, start = [], 0
-    for m in SPLIT_AT.finditer(text):
-        end = m.end()
-        need = first_min if not parts else min_part
-        if end - start >= need and len(text) - end >= min_part:
-            parts.append(text[start:end])
-            start = end
-    parts.append(text[start:])
+    cuts = [m.end() for m in SPLIT_AT.finditer(text) if m.end() < len(text)]
+    pieces, start = [], 0
+    for c in cuts + [len(text)]:
+        pieces.append(text[start:c])
+        start = c
+    parts: list[str] = []
+    for p in pieces:
+        if not parts:
+            parts.append(p)
+            continue
+        prev = parts[-1]
+        too_short_prev = len(prev) < (first_min if len(parts) == 1 else min_part)
+        if too_short_prev or len(p) < min_part:
+            parts[-1] = prev + p
+        else:
+            parts.append(p)
+    i = 1
+    while i < len(parts):   # 后一段比前一段长太多：把前一段并进来（宁可晚一点开口，也别中间断）
+        if len(parts[i]) > len(parts[i - 1]) * grow + 1:
+            parts[i - 1:i + 1] = [parts[i - 1] + parts[i]]
+            i = max(1, i - 1)
+        else:
+            i += 1
     return [p for p in parts if p.strip()]
 
 
