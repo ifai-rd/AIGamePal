@@ -98,7 +98,7 @@ pcall(function() b:_build() end)
 return b.report.ue, b.uePet == nil
 ''')
     why, none = res
-    assert none and "加载不了" in why and "~mods" in why and "诊断" in why and "引擎自带资源" in why, why
+    assert none and "加载不了" in why and "~mods" in why and "诊断" in why and "Sphere" in why and "软引用加载" in why, why
     assert any("改用导入的模型" in s for s in L.eval("LOGS").values())
 
 

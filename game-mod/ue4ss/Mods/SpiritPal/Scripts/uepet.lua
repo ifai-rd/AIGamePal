@@ -63,6 +63,12 @@ function M.expand(cfg)
     return path, anims
 end
 
+M.PROBE_ASSETS = {
+    "/Engine/EngineMeshes/Sphere.Sphere", "/Engine/BasicShapes/Cube.Cube", "/Engine/BasicShapes/Cone.Cone",
+    "/Engine/BasicShapes/Cylinder.Cylinder", "/Engine/BasicShapes/Plane.Plane", "/Engine/EngineMeshes/Cylinder.Cylinder",
+    "/Engine/EngineResources/DefaultTexture.DefaultTexture", "/Engine/EngineMaterials/DefaultDiffuse.DefaultDiffuse",
+}
+
 -- 加载失败时查一下卡在哪（只在失败时跑一次）：包有没有挂上、LoadAsset 本身能不能用、换种写法能不能加载
 local function try(fn, arg)
     if type(fn) ~= "function" then return "无此函数" end
@@ -88,10 +94,18 @@ function M.diagnose(path)
         out[#out + 1] = "骨架 " .. try(LoadAsset, ("%s/SK_%s_Skeleton.SK_%s_Skeleton"):format(dir, n, n))
         out[#out + 1] = "动作 " .. try(LoadAsset, dir .. "/A_idle.A_idle")
     end
-    for _, s in ipairs({
-        -- 引擎自带的小资源：这个能加载说明 LoadAsset 是好的，问题在我们的包没挂上或版本不对
-        "引擎自带资源 " .. try(LoadAsset, "/Engine/EngineMeshes/Sphere.Sphere"),
-    }) do out[#out + 1] = s end
+    -- 换一种加载方法：软引用 + KismetSystemLibrary.LoadAsset_Blocking（不走 UE4SS 的 LoadAsset）
+    local ksl = U.find("/Script/Engine.Default__KismetSystemLibrary")
+    out[#out + 1] = "软引用加载 " .. try(function(pth)
+        local sp = ksl:MakeSoftObjectPath(pth)
+        local ref = ksl:Conv_SoftObjPathToSoftObjRef(sp)
+        return ksl:LoadAsset_Blocking(ref)
+    end, path)
+    -- LoadAsset 到底能不能从硬盘读：找几个游戏里一般有、但这会儿还没加载的引擎资源试（Sphere 很可能早就在内存里，证明不了什么）
+    for _, p in ipairs(M.PROBE_ASSETS) do
+        local before = U.valid(select(2, pcall(StaticFindObject, p))) and "原本在内存" or "原本不在内存"
+        out[#out + 1] = (p:match("([^/%.]+)$") or p) .. " " .. before .. "→" .. try(LoadAsset, p)
+    end
     local s = "；诊断：" .. table.concat(out, "，")
     U.log("虚幻模型加载诊断 " .. path .. s)
     return s
