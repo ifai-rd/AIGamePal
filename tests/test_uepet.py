@@ -167,7 +167,25 @@ return note, IMPORTED, table.concat(SET, ",")
     assert "材质 2 槽贴上 big_fat_fish_0.png" in note, note
 
 
+def test_load_falls_back_to_soft_ref():
+    """12-14 实机：UE4SS 的 LoadAsset 读不到 ~mods 包里的新资源，软引用 + LoadAsset_Blocking 能读到。"""
+    L = new_lua()
+    res = L.execute(r'''
+U = require("util")
+local OBJ = { name = "sk", IsValid = function() return true end }
+LoadAsset = function() return nil end
+local KSL = { IsValid = function() return true end,
+  MakeSoftObjectPath = function(self, p) return { path = p } end,
+  Conv_SoftObjPathToSoftObjRef = function(self, sp) return { ref = sp.path } end,
+  LoadAsset_Blocking = function(self, r) if r.ref == "/Game/X/SK_X.SK_X" then return OBJ end end }
+StaticFindObject = function(p) if p:find("KismetSystemLibrary") then return KSL end end
+return U.load("/Game/X/SK_X.SK_X") == OBJ, U.load("/Game/X/Nope.Nope") == nil
+''')
+    assert res[0] and res[1], res
+
+
 if __name__ == "__main__":
+    test_load_falls_back_to_soft_ref()
     test_skin_texture_on_pet()
     test_short_name_and_live_setting()
     test_state_and_fallback()
