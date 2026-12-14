@@ -555,6 +555,32 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
     end
 end
 
+-- 给“落地走路检查”日志看：高清模型画没画出来（只在写日志时调，平时不调）
+function Body:renderNote()
+    if not self:alive() then return "精灵不在" end
+    local out = {}
+    local rr = U.call(self.actor, "WasRecentlyRendered", 0.2)
+    out[#out + 1] = "最近画出来了 " .. tostring(rr)
+    local sc = U.vec(U.call(self.actor, "GetActorScale3D"))
+    if sc then out[#out + 1] = string.format("精灵缩放 %.2f", sc.X) end
+    for _, p in ipairs(self.parts) do
+        if p.hd and U.valid(p.comp) then
+            local loc = U.vec(U.call(p.comp, "K2_GetComponentLocation"))
+            local b = U.field(p.comp, "Bounds")
+            local o = b and U.vec(U.field(b, "Origin"))
+            local e = b and U.vec(U.field(b, "BoxExtent"))
+            out[#out + 1] = string.format("模型位置 %s，包围盒中心 %s 半边长 %s，可见 %s，游戏里隐藏 %s，组件缩放 %s",
+                loc and string.format("(%.0f, %.0f, %.0f)", loc.X, loc.Y, loc.Z) or "?",
+                o and string.format("(%.0f, %.0f, %.0f)", o.X, o.Y, o.Z) or "?",
+                e and string.format("(%.0f, %.0f, %.0f)", e.X, e.Y, e.Z) or "?",
+                tostring(U.call(p.comp, "IsVisible")), tostring(U.field(p.comp, "bHiddenInGame")),
+                tostring(U.vec(U.call(p.comp, "GetComponentScale")) and string.format("%.2f", U.vec(U.call(p.comp, "GetComponentScale")).Z) or "?"))
+            break
+        end
+    end
+    return table.concat(out, "，")
+end
+
 function Body:place(pos, yaw, pitch, roll, scale, teleport)
     if not self:alive() then return end
     U.ok(self.actor, "K2_SetActorLocationAndRotation", pos, { Pitch = pitch, Yaw = yaw, Roll = roll }, false, {}, teleport == true)

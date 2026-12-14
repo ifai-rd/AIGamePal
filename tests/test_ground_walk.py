@@ -143,6 +143,43 @@ return mn, o2.walk
     assert w2 < 0.05
 
 
+def test_ground_spot_is_where_she_will_stand():
+    # 12-14 实机：射线打在精灵当前位置，半空和地上来回换位置时测到的地面忽高忽低，“在地上”收敛不到 1。
+    # 现在射线打在她要站的那个点（groundSpot），起飞前就知道
+    L = new_lua()
+    L.execute(SIM)
+    sx, sy, px, py = L.execute('''
+local f = NEWF()
+SIM(f, 0.2, function(t) return { X = 0, Y = 0, Z = 90 }, { X = 0, Y = 0, Z = 0 }, { combat = true } end)
+local a = f.groundSpot
+local o = SIM(f, 6, STAND)
+return a.X, a.Y, o.pos.X, o.pos.Y
+''')
+    assert abs(sx - 180) < 1 and abs(sy - 80) < 1, (sx, sy)
+    assert abs(px - sx) < 40 and abs(py - sy) < 60, "落下来就站在测过地面的那个点附近"
+
+
+def test_render_note():
+    L = new_lua()
+    note = L.execute('''
+U = require("util")
+local Body = require("body")
+local b = Body.new(require("config"), nil)
+local actor = { IsValid = function() return true end, WasRecentlyRendered = function() return false end,
+  GetActorScale3D = function() return { X = 1, Y = 1, Z = 1 } end }
+b.actor = actor
+b.alive = function() return true end
+b.parts = { { hd = true, comp = { IsValid = function() return true end,
+  K2_GetComponentLocation = function() return { X = 1, Y = 2, Z = 3 } end,
+  Bounds = { Origin = { X = 1, Y = 2, Z = 3 }, BoxExtent = { X = 20, Y = 20, Z = 21 } },
+  IsVisible = function() return true end, bHiddenInGame = false,
+  GetComponentScale = function() return { X = 1, Y = 1, Z = 1 } end } } }
+return b:renderNote()
+''')
+    print("画面检查：", note)
+    assert "最近画出来了 false" in note and "包围盒中心 (1, 2, 3)" in note and "可见 true" in note
+
+
 def test_small_step_follows_ground():
     L = new_lua()
     L.execute(SIM)
@@ -226,6 +263,8 @@ if __name__ == "__main__":
     test_takes_off_when_running_jumping_fighting()
     test_follows_camera_slowly()
     test_step_hysteresis()
+    test_ground_spot_is_where_she_will_stand()
+    test_render_note()
     test_small_step_follows_ground()
     test_ground_module()
     test_body_walk_motion()

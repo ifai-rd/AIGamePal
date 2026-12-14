@@ -150,7 +150,9 @@ return {
                                 -- unlit＝强制不受光照（明暗是导入时烘进贴图的）；也可以填材质路径，配合 HDMaterialParam
     HDMaterialSkip = 0,         -- auto 找到的候选材质跳过前几个（实机上第一个效果不好时，改成 1、2 试下一个）
     HDGuessParams = false,      -- 按常见参数名猜游戏母材质（12-12 实机猜中 BasePBR 却整只纯白，默认不猜）
-    HDLitSwapRB = true,         -- 受光照材质用红蓝对调的原色贴图（12-14 实机 HLOD 材质蓝色显示成橙色）；颜色反了就改 false
+    HDLitSwapRB = "auto",       -- 受光照材质要不要用红蓝对调的原色贴图：auto＝按材质名（实机 FlattenMaterial 要对调、Approximate 不用）；
+                                -- 颜色发橙就试 true 或 false 强制
+    HDBoundsScale = 3,          -- 高清模型的包围盒放大几倍（12-14 实机：落在地上时看不见，疑似被引擎按包围盒剔除了）
     HDCastShadow = true,        -- 高清模型投影子（和场景在同一个世界里的关键）
     HDLightScaleLit = 0,        -- 用上受光照材质时自带点光的倍数（0＝不要，交给场景的光）
     -- 颜色（0~1）。陪伴程序换角色时会通过指令覆盖。

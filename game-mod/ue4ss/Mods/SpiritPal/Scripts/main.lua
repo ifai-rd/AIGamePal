@@ -364,7 +364,7 @@ local function frame()
     -- 落地走路（高清模型才走；小方块精灵一直飞）：玩家脚底高度 + 精灵脚下的地面，射线 5 次/秒
     local canWalk = cfg.GroundWalk ~= false and S.body.hasHD == true
     local footZ, groundZ = nil, nil
-    if canWalk then footZ, groundZ = S.ground:update(now, ctx.world, ctx.pawn, ploc, S.follow.pos, S.body.actor) end
+    if canWalk then footZ, groundZ = S.ground:update(now, ctx.world, ctx.pawn, ploc, S.follow.groundSpot or S.follow.pos, S.body.actor) end
 
     local out = S.follow:step(dt, {
         fps = S.gameFps,
@@ -384,7 +384,7 @@ local function frame()
             ploc.X, ploc.Y, ploc.Z, pp.X or 0, pp.Y or 0, pp.Z or 0, tg.X or 0, tg.Y or 0, tg.Z or 0,
             yaw or 0, S.follow.groundYaw or 0, S.follow.faceYaw and string.format("%.0f", S.follow.faceYaw) or "无",
             out.walk or 0, (cfg.GroundFootOffset or 21) * (cfg.Scale or 1), tostring(reason), tostring(S.body.hidden))
-            .. S.ground:describe())
+            .. S.ground:describe() .. "；" .. S.body:renderNote())
     end
 
     if S.body:alive() then
