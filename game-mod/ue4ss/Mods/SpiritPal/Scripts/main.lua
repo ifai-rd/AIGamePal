@@ -377,7 +377,7 @@ local function frame()
             S.body:place(pos, out.yaw, out.pitch, out.roll, scl, out.teleported or S.leaveJump)
             S.leaveJump = false
             S.scaleSet = true
-            S.body:applyTransforms(out.wing, out.scale, out.glow, dt)
+            S.body:applyTransforms(out.wing, out.scale, out.glow, dt, out)
             if out.teleported then S.follow:pulseHop() end
         end
     end
