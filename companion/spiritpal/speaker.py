@@ -4,12 +4,30 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 import threading
 import time
 
 from .tts import clean_for_speech
 
 log = logging.getLogger("spiritpal.speaker")
+
+
+SPLIT_AT = re.compile(r"[，,、；;：:]")
+
+
+def split_for_speed(text: str, min_len: int = 14, min_part: int = 5) -> list[str]:
+    """长句在逗号处切成两三段（合成慢的声音先念前半句，开口更快）。短句、没有逗号的不切；切出来太短的段并回去。"""
+    if len(text) < min_len:
+        return [text]
+    parts, start = [], 0
+    for m in SPLIT_AT.finditer(text):
+        end = m.end()
+        if end - start >= min_part and len(text) - end >= min_part:
+            parts.append(text[start:end])
+            start = end
+    parts.append(text[start:])
+    return [p for p in parts if p.strip()]
 
 
 class Speaker:
@@ -38,9 +56,11 @@ class Speaker:
         text = text.strip()
         if not text:
             return
+        parts = split_for_speed(text) if getattr(self.tts, "split_long", False) else [text]
         with self._lock:   # 读 gen 和入队放在锁里：插队（say_urgent）同时进来的句子才不会被当成作废的
-            self._busy += 1
-            self._text_q.put((self._gen, text, emote))
+            for i, part in enumerate(parts):
+                self._busy += 1
+                self._text_q.put((self._gen, part, emote if i == 0 else None))
 
     def precache(self, texts):
         """后台把几句常用短句先合成好（克隆声音一句要一秒多，应声要马上出来）。"""

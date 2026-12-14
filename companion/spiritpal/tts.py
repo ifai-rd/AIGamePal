@@ -352,6 +352,10 @@ class GptSovitsTTS(TTS):
     quiet_hours 时段（默认不限制；填了的话这段时间显卡给别的程序用）不拉起，已经拉起的也关掉，
     这段时间改用 Kokoro（CPU）说话。"""
 
+    # 合成慢（CPU 版 20 字一句要 3 秒多才出声）：长句在逗号处切开，先合成前半句先念，后半句边念边合成
+    split_long = True
+
+
     def __init__(self, cfg: dict, voice: dict):
         import httpx
 
