@@ -563,7 +563,18 @@ def part_role(name: str, center_y: float = 0.0) -> str:
 # 直接贴原图会像在发光。导入时按每个面的朝向算一点假光照（上面亮、下面暗）和整体压暗，画进贴图里，游戏里不多调任何接口。
 BAKE_LIGHT = np.array([0.35, 0.25, 1.0]) / np.linalg.norm([0.35, 0.25, 1.0])   # 光从上方偏前偏右来
 BAKE_MAX = 0.8          # 最亮的地方是原色的几成（整体压暗，抵消“发光感”）
-BAKE_AMBIENT = 0.55     # 背光面还剩几成亮
+BAKE_AMBIENT = 0.45     # 背光面还剩几成亮（12-14 调低：明暗对比大一点，不那么平）
+# 调色贴近游戏：12-14 实机截图量过，场景和主角的饱和度约 0.12～0.15，原贴图约 0.43，一眼看去就像贴上去的；
+# 场景整体偏暖灰（蓝通道低约 6%）。烘明暗时顺手把饱和度压下来、往场景的色调靠
+BAKE_SAT = 0.55         # 饱和度留几成
+BAKE_TINT = (1.0, 0.99, 0.93)   # 往场景的暖灰色调靠一点
+
+
+def grade_for_game(arr):
+    """arr：H×W×3 的 float 数组（0～255）。按亮度降饱和、乘场景色调。"""
+    luma = arr @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
+    out = luma[:, :, None] + (arr - luma[:, :, None]) * BAKE_SAT
+    return out * np.array(BAKE_TINT, dtype=np.float32)
 
 
 def bake_shading(img, tris_list, zmin: float, zmax: float):
@@ -604,7 +615,7 @@ def bake_shading(img, tris_list, zmin: float, zmax: float):
         fac[~hit] = float(fac[hit].mean())       # 没被任何面用到的地方（贴图块之间的空隙）用平均亮度
     else:
         fac[:] = BAKE_MAX * (BAKE_AMBIENT + 1) / 2
-    arr = np.asarray(img.convert("RGB"), dtype=np.float32) * fac[:, :, None]
+    arr = grade_for_game(np.asarray(img.convert("RGB"), dtype=np.float32)) * fac[:, :, None]
     return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
 
 

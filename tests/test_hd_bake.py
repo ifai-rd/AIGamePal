@@ -24,7 +24,7 @@ def test_up_bright_down_dark():
     print(f"朝上 {top:.0f}，朝下 {bottom:.0f}（原色 200）")
     assert top > bottom + 40, "上面要比下面亮"
     assert top <= 200 * skins.BAKE_MAX + 1, "整体压暗"
-    assert bottom >= 200 * skins.BAKE_MAX * skins.BAKE_AMBIENT * 0.85 - 1, "背光面也不要太黑"
+    assert bottom >= 200 * skins.BAKE_MAX * skins.BAKE_AMBIENT * 0.85 * min(skins.BAKE_TINT) - 1, "背光面也不要太黑"
     # 没被面用到的空隙用平均亮度，不会是黑的
     gap = out[28:31, 60:63].mean()
     assert gap > 50
