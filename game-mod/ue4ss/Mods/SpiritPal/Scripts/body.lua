@@ -164,6 +164,7 @@ function Body:_build()
     self.lightScale = nil
     self.hdPartCount = nil
     self.hasHD = nil
+    self.hdFoot = nil
     local material = firstMaterial()
     self.report.material = material and "ok" or "missing"
     local override = self.cfg.BodyMeshOverride
@@ -191,6 +192,8 @@ function Body:_build()
             end
             self.report.hd = "ok"
             self.hasHD = true
+            local mz = require("hdmesh").lastMinZ
+            self.hdFoot = mz and math.max(0, -mz) or nil
             self.acts = nil
             -- 高清模型离自带的点光太近容易照白、染色，调弱；用上受光照材质时整个关掉，让场景自己的光照它
             self.lightScale = hdLit and (self.cfg.HDLightScaleLit or 0) or (self.cfg.HDLightScale or 0.15)
@@ -569,6 +572,12 @@ function Body:renderNote()
             local b = U.field(p.comp, "Bounds")
             local o = b and U.vec(U.field(b, "Origin"))
             local e = b and U.vec(U.field(b, "BoxExtent"))
+            if not (o and e) then
+                -- Bounds 读不出来时用 GetActorBounds（出参用表接）
+                local oo, ee = {}, {}
+                pcall(function() self.actor:GetActorBounds(false, oo, ee, false) end)
+                o, e = U.vec(oo), U.vec(ee)
+            end
             out[#out + 1] = string.format("模型位置 %s，包围盒中心 %s 半边长 %s，可见 %s，游戏里隐藏 %s，组件缩放 %s",
                 loc and string.format("(%.0f, %.0f, %.0f)", loc.X, loc.Y, loc.Z) or "?",
                 o and string.format("(%.0f, %.0f, %.0f)", o.X, o.Y, o.Z) or "?",

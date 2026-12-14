@@ -371,7 +371,8 @@ local function frame()
         player = ploc, playerVel = pvel, camYaw = yaw, camPitch = camPitch, camPos = camPos,
         combat = inCombat(), talking = talkingNow, emoteExcite = excite,
         canWalk = canWalk, playerFootZ = footZ, groundZ = groundZ,
-        footOffset = (cfg.GroundFootOffset or 21) * (cfg.Scale or 1),
+        -- 脚底偏移：默认用模型真实的最低点（导入的网格里算出来的），再乘精灵现在的缩放
+        footOffset = (cfg.GroundFootOffset or S.body.hdFoot or 21) * (S.curScale or cfg.Scale or 1),
     })
 
     -- 落地走路的实机检查：前 20 次每 3 秒记一行数字（12-14 实机落到地面以下看不见，要知道是哪个数不对）
@@ -383,7 +384,7 @@ local function frame()
             .. "镜头 yaw %.0f，站位 yaw %.0f，角色走向 yaw %s，在地上 %.2f，脚底偏移 %.0f，藏起来的原因 %s，隐藏 %s；",
             ploc.X, ploc.Y, ploc.Z, pp.X or 0, pp.Y or 0, pp.Z or 0, tg.X or 0, tg.Y or 0, tg.Z or 0,
             yaw or 0, S.follow.groundYaw or 0, S.follow.faceYaw and string.format("%.0f", S.follow.faceYaw) or "无",
-            out.walk or 0, (cfg.GroundFootOffset or 21) * (cfg.Scale or 1), tostring(reason), tostring(S.body.hidden))
+            out.walk or 0, (cfg.GroundFootOffset or S.body.hdFoot or 21) * (S.curScale or cfg.Scale or 1), tostring(reason), tostring(S.body.hidden))
             .. S.ground:describe() .. "；" .. S.body:renderNote())
     end
 
