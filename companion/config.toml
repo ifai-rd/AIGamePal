@@ -130,6 +130,8 @@ gpt_weights = ""
 sovits_weights = ""
 # 服务没开时自己拉起来的启动脚本，比如 'D:\GPT-SoVITS\start_api.bat'。留空 = 需要自己先开
 launch = ""
+# 边合成边播：合成出第一小段就开始念（CPU 版开口快很多）。服务不支持流式就改 false
+streaming = true
 # 这段时间（本机时间）不用 GPT-SoVITS，改用 Kokoro，显卡留给别的程序。留空 = 不限制
 quiet_hours = ""
 # 克隆真人声音时切回的通用底模（GPT-SoVITS 自带的，填它在你电脑上的路径）。留空 = 不切换

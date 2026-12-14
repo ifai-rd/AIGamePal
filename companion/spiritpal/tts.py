@@ -355,6 +355,73 @@ class GptSovitsTTS(TTS):
     # 合成慢（CPU 版 20 字一句要 3 秒多才出声）：长句在逗号处切开，先合成前半句先念，后半句边念边合成
     split_long = True
 
+    @property
+    def streams(self) -> bool:
+        """边合成边播（[tts.gptsovits] streaming = false 关掉）。"""
+        return bool(self.cfg.get("streaming", True))
+
+    def _params(self, text: str, streaming: bool) -> dict:
+        return {
+            "text": text, "text_lang": "zh",
+            "ref_audio_path": self.ref,
+            "prompt_text": self.prompt,
+            "prompt_lang": self.cfg.get("prompt_lang", "zh"),
+            "media_type": "wav", "streaming_mode": streaming, "speed_factor": self.speed,
+        }
+
+    def synth_stream(self, text):
+        """返回 StreamAudio，后台边收边填（api_v2 流式：第一块是 44 字节 WAV 头，后面是裸 PCM）。
+        服务用不了时返回整句（备用声音），调用方两种都能播。"""
+        if in_quiet_hours(self.quiet):
+            return self._quiet_fallback(text)
+        if not self._revive():
+            return self._fallback(text, f"连不上 {self.url}")
+        import struct
+        import threading
+
+        import httpx
+
+        from .audio import StreamAudio
+
+        sa = StreamAudio()
+        got_header = threading.Event()
+
+        def run():
+            buf, header_done, width = b"", False, 2
+            try:
+                with self.client.stream("POST", self.cfg.get("url", "http://127.0.0.1:9880/tts"),
+                                        json=self._params(text, True)) as r:
+                    r.raise_for_status()
+                    for data in r.iter_bytes():
+                        if sa.cancelled:
+                            break
+                        buf += data
+                        if not header_done:
+                            if len(buf) < 44:
+                                continue
+                            if buf[:4] == b"RIFF":
+                                ch, rate = struct.unpack("<HI", buf[22:28])
+                                width = struct.unpack("<H", buf[34:36])[0] // 8 or 2
+                                sa.rate = rate
+                                buf = buf[44:]
+                            header_done = True
+                            got_header.set()
+                        n = len(buf) // width * width
+                        if n:
+                            a = np.frombuffer(buf[:n], dtype=np.int16 if width == 2 else np.int32)
+                            sa.append(a.astype(np.float32) / (32768 if width == 2 else 2147483648))
+                            buf = buf[n:]
+                sa.finish()
+            except (httpx.HTTPError, OSError) as e:
+                sa.finish(str(e))
+            finally:
+                got_header.set()
+        threading.Thread(target=run, daemon=True, name="gsv-stream").start()
+        got_header.wait(30)   # 采样率要在开播前知道
+        if sa.done and not len(sa):   # 一点声音都没收到：退回整句合成 / 备用声音
+            return self._fallback(text, sa.error or "流式没收到声音")
+        return sa
+
 
     def __init__(self, cfg: dict, voice: dict):
         import httpx
@@ -552,13 +619,7 @@ class GptSovitsTTS(TTS):
             return self._quiet_fallback(text)
         if not self._revive():
             return self._fallback(text, f"连不上 {self.url}")
-        params = {
-            "text": text, "text_lang": "zh",
-            "ref_audio_path": self.ref,
-            "prompt_text": self.prompt,
-            "prompt_lang": self.cfg.get("prompt_lang", "zh"),
-            "media_type": "wav", "streaming_mode": False, "speed_factor": self.speed,
-        }
+        params = self._params(text, False)
         import httpx
 
         try:

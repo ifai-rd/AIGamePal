@@ -8,6 +8,8 @@ import re
 import threading
 import time
 
+from .audio import StreamAudio
+
 from .tts import clean_for_speech
 
 log = logging.getLogger("spiritpal.speaker")
@@ -75,7 +77,11 @@ class Speaker:
         text = text.strip()
         if not text:
             return
-        parts = split_for_speed(text) if getattr(self.tts, "split_long", False) else [text]
+        if getattr(self.tts, "split_long", False):
+            # 边合成边播时后一段长一点也不会断，第一段尽量短、开口快；整句合成时后一段不能比前一段长太多
+            parts = split_for_speed(text, grow=99 if getattr(self.tts, "streams", False) else 1.5)
+        else:
+            parts = [text]
         with self._lock:   # 读 gen 和入队放在锁里：插队（say_urgent）同时进来的句子才不会被当成作废的
             for i, part in enumerate(parts):
                 self._busy += 1
@@ -188,7 +194,13 @@ class Speaker:
             if spoken and not self.muted:
                 try:
                     hit = self.cache.get((id(self.tts), spoken))
-                    audio, rate = hit if hit else self.tts.synth(spoken)
+                    if hit:
+                        audio, rate = hit
+                    elif getattr(self.tts, "streams", False) and hasattr(self.tts, "synth_stream"):
+                        res = self.tts.synth_stream(spoken)   # 边合成边播：拿到开头就交给播放
+                        audio, rate = (res, res.rate) if isinstance(res, StreamAudio) else res
+                    else:
+                        audio, rate = self.tts.synth(spoken)
                 except Exception as e:
                     log.warning("语音合成失败：%s", e)
             while True:   # 放进待播队列和清掉“正在合成”要一起做，免得插队时这句两头都不在、被弄丢
@@ -201,6 +213,11 @@ class Speaker:
                     except queue.Full:
                         pass
                 time.sleep(0.05)
+            if isinstance(audio, StreamAudio):   # 这句收完再合成下一句（CPU 上两句一起合成谁都慢）
+                while not audio.wait_done(0.1):
+                    if gen != self._gen:
+                        audio.cancel()
+                        break
 
     def _play_loop(self):
         while True:
@@ -213,7 +230,10 @@ class Speaker:
                     log.debug("过场动画里不说：%s", text)
                     continue
                 n = len(audio) if audio is not None else 0
-                dur = n / rate if n else max(1.8, len(text) * 0.2)
+                if isinstance(audio, StreamAudio):   # 还没收完，按字数估个时长给字幕和嘴型
+                    n, dur = 1, max(1.5, len(text) * 0.22)
+                else:
+                    dur = n / rate if n else max(1.8, len(text) * 0.2)
                 self._playing, self._play_t0 = (text, emote), time.time()
                 log.info("💬 %s", text)
                 self.link.say(text, dur + 1.2)
