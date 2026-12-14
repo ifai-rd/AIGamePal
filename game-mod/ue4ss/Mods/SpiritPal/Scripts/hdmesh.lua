@@ -641,9 +641,18 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
             local mid, p = tryParent(comp, index, c.m, { c.param }, tex)
             if mid then
                 neutralize(mid, c)
+                local function nm(o)
+                    if o == nil then return "nil" end
+                    if not U.valid(o) then return "无效(" .. type(o) .. ")" end
+                    local s = U.str(U.call(o, "GetFullName")) or U.str(U.call(o, "GetName"))
+                    return s and (s:match("([^/%.:]+)$") or s) or ("?" .. type(o))
+                end
                 local back = U.call(mid, "K2_GetTextureParameterValue", FName(p))
-                local backName = U.valid(back) and (U.str(U.call(back, "GetName")) or "?") or "空"
-                used = used .. "（读回 " .. backName .. "）"
+                if not U.valid(back) then back = U.call(mid, "GetTextureParameterValue", FName(p)) end
+                -- 槽上实际挂的是不是我们这个动态材质
+                local onSlot = U.call(comp, "GetMaterial", index)
+                local same = (U.addr(onSlot) and U.addr(mid)) and (U.addr(onSlot) == U.addr(mid)) or nil
+                used = used .. "（读回 " .. nm(back) .. "；槽上 " .. nm(onSlot) .. (same == true and " =我们的" or same == false and " ≠我们的" or "") .. "）"
                 local filled = applyFill(mid, c, world, cfg)
                 for _, s in ipairs(applyScalars(mid, c, cfg)) do filled[#filled + 1] = s end
                 for _, s in ipairs(applyVectors(mid, c, cfg)) do filled[#filled + 1] = s end
