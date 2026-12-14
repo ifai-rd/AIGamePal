@@ -274,6 +274,19 @@ return note, IMPORTED, table.concat(SET, ",")
     assert imported.endswith("fish_0_lit.png"), imported
     assert "BaseColor=ourtex" in sets and "Normal=flat" in sets, sets
     assert "MI_Hero_Cap_01" in note and "Hair" not in note, note
+    # 角色身上什么都找不到时，日志要列出组件和材质，方便下一轮查
+    res = L.execute(r'''
+local HD = require("hdmesh")
+HD.charList = nil
+local EMPTY = { IsValid = function() return true end, GetNumMaterials = function() return 1 end,
+  GetMaterial = function() return { IsValid = function() return true end,
+    GetFullName = function() return "MaterialInstanceDynamic /Game/Char/Skin/MI_Body_X" end, TextureParameterValues = {} } end }
+local mid, why = HD.charMaterial(COMP, 0, { IsValid = function() return true end, Mesh = EMPTY }, FAKEBODY.skin, "w", {})
+return why, HD.charList == nil
+''')
+    why, cleared = res
+    assert "组件 1 个" in why and "MI_Body_X[]" in why and "(跳过)" not in why, why
+    assert cleared
 
 
 if __name__ == "__main__":

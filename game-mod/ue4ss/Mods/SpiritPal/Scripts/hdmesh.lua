@@ -377,7 +377,9 @@ M.CHAR_PREFER = { "cloth", "cap", "hat", "coat", "body", "robe", "cloak", "armor
 
 function M.charCandidates(player)
     local out, seen = {}, {}
-    if not U.valid(player) then return out end
+    local diag = { comps = 0, mats = {} }
+    M.charDiag = diag
+    if not U.valid(player) then diag.noPlayer = true; return out end
     local comps = {}
     local cls = U.find("/Script/Engine.SkinnedMeshComponent")
     local arr = cls and U.call(player, "K2_GetComponentsByClass", cls)
@@ -386,8 +388,9 @@ function M.charCandidates(player)
     end
     if #comps == 0 then
         local m = U.field(player, "Mesh")
-        if U.valid(m) then comps[1] = m end
+        if U.valid(m) then comps[1] = m; diag.fromMesh = true end
     end
+    diag.comps = #comps
     for _, c in ipairs(comps) do
         local n = tonumber((U.call(c, "GetNumMaterials"))) or 0
         for i = 0, math.min(n, 12) - 1 do
@@ -395,26 +398,51 @@ function M.charCandidates(player)
             local name = U.valid(mi) and (U.str(U.call(mi, "GetFullName")) or "") or ""
             if name ~= "" and not seen[name] then
                 seen[name] = true
-                local low = lower(name)
+                -- 只看材质自己的名字（路径里常有 Character/Skin 之类的目录名，会误伤）
+                local short = name:match("([^/%.]+)$") or name
+                local low = lower(short)
                 local skip = false
                 for _, w in ipairs(M.CHAR_SKIP) do if low:find(w, 1, true) then skip = true end end
-                if not skip then
-                    local texs = M.micTextures(mi)
+                local texs = M.micTextures(mi)
+                -- 运行时生成的动态材质常常自己不记贴图，往上找父材质实例（最多 3 层），借的时候也借那个父材质
+                local up = 0
+                while #texs == 0 and up < 3 do
+                    local par = U.field(mi, "Parent")
+                    if not U.valid(par) then break end
+                    mi, up = par, up + 1
+                    texs = M.micTextures(mi)
+                end
+                if up > 0 then short = short .. "^" .. up end
+                local pnames = {}
+                for _, tx in ipairs(texs) do pnames[#pnames + 1] = tx.name end
+                diag.mats[#diag.mats + 1] = short .. (skip and "(跳过)" or "") .. "[" .. table.concat(pnames, " ") .. "]"
+                if not skip and #texs > 0 then
                     local base = nil
                     for _, tx in ipairs(texs) do
                         if looksBase(tx.name, tx.texName) then base = tx.name; break end
                     end
-                    if base then
-                        local score = #texs <= 4 and 5 or 0
-                        for _, w in ipairs(M.CHAR_PREFER) do if low:find(w, 1, true) then score = score + 10 end end
-                        out[#out + 1] = { m = mi, path = name, param = base, texs = texs, scalars = M.micScalars(mi), score = score }
-                    end
+                    -- 参数名认不出来时，拿第一个贴图参数凑合（排在后面，认得出来的优先）
+                    local score = base and 0 or -20
+                    if #texs <= 4 then score = score + 5 end
+                    for _, w in ipairs(M.CHAR_PREFER) do if low:find(w, 1, true) then score = score + 10 end end
+                    out[#out + 1] = { m = mi, path = name, param = base or texs[1].name, texs = texs, scalars = M.micScalars(mi), score = score }
                 end
             end
         end
     end
     table.sort(out, function(a, b) return a.score > b.score end)
     return out
+end
+
+-- 诊断用：角色身上找到几个组件、每个材质叫什么、有哪些贴图参数（最多列 8 个材质）
+function M.charDiagText()
+    local d = M.charDiag
+    if not d then return "" end
+    if d.noPlayer then return "没拿到玩家角色" end
+    local list = {}
+    for i = 1, math.min(#d.mats, 8) do list[i] = d.mats[i] end
+    return ("组件 %d 个%s，材质 %d 个：%s"):format(d.comps, d.fromMesh and "（读 Mesh 字段）" or "", #d.mats,
+        #list > 0 and table.concat(list, "，") or "无")
 end
 
 -- 给骨骼模型的第 index 个材质槽套角色材质。贴图优先用 <贴图>_lit.png（只调色不烘明暗），没有就用原色 _raw，再没有用烘过的。
@@ -441,7 +469,7 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
         end
     end
     if not tex then return nil, "读不了贴图" end
-    M.charList = M.charList or M.charCandidates(player)
+    if not (M.charList and #M.charList > 0) then M.charList = M.charCandidates(player) end
     local skipN = cfg.PetCharMaterialSkip or 0
     for i, c in ipairs(M.charList) do
         if i > skipN then
@@ -456,7 +484,9 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
             end
         end
     end
-    return nil, "玩家角色身上没找到能贴底色的材质（候选 " .. #M.charList .. " 个）"
+    local why = "玩家角色身上没找到能贴底色的材质（候选 " .. #M.charList .. " 个；" .. M.charDiagText() .. "）"
+    M.charList = nil   -- 空的不留着，下次生成再找（可能主角那时还没加载好）
+    return nil, why
 end
 
 -- 给别的组件（比如虚幻打包的骨骼模型）贴上导入模型那张烘好调好色的贴图，用不受光照材质。
