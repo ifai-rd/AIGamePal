@@ -608,6 +608,12 @@ def bake_shading(img, tris_list, zmin: float, zmax: float):
     return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
 
 
+def raw_texture_name(tex_name: str) -> str:
+    """烘明暗前的原色贴图的文件名：x_0.png → x_0_raw.png（游戏 mod 的 hdmesh.rawName 规则相同）。"""
+    stem, dot, ext = tex_name.rpartition(".")
+    return f"{stem}_raw.{ext}" if dot else f"{tex_name}_raw"
+
+
 def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_deg: float = 0.0,
               up_axis: str = "y", bake: bool = True) -> dict:
     """把 3D 模型存成游戏能直接画的高清网格：out_dir/<sid>.spm + 贴图 <sid>_<n>.png（同一张图只存一份）。
@@ -711,6 +717,11 @@ def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_
     zall = np.vstack(gv)[:, 2]
     for tex_name, img in tex_imgs.items():
         if bake:
+            # 原色另存一份 <名字>_raw.png：游戏里找到受光照的材质时用它（明暗交给场景的光，不再画死）；
+            # 只能用不受光照的材质时，才用烘过明暗的那张
+            raw_name = raw_texture_name(tex_name)
+            img.save(out_dir / raw_name)
+            stats["files"].append(raw_name)
             img = bake_shading(img, bake_tris.get(tex_name, []), float(zall.min()), float(zall.max()))
         img.save(out_dir / tex_name)
     stats["baked"] = bool(bake)

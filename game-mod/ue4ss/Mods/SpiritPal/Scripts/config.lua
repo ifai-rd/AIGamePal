@@ -127,7 +127,12 @@ return {
     HDLightColor = { R = 255, G = 250, B = 240 },   -- 用高清模型时自带点光的颜色（白光，不把模型染橙）
     HDPreferLit = true,         -- 优先用受光照的材质（有明暗，不发白）；找不到才用不受光照的
     HDScanGameMaterials = true, -- 在游戏自己已加载的材质里找一个能贴底色贴图的受光照材质
-    HDMaterial = "unlit",       -- 贴图用的材质：unlit＝不受光照（默认；明暗在导入时已经烘进贴图）；auto＝试受光照的（12-12 实机：游戏母材质不吃贴图，整只纯白）；也可以填材质路径，配合 HDMaterialParam
+    HDMaterial = "auto",        -- 贴图用的材质：auto＝先在游戏的材质实例里找受光照、真用底色贴图的（找不到才不受光照）；
+                                -- unlit＝强制不受光照（明暗是导入时烘进贴图的）；也可以填材质路径，配合 HDMaterialParam
+    HDMaterialSkip = 0,         -- auto 找到的候选材质跳过前几个（实机上第一个效果不好时，改成 1、2 试下一个）
+    HDGuessParams = false,      -- 按常见参数名猜游戏母材质（12-12 实机猜中 BasePBR 却整只纯白，默认不猜）
+    HDCastShadow = true,        -- 高清模型投影子（和场景在同一个世界里的关键）
+    HDLightScaleLit = 0,        -- 用上受光照材质时自带点光的倍数（0＝不要，交给场景的光）
     -- 颜色（0~1）。陪伴程序换角色时会通过指令覆盖。
     BodyColor = { R = 1.00, G = 0.86, B = 0.55 },
     WingColor = { R = 0.55, G = 0.92, B = 1.00 },

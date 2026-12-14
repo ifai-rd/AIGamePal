@@ -181,7 +181,7 @@ function Body:_build()
         end
     end
     if self.report.override ~= "ok" and self.skin and self.skin.hd and self.cfg.HDModel ~= false then
-        local okh, comp, note, textured, hdParts = pcall(function() return require("hdmesh").build(self, self.skin, self.world, self.cfg) end)
+        local okh, comp, note, textured, hdParts, hdLit = pcall(function() return require("hdmesh").build(self, self.skin, self.world, self.cfg) end)
         if okh and comp then
             self.parts[#self.parts + 1] = { def = { name = "hd", loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { 1, 1, 1 } }, comp = comp, hd = true }
             for _, pt in ipairs(hdParts or {}) do
@@ -189,7 +189,8 @@ function Body:_build()
                     comp = pt.comp, hdPart = pt.role, pivot = pt.pivot }
             end
             self.report.hd = "ok"
-            self.lightScale = self.cfg.HDLightScale or 0.15  -- 高清模型离自带的点光太近容易照白、染色，调弱
+            -- 高清模型离自带的点光太近容易照白、染色，调弱；用上受光照材质时整个关掉，让场景自己的光照它
+            self.lightScale = hdLit and (self.cfg.HDLightScaleLit or 0) or (self.cfg.HDLightScale or 0.15)
             self.report.skin = self.skin.id
             U.log("高清模型 " .. tostring(self.skin.id) .. "：" .. tostring(note))
         else
@@ -223,7 +224,7 @@ function Body:_build()
         self.report.skin = self.skin and self.skin.id or "ayin"
     end
 
-    if (self.cfg.LightIntensity or 0) > 0 then
+    if (self.cfg.LightIntensity or 0) > 0 and (self.lightScale or 1) > 0 then
         local light = self:_addComponent("/Script/Engine.PointLightComponent")
         if light then
             U.ok(light, "SetMobility", 2)

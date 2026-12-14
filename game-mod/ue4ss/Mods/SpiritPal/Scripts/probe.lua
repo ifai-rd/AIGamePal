@@ -73,6 +73,23 @@ function M.run(body, world, scriptsDir)
         local w = ok and U.valid(tex) and U.call(tex, "Blueprint_GetSizeX") or nil
         log("试读贴图 " .. png .. "：" .. ((ok and U.valid(tex)) and ("成功，宽 " .. tostring(w)) or ("失败 " .. tostring(tex))))
     end
+    -- 5. 受光照材质候选：游戏已加载的材质实例里，带底色贴图的（高清模型 auto 按这个顺序用；
+    --    第一个效果不好时，在 config.lua 设 HDMaterialSkip = 1、2 …… 试下一个）
+    local okm, HD = pcall(require, "hdmesh")
+    if okm then
+        HD._mics = nil
+        local okc, list = pcall(HD.scanMIC)
+        if not okc then
+            log("受光照材质候选：查找出错 " .. tostring(list))
+        else
+            log("受光照材质候选：" .. #list .. " 个（只列前 15）")
+            for i = 1, math.min(#list, 15) do
+                local c = list[i]
+                log(string.format("  %d. %s 底色参数=%s 分数=%d 母材质=%s 全部贴图：%s", i, c.path, c.param, c.score,
+                    c.base, c.desc))
+            end
+        end
+    end
 end
 
 return M

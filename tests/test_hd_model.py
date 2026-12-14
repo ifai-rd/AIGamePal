@@ -268,10 +268,10 @@ local comp = obj("pmc", {
 local dir = os.tmpname(); os.remove(dir)
 local f = io.open(dir .. "x.spm", "wb"); f:write(spm); f:close()
 local body = { _addComponent = function() return comp end }
-local c, note = HD.build(body, { id = "x", hd = "x.spm", dir = dir }, "w", {})
+local c, note = HD.build(body, { id = "x", hd = "x.spm", dir = dir }, "w", { HDGuessParams = true })
 local first = table.concat(tried, ",")
 tried = {}
-local c2, note2 = HD.build(body, { id = "x", hd = "x.spm", dir = dir }, "w", {})
+local c2, note2 = HD.build(body, { id = "x", hd = "x.spm", dir = dir }, "w", { HDGuessParams = true })
 os.remove(dir .. "x.spm")
 return note, first, note2, table.concat(tried, ",")
 ''', raw)
