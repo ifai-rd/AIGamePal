@@ -403,7 +403,40 @@ if WITH_MAT:
         ok = mel.set_material_instance_texture_parameter_value(ours, tex_param, our_tex)
         okn = flat_tex is not None and mel.set_material_instance_texture_parameter_value(ours, normal_param, flat_tex)
         okm = mix_tex is not None and mel.set_material_instance_texture_parameter_value(ours, mix_param, mix_tex)
+        # 12-15 实机：游戏角色材质（AkashaEffects 的 MA_Character）用“材质图层”，底色/法线/混合图挂在图层 0 上
+        # （ParameterInfo 的 Association = LayerParameter，Index = 0）。只写全局参数游戏根本不读。
+        # 照能正常显示的 2B 外观 Mod：全局一份、图层 0 一份，两种都写。--layer-index=N 改图层号。
+        layer_idx = int(arg("--layer-index", "0"))
+        try:
+            vals = list(ours.get_editor_property("texture_parameter_values"))
+            have = {(str(v.get_editor_property("parameter_info").get_editor_property("name")),
+                     str(v.get_editor_property("parameter_info").get_editor_property("association"))) for v in vals}
+            for pname, ptex in ((tex_param, our_tex), (normal_param, flat_tex), (mix_param, mix_tex)):
+                if ptex is None:
+                    continue
+                info = unreal.MaterialParameterInfo()
+                info.set_editor_property("name", pname)
+                info.set_editor_property("association", unreal.MaterialParameterAssociation.LAYER_PARAMETER)
+                info.set_editor_property("index", layer_idx)
+                if (pname, str(info.get_editor_property("association"))) in have:
+                    continue
+                v = unreal.TextureParameterValue()
+                v.set_editor_property("parameter_info", info)
+                v.set_editor_property("parameter_value", ptex)
+                vals.append(v)
+            ours.set_editor_property("texture_parameter_values", vals)
+            print(f"材质实例 {mi_path}：图层 {layer_idx} 也写了 {tex_param} {normal_param} {mix_param}")
+        except Exception as e:  # noqa: BLE001
+            print(f"材质实例 {mi_path}：写图层参数失败 {e}")
         eal.save_asset(ours.get_path_name(), only_if_is_dirty=False)
+        try:
+            for v in ours.get_editor_property("texture_parameter_values"):
+                pi = v.get_editor_property("parameter_info")
+                pv = v.get_editor_property("parameter_value")
+                print(f"  参数 {pi.get_editor_property('name')} {pi.get_editor_property('association')} "
+                      f"{pi.get_editor_property('index')} = {pv.get_name() if pv else '空'}")
+        except Exception:  # noqa: BLE001
+            pass
         # 这个函数在 5.7 里设成功也可能返回 False，以读回为准
         try:
             got = {str(v.get_editor_property("parameter_info").get_editor_property("name")):

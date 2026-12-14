@@ -286,7 +286,7 @@ local function neutralize(mid, cand)
                 for _, w in ipairs(rule.words) do if n:find(w, 1, true) then hit = true end end
                 if hit then
                     local nt = U.load(rule.tex)
-                    if nt then U.ok(mid, "SetTextureParameterValue", FName(t.name), nt) end
+                    if nt then M.setTexAll(mid, t.name, nt) end
                     break
                 end
             end
@@ -295,11 +295,18 @@ local function neutralize(mid, cand)
 end
 
 -- 试着把贴图挂到某个材质的某个参数上：成功返回动态材质
+-- 12-15 实机：游戏角色材质的贴图参数挂在“材质图层 0”上（Association 0 = LayerParameter，Index 0），
+-- 只按名字设（全局参数）游戏不读。全局、图层 0 两种都设一遍。
+function M.setTexAll(mid, name, tex)
+    U.ok(mid, "SetTextureParameterValue", FName(name), tex)
+    U.ok(mid, "SetTextureParameterValueByInfo", { Name = FName(name), Association = 0, Index = 0 }, tex)
+end
+
 local function tryParent(comp, index, parent, params, tex)
     local mid = U.call(comp, "CreateDynamicMaterialInstance", index, parent, FName("None"))
     if not U.valid(mid) then return nil end
     for _, p in ipairs(params) do
-        U.ok(mid, "SetTextureParameterValue", FName(p), tex)
+        M.setTexAll(mid, p, tex)
         local got = U.call(mid, "K2_GetTextureParameterValue", FName(p))
         if U.valid(got) and (U.addr(got) == nil or U.addr(got) == U.addr(tex)) then return mid, p end
     end
@@ -580,7 +587,8 @@ local function applyFill(mid, cand, world, cfg)
                 if n == r.key or n:find(r.key, 1, true) then
                     if r.val ~= "keep" then
                         local st = M.solidTex(world, r.val)
-                        if st and U.ok(mid, "SetTextureParameterValue", FName(tx.name), st) then
+                        if st then M.setTexAll(mid, tx.name, st) end
+                        if st then
                             done[#done + 1] = tx.name .. "=" .. r.val
                         else
                             done[#done + 1] = tx.name .. "=失败"
