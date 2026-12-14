@@ -244,6 +244,72 @@ if WITH_MAT:
         mel.recompile_material(ul)
         eal.save_loaded_asset(ul)
     use = mat
+
+    # ---- 替身母材质（dummying）：12-15 实机，游戏不认我们烹的着色器，运行时改材质参数也不生效。
+    # 做法：在本工程里按游戏母材质的同一路径建一个空壳（只要参数名对得上），以它为父建固定材质实例 MI_<Name>，
+    # 把我们的贴图写进去。打包只打 /Game/AIGamePal/<Name>，空壳不进包；游戏加载时 MI_<Name> 接到游戏真正的母材质上，
+    # 着色器用游戏现成的，贴图是烹好写死的。
+    #   --dummy-parent=/Game/.../MI_Xxx.MI_Xxx   我们的材质实例的父（游戏里的材质或材质实例的完整路径）
+    #   --dummy-base=/Game/.../M_Master.M_Master 父是材质实例时，它自己的母材质（也做成空壳）
+    #   --tex-param=Albedo                       底色贴图参数名（默认 Albedo）
+    #   --vt                                     游戏的底色取样器是虚拟贴图时加上（用 T_<Name>_VT）
+    def arg(key, default=None):
+        for a in sys.argv[3:]:
+            if a.startswith(key + "="):
+                return a.split("=", 1)[1]
+        return default
+
+    def split_path(p):
+        pkg = p.split(".")[0]
+        return pkg.rsplit("/", 1)[0], pkg.rsplit("/", 1)[1]
+
+    dparent = arg("--dummy-parent")
+    if dparent and textures:
+        tex_param = arg("--tex-param", "Albedo")
+        vt = "--vt" in sys.argv[3:]
+        our_tex = unreal.load_asset(f"{dest}/T_{name}{'_VT' if vt else ''}")
+
+        def dummy_material(path):
+            d, n = split_path(path)
+            if eal.does_asset_exist(f"{d}/{n}"):
+                return unreal.load_asset(f"{d}/{n}")
+            m = tools.create_asset(n, d, unreal.Material, unreal.MaterialFactoryNew())
+            s = mel.create_material_expression(m, unreal.MaterialExpressionTextureSampleParameter2D, -600, 0)
+            s.set_editor_property("parameter_name", tex_param)
+            s.set_editor_property("texture", our_tex)
+            if vt:
+                setp(s, "sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_VIRTUAL_COLOR)
+            mel.connect_material_property(s, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
+            m.set_editor_property("used_with_skeletal_mesh", True)
+            mel.recompile_material(m)
+            eal.save_loaded_asset(m)
+            print(f"替身母材质：{d}/{n}（参数 {tex_param}{'，虚拟贴图' if vt else ''}）")
+            return m
+
+        def dummy_instance(path, parent):
+            d, n = split_path(path)
+            if eal.does_asset_exist(f"{d}/{n}"):
+                return unreal.load_asset(f"{d}/{n}")
+            mi = tools.create_asset(n, d, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+            mel.set_material_instance_parent(mi, parent)
+            eal.save_loaded_asset(mi)
+            print(f"替身材质实例：{d}/{n}")
+            return mi
+
+        dbase = arg("--dummy-base")
+        if dbase:
+            parent = dummy_instance(dparent, dummy_material(dbase))
+        else:
+            parent = dummy_material(dparent)
+        mi_path = f"{dest}/MI_{name}"
+        if eal.does_asset_exist(mi_path):
+            eal.delete_asset(mi_path)
+        ours = tools.create_asset(f"MI_{name}", dest, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+        mel.set_material_instance_parent(ours, parent)
+        ok = mel.set_material_instance_texture_parameter_value(ours, tex_param, our_tex)
+        eal.save_loaded_asset(ours)
+        print(f"材质实例 {mi_path}：父 {dparent}，{tex_param} = {our_tex.get_name() if our_tex else '没有贴图'}，设置{'成功' if ok else '失败'}")
+        use = ours
 else:
     # 材质槽全部换成引擎默认材质（游戏里一定有）
     use = unreal.load_asset("/Engine/EngineMaterials/WorldGridMaterial")

@@ -652,6 +652,15 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
                 -- 槽上实际挂的是不是我们这个动态材质
                 local onSlot = U.call(comp, "GetMaterial", index)
                 local same = (U.addr(onSlot) and U.addr(mid)) and (U.addr(onSlot) == U.addr(mid)) or nil
+                -- 母材质链（给打包时做“替身母材质”用）：每层的完整路径
+                local chain, pm = {}, c.m
+                for _ = 1, 4 do
+                    if not U.valid(pm) then break end
+                    chain[#chain + 1] = U.str(U.call(pm, "GetFullName")) or "?"
+                    pm = U.field(pm, "Parent")
+                end
+                M.charChain = table.concat(chain, " → ")
+                U.log("借来的材质链：" .. M.charChain)
                 used = used .. "（读回 " .. nm(back) .. "；槽上 " .. nm(onSlot) .. (same == true and " =我们的" or same == false and " ≠我们的" or "") .. "）"
                 local filled = applyFill(mid, c, world, cfg)
                 for _, s in ipairs(applyScalars(mid, c, cfg)) do filled[#filled + 1] = s end
