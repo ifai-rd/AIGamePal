@@ -101,6 +101,28 @@ for path in assets_of("AnimSequence"):
         eal.rename_asset(path, new)
     anims[take] = new
 
+# 动作压缩：12-14 实机，一放我们的动作游戏就崩。虚幻 5.3 起默认用 ACL 插件的压缩，游戏的定制引擎多半没带这个插件，
+# 解压时就崩。改成引擎自带的 BitwiseCompressOnly，不依赖插件。
+acs = None
+try:
+    fac = unreal.AnimBoneCompressionSettingsFactory()
+    acs = tools.create_asset(f"ACS_{name}", dest, unreal.AnimBoneCompressionSettings, fac)
+    acs.set_editor_property("codecs", [unreal.AnimCompress_BitwiseCompressOnly()])
+    eal.save_loaded_asset(acs)
+except Exception as e:  # noqa: BLE001
+    unreal.log_warning(f"建不了动作压缩设置：{e}")
+codec_note = "默认"
+for take, path in anims.items():
+    a = unreal.load_asset(path)
+    if a and acs:
+        try:
+            a.set_editor_property("bone_compression_settings", acs)
+            eal.save_loaded_asset(a)
+            codec_note = "BitwiseCompressOnly"
+        except Exception as e:  # noqa: BLE001
+            unreal.log_warning(f"动作 {take} 改不了压缩：{e}")
+print(f"动作压缩：{codec_note}")
+
 textures = []
 if WITH_MAT:
     # 受光照材质

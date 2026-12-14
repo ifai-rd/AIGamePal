@@ -23,3 +23,4 @@
 - 虚幻打包的宠物改成包里不放自建材质（调研别人的影之刃零模型 mod：都只引用游戏已有的材质）：模型槽位留引擎默认材质，游戏里由 mod 贴上导入模型那张调好色的贴图（PetMaterial = "skin"，默认）。打包脚本加 -WithMaterial 才建自己的材质。加载失败的诊断多查骨架和一段动作，用来分清包没挂上还是模型引用的东西缺了。
 - 加载资源时 UE4SS 的 LoadAsset 找不到，就改用软引用 + LoadAsset_Blocking（12-14 实机：游戏挂上了 ~mods 里的包，但 LoadAsset 读不到里面的新资源，软引用能读到）。
 - 虚幻宠物加两个排查开关：PetMaterial（skin／keep）、PetAnimate（1／0），settings.txt 里能改，改了重新生成。
+- 虚幻宠物的动作改用引擎自带的 BitwiseCompressOnly 压缩（实机一放动作游戏就崩，怀疑游戏没带默认的 ACL 压缩插件）；生成时日志记下模型大小，看不见时好查单位对不对。

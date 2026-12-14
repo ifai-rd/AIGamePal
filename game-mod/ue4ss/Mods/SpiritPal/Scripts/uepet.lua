@@ -161,7 +161,15 @@ function M.build(body, cfg)
     end
     table.sort(names)
     table.sort(missing)
-    local note = matNote .. "；动作 " .. (#names > 0 and table.concat(names, " ") or "无")
+    -- 模型多大：看不见时先看是不是单位错了（Blender 导出米和厘米弄反，会小 100 倍或大 100 倍）
+    local sizeNote = ""
+    local okb, b = pcall(function()
+        local bd = mesh:GetBounds()
+        local e = bd.BoxExtent
+        return ("%.1f×%.1f×%.1f"):format(e.X * 2, e.Y * 2, e.Z * 2)
+    end)
+    sizeNote = "；模型大小(厘米) " .. (okb and tostring(b) or "读不到")
+    local note = matNote .. sizeNote .. "；动作 " .. (#names > 0 and table.concat(names, " ") or "无")
     if #missing > 0 then note = note .. "，加载不了的动作 " .. table.concat(missing, " ") end
     -- PetAnimate = false：只摆出模型、不放任何动作（排查崩溃用）
     local still = cfg.PetAnimate == false
