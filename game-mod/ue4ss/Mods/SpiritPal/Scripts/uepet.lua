@@ -129,7 +129,8 @@ function M.build(body, cfg)
     -- 材质：默认（PetMaterial = "skin"）贴导入模型那张调好色的贴图，用游戏里一定有的不受光照材质。
     -- 包里不放自己的材质：新材质要带着色器，和游戏定制的引擎对不上就整个包加载失败（12-14 调研：别人的模型 mod 都复用游戏已有的材质）
     local matNote = "包里自带材质"
-    if cfg.PetMaterial ~= "asset" then
+    -- PetMaterial：skin（默认）贴导入模型的贴图；keep 不动模型自己的材质（排查崩溃用）
+    if cfg.PetMaterial == nil or cfg.PetMaterial == "" or cfg.PetMaterial == "skin" then
         local nm = U.call(comp, "GetNumMaterials")
         local n = tonumber(nm) or 1
         local okn, bad, why = 0, 0, nil
@@ -162,12 +163,15 @@ function M.build(body, cfg)
     table.sort(missing)
     local note = matNote .. "；动作 " .. (#names > 0 and table.concat(names, " ") or "无")
     if #missing > 0 then note = note .. "，加载不了的动作 " .. table.concat(missing, " ") end
-    return { comp = comp, anims = anims, foot = foot, cur = nil, oneShotUntil = nil }, note
+    -- PetAnimate = false：只摆出模型、不放任何动作（排查崩溃用）
+    local still = cfg.PetAnimate == false
+    if still then note = note .. "；不放动作（PetAnimate=0）" end
+    return { comp = comp, anims = anims, foot = foot, cur = nil, oneShotUntil = nil, still = still }, note
 end
 
 -- 每帧调用：状态变了才放新的动作。act：待机小动作的代号（伸懒腰、挥手……有对应动作就放一次）
 function M.update(pet, st, talking, now, act)
-    if not pet or not U.valid(pet.comp) then return end
+    if not pet or not U.valid(pet.comp) or pet.still then return end
     if pet.oneShotUntil and now < pet.oneShotUntil then return end
     pet.oneShotUntil = nil
     if act and pet.anims[act] and pet.lastAct ~= act then

@@ -13,9 +13,9 @@ local NUM = {
     PetScale = { 0.2, 5 }, PetYaw = { -180, 180 }, PetFootOffset = { -100, 200 },
 }
 -- 改了这些键要把精灵重新生成一遍才看得到（虚幻打包的宠物：模型、大小、朝向、脚底高度）
-local REBUILD = { PetAsset = true, PetScale = true, PetYaw = true, PetFootOffset = true }
+local REBUILD = { PetAsset = true, PetScale = true, PetYaw = true, PetFootOffset = true, PetAnimate = true, PetMaterial = true }
 -- 头顶名字换了个键（ShowName）：老的 settings.txt 里存着 ShowNameTag = 1，默认改成不显示后不能被它顶回去
-local BOOL = { ShowBubble = true, HideInCombat = true }
+local BOOL = { ShowBubble = true, HideInCombat = true, PetAnimate = true }
 local ALIAS = { ShowName = "ShowNameTag" }
 local COLOR = { BodyColor = "body", WingColor = "wing", AccentColor = "accent", HairColor = "hair" }
 local STR = { Mode = true, NameTag = true, BossBehavior = true, IdleStyle = true, Skin = true }
@@ -54,7 +54,15 @@ function M.apply(text, cfg, S)
                     n = n + 1
                 end
             elseif BOOL[k] or ALIAS[k] then
-                cfg[ALIAS[k] or k] = (v == "1" or v == "true")
+                local b = (v == "1" or v == "true")
+                if REBUILD[k] and cfg[k] ~= b and not (cfg[k] == nil and b) then S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin end
+                cfg[ALIAS[k] or k] = b
+                n = n + 1
+            elseif k == "PetMaterial" then
+                if (cfg.PetMaterial or "skin") ~= v then
+                    cfg.PetMaterial = v
+                    S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin
+                end
                 n = n + 1
             elseif COLOR[k] then
                 local c = parseColor(v)

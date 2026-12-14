@@ -134,6 +134,8 @@ return {
     PetYaw = -90,               -- 模型正面和游戏前方差几度。tools/ue_pet 做的模型正面朝 Blender 的 -Y，进虚幻后朝 +Y，要转 -90 才朝前；settings.txt 里也能改
     PetFootOffset = 20,         -- 模型原点在脚底：从精灵中心往下挪多少厘米（大约是模型高度的一半）
     PetCastShadow = true,
+    PetMaterial = "skin",       -- skin：贴导入模型那张调好色的贴图；keep：用模型自己的材质（排查用）
+    PetAnimate = true,          -- false：只摆模型不放动作（排查用）。这两个也能在 settings.txt 里改
     HDModel = true,
     HDDoubleSided = true,       -- 正反两面都画（防止模型朝向约定不同时看起来是空的）
     HDAnimate = true,           -- 高清模型整体动：呼吸、上下浮动、左右摇摆，说话时一缩一缩（它没有能单独扇的翅膀）
