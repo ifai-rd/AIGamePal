@@ -158,6 +158,7 @@ COMP.CreateDynamicMaterialInstance = function(self, i, parent)
 end
 FAKEBODY.skin = { hd = "big_fat_fish.spm", dir = "/r/skins/" }
 FAKEBODY.world = "w"
+CFG.PetMaterial = "skin"
 local pet, note = require("uepet").build(FAKEBODY, CFG)
 return note, IMPORTED, table.concat(SET, ",")
 ''')
@@ -221,7 +222,62 @@ return ok, pet.mode, table.concat(pet.roles, " "), note, table.concat(CALLS2, ",
     assert calls.count("tf") == 3 and calls.count("bone:") == 3, calls   # 生成时摆 1 次 + 两帧各 1 次；骨头两帧轮完一遍
 
 
+def test_char_material():
+    """默认借玩家角色身上的材质：找像底色图的参数换成我们的 _lit 贴图，法线换平的；头发、皮肤之类跳过。"""
+    import tempfile, os
+    d = tempfile.mkdtemp()
+    open(os.path.join(d, "fish_0_lit.png"), "wb").write(b"x")
+    L = new_lua()
+    L.execute(FAKE)
+    L.globals().SKDIR = d.replace("\\", "/") + "/"
+    res = L.execute(r'''
+local TEX = { name = "ourtex", IsValid = function() return true end }
+local FLAT = { name = "flat", IsValid = function() return true end }
+ASSETS["/Engine/EngineMaterials/FlatNormal.FlatNormal"] = FLAT
+local RL = { IsValid = function() return true end,
+  ImportFileAsTexture2D = function(self, w, path) IMPORTED = path; return TEX end }
+local function mi(name, params)
+  local arr = {}
+  for _, p in ipairs(params) do
+    arr[#arr + 1] = { ParameterInfo = { Name = p[1] }, ParameterValue = { IsValid = function() return true end, GetName = function() return p[2] end } }
+  end
+  return { IsValid = function() return true end, GetFullName = function() return name end,
+    TextureParameterValues = arr, ScalarParameterValues = {} }
+end
+local HAIR = mi("MaterialInstanceConstant /Game/Char/MI_Hero_Hair", { { "BaseColor", "T_Hair_BC" } })
+local CAP = mi("MaterialInstanceConstant /Game/Char/MI_Hero_Cap_01", { { "BaseColor", "T_Cap_BC" }, { "Normal", "T_Cap_N" } })
+local MESH = { IsValid = function() return true end, GetNumMaterials = function() return 2 end,
+  GetMaterial = function(self, i) return i == 0 and HAIR or CAP end }
+local PLAYER = { IsValid = function() return true end, Mesh = MESH }
+local oldFind = StaticFindObject
+StaticFindObject = function(p)
+  if p:find("KismetRenderingLibrary") then return RL end
+  return oldFind(p)
+end
+local SET = {}
+COMP.GetNumMaterials = function() return 1 end
+COMP.CreateDynamicMaterialInstance = function(self, i, parent)
+  local mid = { IsValid = function() return true end, parent = parent }
+  mid.SetTextureParameterValue = function(self, p, tx) SET[#SET + 1] = tostring(p) .. "=" .. tx.name; mid[p] = tx end
+  mid.K2_GetTextureParameterValue = function(self, p) return mid[p] end
+  mid.SetScalarParameterValue = function() end
+  return mid
+end
+FAKEBODY.skin = { hd = "fish.spm", dir = SKDIR }
+FAKEBODY.world = "w"
+FAKEBODY.player = PLAYER
+local cfg = { PetAsset = "/Game/P/SK_Fish.SK_Fish" }
+local pet, note = require("uepet").build(FAKEBODY, cfg)
+return note, IMPORTED, table.concat(SET, ",")
+''')
+    note, imported, sets = res
+    assert imported.endswith("fish_0_lit.png"), imported
+    assert "BaseColor=ourtex" in sets and "Normal=flat" in sets, sets
+    assert "MI_Hero_Cap_01" in note and "Hair" not in note, note
+
+
 if __name__ == "__main__":
+    test_char_material()
     test_bones_mode()
     test_load_falls_back_to_soft_ref()
     test_skin_texture_on_pet()

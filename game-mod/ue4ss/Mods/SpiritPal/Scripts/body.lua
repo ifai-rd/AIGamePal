@@ -146,6 +146,7 @@ function Body:spawn(world, player)
     if not U.valid(actor) then return false, "生成失败: " .. tostring(err) end
     self.actor = actor
     self.world = world
+    self.player = player     -- 虚幻宠物借玩家角色身上的材质用（uepet.lua）
     U.ok(actor, "SetMobility", 2)              -- Movable，必须在完成生成前设置
     U.call(statics, "FinishSpawningActor", actor, t, 1)
     U.ok(actor, "SetActorEnableCollision", false)

@@ -627,6 +627,12 @@ def raw_texture_name(tex_name: str, swap_rb: bool = False) -> str:
     return f"{stem}{suf}.{ext}" if dot else f"{tex_name}{suf}"
 
 
+def lit_texture_name(tex_name: str) -> str:
+    """只调色不烘明暗的贴图：x_0.png → x_0_lit.png（游戏 mod 的 uepet / hdmesh.charMaterial 用同样的规则）。"""
+    stem, dot, ext = tex_name.rpartition(".")
+    return f"{stem}_lit.{ext}" if dot else f"{tex_name}_lit"
+
+
 def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_deg: float = 0.0,
               up_axis: str = "y", bake: bool = True) -> dict:
     """把 3D 模型存成游戏能直接画的高清网格：out_dir/<sid>.spm + 贴图 <sid>_<n>.png（同一张图只存一份）。
@@ -735,6 +741,12 @@ def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_
             raw_name = raw_texture_name(tex_name)
             img.save(out_dir / raw_name)
             stats["files"].append(raw_name)
+            # 只调色、不烘明暗的一份 <名字>_lit.png：给游戏角色那种受光照材质用（明暗交给场景的光，颜色和游戏一个色调）
+            from PIL import Image as _Image
+            lit_name = lit_texture_name(tex_name)
+            graded = grade_for_game(np.asarray(img.convert("RGB"), dtype=np.float32))
+            _Image.fromarray(np.clip(graded, 0, 255).astype(np.uint8)).save(out_dir / lit_name)
+            stats["files"].append(lit_name)
             # 再存一份红蓝对调的：12-14 实机，游戏的 HLOD 受光照材质把蓝色显示成橙色（红蓝通道反了）
             bgr_name = raw_texture_name(tex_name, swap_rb=True)
             from PIL import Image

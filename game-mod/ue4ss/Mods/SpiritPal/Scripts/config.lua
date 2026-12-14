@@ -134,7 +134,8 @@ return {
     PetYaw = 0,                 -- 模型正面和游戏前方差几度（12-14 实机：tools/ue_pet 做的模型 0 就是正对前方）；settings.txt 里也能改
     PetFootOffset = 20,         -- 模型原点在脚底：从精灵中心往下挪多少厘米（大约是模型高度的一半）
     PetCastShadow = true,
-    PetMaterial = "skin",       -- skin：贴导入模型那张调好色的贴图；keep：用模型自己的材质（排查用）
+    PetMaterial = "char",       -- char：借玩家角色身上的材质、换上我们的贴图（受光照）；skin：不受光照（骨骼模型上不显示）；keep：引擎默认材质
+    PetCharMaterialSkip = 0,    -- 角色材质候选跳过前几个（第一个不好看时试下一个）
     PetAnimMode = "bones",      -- bones：Lua 每帧转骨头（默认）；anim：放包里的动作资源（12-14 实机会崩，别用）
     PetAnimate = true,          -- false：只摆模型不放动作（排查用）。这两个也能在 settings.txt 里改
     HDModel = true,

@@ -369,6 +369,96 @@ M.PROBE_SCALAR = { "Roughness", "RoughnessMult", "RoughnessScale", "Metallic", "
     "RimIntensity", "SubsurfaceIntensity" }
 M.PROBE_VECTOR = { "BaseColorTint", "Tint", "Color", "BaseColor", "Emissive", "EmissiveColor", "RimColor", "FresnelColor" }
 
+-- 骨骼模型能用的受光照材质：借玩家角色身上的材质实例（12-14 实机：Widget3DPassThrough 贴到骨骼模型上不显示，
+-- 整只灰白，因为它没开“用于骨骼模型”；角色自己的材质一定开了，而且就是游戏角色的光照和质感）。
+-- 找底色参数（材质实例记着的贴图参数里像底色图的那个），换成我们的贴图；法线、自发光换成中性的。
+M.CHAR_SKIP = { "hair", "eye", "skin", "face", "head", "teeth", "brow", "lash", "fx", "glow", "trans" }
+M.CHAR_PREFER = { "cloth", "cap", "hat", "coat", "body", "robe", "cloak", "armor", "dress", "pants" }
+
+function M.charCandidates(player)
+    local out, seen = {}, {}
+    if not U.valid(player) then return out end
+    local comps = {}
+    local cls = U.find("/Script/Engine.SkinnedMeshComponent")
+    local arr = cls and U.call(player, "K2_GetComponentsByClass", cls)
+    if arr ~= nil then
+        pcall(function() arr:ForEach(function(_, c) comps[#comps + 1] = c:get() end) end)
+    end
+    if #comps == 0 then
+        local m = U.field(player, "Mesh")
+        if U.valid(m) then comps[1] = m end
+    end
+    for _, c in ipairs(comps) do
+        local n = tonumber((U.call(c, "GetNumMaterials"))) or 0
+        for i = 0, math.min(n, 12) - 1 do
+            local mi = U.call(c, "GetMaterial", i)
+            local name = U.valid(mi) and (U.str(U.call(mi, "GetFullName")) or "") or ""
+            if name ~= "" and not seen[name] then
+                seen[name] = true
+                local low = lower(name)
+                local skip = false
+                for _, w in ipairs(M.CHAR_SKIP) do if low:find(w, 1, true) then skip = true end end
+                if not skip then
+                    local texs = M.micTextures(mi)
+                    local base = nil
+                    for _, tx in ipairs(texs) do
+                        if looksBase(tx.name, tx.texName) then base = tx.name; break end
+                    end
+                    if base then
+                        local score = #texs <= 4 and 5 or 0
+                        for _, w in ipairs(M.CHAR_PREFER) do if low:find(w, 1, true) then score = score + 10 end end
+                        out[#out + 1] = { m = mi, path = name, param = base, texs = texs, scalars = M.micScalars(mi), score = score }
+                    end
+                end
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.score > b.score end)
+    return out
+end
+
+-- 给骨骼模型的第 index 个材质槽套角色材质。贴图优先用 <贴图>_lit.png（只调色不烘明暗），没有就用原色 _raw，再没有用烘过的。
+function M.charMaterial(comp, index, player, skin, world, cfg)
+    if not (skin and skin.hd and skin.dir) then return nil, "没有导入的贴图" end
+    local stem = skin.hd:gsub("%.spm$", "") .. "_0"
+    local tex, used = nil, nil
+    local rl = U.find("/Script/Engine.Default__KismetRenderingLibrary")
+    M.charTexCache = M.charTexCache or {}
+    for _, f in ipairs({ stem .. "_lit.png", stem .. "_raw.png", stem .. ".png" }) do
+        local fh = safeFile(f) and io.open(skin.dir .. f, "rb")
+        if fh then
+            fh:close()
+            tex = M.charTexCache[skin.dir .. f]
+            if not U.valid(tex) and rl then
+                local okt, t = pcall(function() return rl:ImportFileAsTexture2D(world, skin.dir .. f) end)
+                tex = okt and U.valid(t) and t or nil
+                if tex then
+                    if U.field(tex, "SRGB") == false then pcall(function() tex.SRGB = true end); U.ok(tex, "UpdateResource") end
+                    M.charTexCache[skin.dir .. f] = tex
+                end
+            end
+            if tex then used = f; break end
+        end
+    end
+    if not tex then return nil, "读不了贴图" end
+    M.charList = M.charList or M.charCandidates(player)
+    local skipN = cfg.PetCharMaterialSkip or 0
+    for i, c in ipairs(M.charList) do
+        if i > skipN then
+            local mid, p = tryParent(comp, index, c.m, { c.param }, tex)
+            if mid then
+                neutralize(mid, c)
+                local short = c.path:match("([^/%.]+)$") or c.path
+                local others = {}
+                for _, tx in ipairs(c.texs) do if tx.name ~= c.param then others[#others + 1] = tx.name end end
+                return mid, ("%s（%s）+ %s，候选 %d 个，其它贴图参数：%s"):format(short, p, used, #M.charList,
+                    #others > 0 and table.concat(others, " ") or "无")
+            end
+        end
+    end
+    return nil, "玩家角色身上没找到能贴底色的材质（候选 " .. #M.charList .. " 个）"
+end
+
 -- 给别的组件（比如虚幻打包的骨骼模型）贴上导入模型那张烘好调好色的贴图，用不受光照材质。
 -- 贴图名按 export_hd 的规则：<spm 文件名去掉 .spm>_<序号>.png，这里取第 0 张。成功返回 动态材质, 说明
 function M.skinMaterial(comp, index, skin, world, cfg)

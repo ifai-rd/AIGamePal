@@ -136,13 +136,25 @@ function M.build(body, cfg)
     -- 材质：默认（PetMaterial = "skin"）贴导入模型那张调好色的贴图，用游戏里一定有的不受光照材质。
     -- 包里不放自己的材质：新材质要带着色器，和游戏定制的引擎对不上就整个包加载失败（12-14 调研：别人的模型 mod 都复用游戏已有的材质）
     local matNote = "包里自带材质"
-    -- PetMaterial：skin（默认）贴导入模型的贴图；keep 不动模型自己的材质（排查崩溃用）
-    if cfg.PetMaterial == nil or cfg.PetMaterial == "" or cfg.PetMaterial == "skin" then
+    -- PetMaterial：
+    --   char（默认）：借玩家角色身上的材质实例，换上我们的贴图 —— 受场景光照，和游戏角色一个质感。
+    --     12-14 实机：Widget3DPassThrough 套在骨骼模型上不显示（没开“用于骨骼模型”），整只灰白。
+    --   skin：不受光照的 Widget3DPassThrough（骨骼模型上不显示，留作对照）；keep：不动模型自带的引擎默认材质
+    local want = cfg.PetMaterial
+    if want == nil or want == "" then want = "char" end
+    if want == "char" or want == "skin" then
         local nm = U.call(comp, "GetNumMaterials")
         local n = tonumber(nm) or 1
         local okn, bad, why = 0, 0, nil
+        local HD = require("hdmesh")
+        if want == "char" then HD.charList = nil end   -- 每次生成重新找一遍（玩家换装后材质会变）
         for i = 0, math.max(0, n - 1) do
-            local mid, w = require("hdmesh").skinMaterial(comp, i, body.skin, body.world, cfg)
+            local mid, w
+            if want == "char" then
+                mid, w = HD.charMaterial(comp, i, body.player, body.skin, body.world, cfg)
+            else
+                mid, w = HD.skinMaterial(comp, i, body.skin, body.world, cfg)
+            end
             if mid then okn = okn + 1; why = w else bad = bad + 1; why = w end
         end
         matNote = ("材质 %d 槽贴上 %s"):format(okn, tostring(why)) .. (bad > 0 and ("，%d 槽没贴上"):format(bad) or "")
