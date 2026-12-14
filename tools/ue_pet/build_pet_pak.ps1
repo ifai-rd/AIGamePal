@@ -1,0 +1,48 @@
+# 虚幻打包宠物：导入 fbx（骨骼模型 + 动作）→ 烹饪 → 打成 ~mods 三件套。不会动游戏目录。
+#   powershell -File tools\ue_pet\build_pet_pak.ps1 -UnrealRoot "D:\Epic Games\UE_5.7" -Fbx D:\AI\pets\fish.fbx -Name BigFatFish
+# 产物：<Work>\out\~mods\zzz_AIGamePal_<Name>_P.{pak,utoc,ucas}，复制到 <游戏>\ProjectPBZ\Content\Paks\~mods\
+# 然后把最后打印的 PetAsset / PetAnims 两行填进 config.lua。
+param(
+  [Parameter(Mandatory=$true)][string]$UnrealRoot,
+  [Parameter(Mandatory=$true)][string]$Fbx,
+  [Parameter(Mandatory=$true)][string]$Name,
+  [string]$Work = "D:\AI\ue"
+)
+$ErrorActionPreference = "Stop"
+if ($Name -notmatch '^[A-Za-z][A-Za-z0-9_]*$') { throw "Name 只能用英文字母、数字、下划线" }
+$proj = Join-Path $Work "ProjectPBZ"           # 工程必须叫 ProjectPBZ，资源路径才和游戏的 /Game/... 对上
+$uproject = Join-Path $proj "ProjectPBZ.uproject"
+New-Item -ItemType Directory -Force "$proj\Content", "$proj\Config", "$Work\out\~mods" | Out-Null
+if (-not (Test-Path $uproject)) {
+  '{ "FileVersion": 3, "EngineAssociation": "5.7", "Description": "AIGamePal pet assets", "Plugins": [ { "Name": "PythonScriptPlugin", "Enabled": true }, { "Name": "EditorScriptingUtilities", "Enabled": true } ] }' | Out-File $uproject -Encoding ascii
+  "[/Script/UnrealEd.ProjectPackagingSettings]`r`nbUseIoStore=True`r`nbUseZenStore=False`r`nbShareMaterialShaderCode=False" | Out-File "$proj\Config\DefaultGame.ini" -Encoding ascii
+}
+$cmd = Join-Path $UnrealRoot "Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
+$pak = Join-Path $UnrealRoot "Engine\Binaries\Win64\UnrealPak.exe"
+if (-not (Test-Path $cmd)) { throw "找不到 $cmd（UnrealRoot 填虚幻的安装目录，比如 D:\Epic Games\UE_5.7）" }
+$py = Join-Path $PSScriptRoot "import_pet_ue.py"
+$log = Join-Path $Work "build_$Name.log"
+
+Write-Host "1/3 导入 fbx、建材质……"
+& $cmd $uproject -run=pythonscript "-script=`"$py`" `"$Fbx`" $Name" -unattended -nosplash -stdout 2>&1 | Tee-Object -FilePath $log | Select-String "OK /Game|PetAsset|PetAnims|Error|导入失败|认不出"
+Write-Host "2/3 烹饪（第一次要编译着色器，可能要十几分钟）……"
+& $cmd $uproject -run=Cook -TargetPlatform=Windows "-CookDir=$proj\Content\AIGamePal\$Name" -NoDefaultMaps -NoGameAlwaysCook -unattended -nullrhi -nosplash -stdout 2>&1 | Tee-Object -FilePath $log -Append | Select-String "Success|Error|LogCook: Display: Cook"
+if ($LASTEXITCODE -ne 0) { throw "烹饪失败 $LASTEXITCODE，详见 $log" }
+
+Write-Host "3/3 打包……"
+$cooked = Join-Path $proj "Saved\Cooked\Windows"
+$files = Get-ChildItem "$cooked\ProjectPBZ\Content\AIGamePal\$Name" -Recurse -File
+if (-not $files) { throw "烹饪结果里没有 AIGamePal\$Name，详见 $log" }
+$tmp = New-Item -ItemType Directory -Force (Join-Path $env:TEMP "aigp-pak-$Name")
+$resp = Join-Path $tmp "response.txt"
+($files | ForEach-Object { '"{0}" "../../../{1}"' -f ($_.FullName -replace '\\','/'), (($_.FullName.Substring($cooked.Length + 1)) -replace '\\','/') }) | Out-File $resp -Encoding utf8
+$cn = "zzz_AIGamePal_${Name}_P"
+"-Output=`"$Work\out\~mods\$cn.utoc`" -ContainerName=$cn -ResponseFile=`"$resp`"" | Out-File (Join-Path $tmp "commands.txt") -Encoding utf8
+& $pak $uproject "-CreateGlobalContainer=$tmp\global.utoc" "-CookedDirectory=$cooked" "-Commands=$tmp\commands.txt" "-PackageStoreManifest=$cooked\ProjectPBZ\Metadata\packagestore.manifest" "-ScriptObjects=$cooked\ProjectPBZ\Metadata\scriptobjects.bin" -TargetPlatform=Windows -unattended 2>&1 | Tee-Object -FilePath $log -Append | Select-String "Error|Display: Done"
+# IoStore 容器旁边要有一个同名的小 .pak 才会被挂载
+"AIGamePal $Name" | Out-File "$tmp\marker.txt" -Encoding ascii
+"`"$($tmp -replace '\\','/')/marker.txt`" `"../../../ProjectPBZ/Content/AIGamePal/$Name/marker.txt`"" | Out-File "$tmp\marker-resp.txt" -Encoding ascii
+& $pak "$Work\out\~mods\$cn.pak" "-Create=$tmp\marker-resp.txt" | Out-Null
+Get-ChildItem "$Work\out\~mods\$cn.*" | Select-Object Name, Length
+Write-Host "把上面三个文件复制到 <游戏>\ProjectPBZ\Content\Paks\~mods\，再把下面两行填进 config.lua："
+Select-String -Path $log -Pattern "^PetAsset|^PetAnims" | ForEach-Object { $_.Line }
