@@ -12,11 +12,26 @@ import sys
 
 import unreal
 
-fbx, name = sys.argv[1], sys.argv[2]
+fbx, name = sys.argv[1].replace("\\", "/"), sys.argv[2]
 dest = f"/Game/AIGamePal/{name}"
 eal = unreal.EditorAssetLibrary
 tools = unreal.AssetToolsHelpers.get_asset_tools()
 mel = unreal.MaterialEditingLibrary
+
+# 用老的 FBX 导入器（5.x 默认走 Interchange，会不认下面这些 FbxImportUI 选项）
+try:
+    unreal.SystemLibrary.execute_console_command(None, "Interchange.FeatureFlags.Import.FBX False")
+except Exception as e:  # noqa: BLE001
+    unreal.log_warning(f"关不掉 Interchange：{e}")
+
+
+def setp(obj, key, value):
+    """不同小版本的虚幻选项名不一样：有就设，没有就跳过并记一笔。"""
+    try:
+        obj.set_editor_property(key, value)
+    except Exception:  # noqa: BLE001
+        unreal.log_warning(f"这个版本没有导入选项 {key}，跳过")
+
 
 if eal.does_directory_exist(dest):
     eal.delete_directory(dest)          # 重新打包时清掉旧的
@@ -29,23 +44,26 @@ task.automated = True
 task.replace_existing = True
 task.save = True
 opt = unreal.FbxImportUI()
-opt.import_mesh = True
-opt.import_as_skeletal = True
-opt.mesh_type_to_import = unreal.FBXImportType.FBXIT_SKELETAL_MESH
-opt.import_animations = True
-opt.create_physics_asset = False
-opt.import_materials = True
-opt.import_textures = True
-opt.skeletal_mesh_import_data.import_morph_targets = False
-opt.skeletal_mesh_import_data.convert_scene = True
-opt.anim_sequence_import_data.import_bone_tracks = True
-opt.anim_sequence_import_data.animation_length = unreal.FBXAnimationLengthImportType.FBXALIT_EXPORTED_TIME
+setp(opt, "import_mesh", True)
+setp(opt, "import_as_skeletal", True)
+setp(opt, "mesh_type_to_import", unreal.FBXImportType.FBXIT_SKELETAL_MESH)
+setp(opt, "import_animations", True)
+setp(opt, "create_physics_asset", False)
+setp(opt, "import_materials", True)
+setp(opt, "import_textures", True)
+sk = opt.get_editor_property("skeletal_mesh_import_data")
+setp(sk, "import_morph_targets", False)
+setp(sk, "convert_scene", True)
+an = opt.get_editor_property("anim_sequence_import_data")
+setp(an, "import_bone_tracks", True)
+setp(an, "animation_length", unreal.FBXAnimationLengthImportType.FBXALIT_EXPORTED_TIME)
 task.options = opt
 tools.import_asset_tasks([task])
 
 mesh = unreal.load_asset(f"{dest}/SK_{name}")
 if not mesh:
-    raise SystemExit("导入失败：没有生成 SK_" + name)
+    print("导入失败：没有生成 SK_" + name)     # 打包脚本靠这行和下面的 OK 行判断成败
+    raise SystemExit(1)
 
 
 def assets_of(cls_name):

@@ -14,6 +14,13 @@ def test_scripts_parse():
         ast.parse((TOOLS / f).read_text(encoding="utf-8"))
     ps = (TOOLS / "build_pet_pak.ps1").read_text(encoding="utf-8")
     assert "ProjectPBZ" in ps and "~mods" in ps and "_P" in ps
+    # Windows PowerShell 5.1 没有 BOM 会按 GBK 读，中文全乱、直接解析失败
+    raw = (TOOLS / "build_pet_pak.ps1").read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf") or raw.isascii(), "build_pet_pak.ps1 要存成带 BOM 的 UTF-8"
+    # 虚幻会把 -script= 里的反斜杠当转义，路径要换成正斜杠；导入失败不能接着烹饪
+    assert "-replace '\\\\','/'" in ps and "OK /Game/AIGamePal/" in ps
+    imp = (TOOLS / "import_pet_ue.py").read_text(encoding="utf-8")
+    assert "opt.skeletal_mesh_import_data.import_morph_targets" not in imp     # 5.7.4 没这个属性，要走 setp
 
 
 def test_rig_with_bpy():

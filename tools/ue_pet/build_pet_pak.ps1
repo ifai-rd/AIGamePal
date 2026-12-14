@@ -1,4 +1,4 @@
-# 虚幻打包宠物：导入 fbx（骨骼模型 + 动作）→ 烹饪 → 打成 ~mods 三件套。不会动游戏目录。
+﻿# 虚幻打包宠物：导入 fbx（骨骼模型 + 动作）→ 烹饪 → 打成 ~mods 三件套。不会动游戏目录。
 #   powershell -File tools\ue_pet\build_pet_pak.ps1 -UnrealRoot "D:\Epic Games\UE_5.7" -Fbx D:\AI\pets\fish.fbx -Name BigFatFish
 # 产物：<Work>\out\~mods\zzz_AIGamePal_<Name>_P.{pak,utoc,ucas}，复制到 <游戏>\ProjectPBZ\Content\Paks\~mods\
 # 然后把最后打印的 PetAsset / PetAnims 两行填进 config.lua。
@@ -20,18 +20,23 @@ if (-not (Test-Path $uproject)) {
 $cmd = Join-Path $UnrealRoot "Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 $pak = Join-Path $UnrealRoot "Engine\Binaries\Win64\UnrealPak.exe"
 if (-not (Test-Path $cmd)) { throw "找不到 $cmd（UnrealRoot 填虚幻的安装目录，比如 D:\Epic Games\UE_5.7）" }
-$py = Join-Path $PSScriptRoot "import_pet_ue.py"
+# 虚幻解析 -script= 时会把反斜杠当转义（\t 变成制表符），路径一律用正斜杠
+$py = (Join-Path $PSScriptRoot "import_pet_ue.py") -replace '\\','/'
+$fbxArg = (Resolve-Path $Fbx).Path -replace '\\','/'
 $log = Join-Path $Work "build_$Name.log"
 
 Write-Host "1/3 导入 fbx、建材质……"
-& $cmd $uproject -run=pythonscript "-script=`"$py`" `"$Fbx`" $Name" -unattended -nosplash -stdout 2>&1 | Tee-Object -FilePath $log | Select-String "OK /Game|PetAsset|PetAnims|Error|导入失败|认不出"
+& $cmd $uproject -run=pythonscript "-script=`"$py`" `"$fbxArg`" $Name" -unattended -nosplash -stdout 2>&1 | Tee-Object -FilePath $log | Select-String "OK /Game|PetAsset|PetAnims|Error|导入失败|认不出"
+if (-not (Select-String -Path $log -Pattern "OK /Game/AIGamePal/$Name/" -Quiet)) { throw "导入没成功（日志里没有 OK 行），先别烹饪，详见 $log" }
 Write-Host "2/3 烹饪（第一次要编译着色器，可能要十几分钟）……"
-& $cmd $uproject -run=Cook -TargetPlatform=Windows "-CookDir=$proj\Content\AIGamePal\$Name" -NoDefaultMaps -NoGameAlwaysCook -unattended -nullrhi -nosplash -stdout 2>&1 | Tee-Object -FilePath $log -Append | Select-String "Success|Error|LogCook: Display: Cook"
+& $cmd $uproject -run=Cook -TargetPlatform=Windows "-CookDir=$(($proj -replace '\\','/'))/Content/AIGamePal/$Name" -NoDefaultMaps -NoGameAlwaysCook -unattended -nullrhi -nosplash -stdout 2>&1 | Tee-Object -FilePath $log -Append | Select-String "Success|Error|LogCook: Display: Cook"
 if ($LASTEXITCODE -ne 0) { throw "烹饪失败 $LASTEXITCODE，详见 $log" }
 
 Write-Host "3/3 打包……"
 $cooked = Join-Path $proj "Saved\Cooked\Windows"
-$files = Get-ChildItem "$cooked\ProjectPBZ\Content\AIGamePal\$Name" -Recurse -File
+$cookedPet = Join-Path $cooked (Join-Path "ProjectPBZ\Content\AIGamePal" $Name)
+if (-not (Test-Path $cookedPet)) { throw "烹饪结果里没有 $cookedPet，详见 $log" }
+$files = Get-ChildItem $cookedPet -Recurse -File
 if (-not $files) { throw "烹饪结果里没有 AIGamePal\$Name，详见 $log" }
 $tmp = New-Item -ItemType Directory -Force (Join-Path $env:TEMP "aigp-pak-$Name")
 $resp = Join-Path $tmp "response.txt"
