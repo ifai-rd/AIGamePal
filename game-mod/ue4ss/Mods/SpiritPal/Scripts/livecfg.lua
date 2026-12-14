@@ -10,7 +10,7 @@ local NUM = {
     LightIntensity = { 0, 5000 }, LightRadius = { 50, 800 }, BubbleFontSize = { 12, 40 },
     WingAmplitude = { 0.3, 1.8 }, IdleOrbitRadius = { 40, 250 },
     PerchDelay = { 2, 60 }, PerchSide = { 0, 80 }, PerchHeight = { 20, 140 },
-    PetScale = { 0.2, 5 }, PetYaw = { -180, 180 }, PetFootOffset = { -100, 200 },
+    PetScale = { 0.01, 200 }, PetYaw = { -180, 180 }, PetFootOffset = { -100, 200 },
 }
 -- 改了这些键要把精灵重新生成一遍才看得到（虚幻打包的宠物：模型、大小、朝向、脚底高度）
 local REBUILD = { PetAsset = true, PetScale = true, PetYaw = true, PetFootOffset = true, PetAnimate = true, PetMaterial = true }

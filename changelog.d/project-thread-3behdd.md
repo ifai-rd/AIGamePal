@@ -24,3 +24,4 @@
 - 加载资源时 UE4SS 的 LoadAsset 找不到，就改用软引用 + LoadAsset_Blocking（12-14 实机：游戏挂上了 ~mods 里的包，但 LoadAsset 读不到里面的新资源，软引用能读到）。
 - 虚幻宠物加两个排查开关：PetMaterial（skin／keep）、PetAnimate（1／0），settings.txt 里能改，改了重新生成。
 - 虚幻宠物的动作改用引擎自带的 BitwiseCompressOnly 压缩（实机一放动作游戏就崩，怀疑游戏没带默认的 ACL 压缩插件）；生成时日志记下模型大小，看不见时好查单位对不对。
+- 虚幻宠物导入时放大 100 倍（实机模型只有 0.4 厘米高）；动作压缩改用按类路径新建的 BitwiseCompressOnly，建不了就用引擎自带的录制压缩设置；PetScale 实时设置上限放到 200。

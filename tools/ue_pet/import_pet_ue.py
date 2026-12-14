@@ -61,8 +61,15 @@ setp(opt, "import_textures", WITH_MAT)
 sk = opt.get_editor_property("skeletal_mesh_import_data")
 setp(sk, "import_morph_targets", False)
 setp(sk, "convert_scene", True)
+# Blender 导出的 fbx 进来小了 100 倍（12-14 实机 0.2×0.2×0.4 厘米，应该是 42 厘米高）：导入时放大 100 倍，模型和动作一起
+SCALE = 100.0
+for a in sys.argv[3:]:
+    if a.startswith("--scale="):
+        SCALE = float(a.split("=", 1)[1])
+setp(sk, "import_uniform_scale", SCALE)
 an = opt.get_editor_property("anim_sequence_import_data")
 setp(an, "import_bone_tracks", True)
+setp(an, "import_uniform_scale", SCALE)
 setp(an, "animation_length", unreal.FBXAnimationLengthImportType.FBXALIT_EXPORTED_TIME)
 task.options = opt
 tools.import_asset_tasks([task])
@@ -107,10 +114,24 @@ acs = None
 try:
     fac = unreal.AnimBoneCompressionSettingsFactory()
     acs = tools.create_asset(f"ACS_{name}", dest, unreal.AnimBoneCompressionSettings, fac)
-    acs.set_editor_property("codecs", [unreal.AnimCompress_BitwiseCompressOnly()])
+    # 这个类在 Python 里没直接暴露（unreal.AnimCompress_BitwiseCompressOnly 拿不到），按类路径建
+    codec_cls = unreal.load_class(None, "/Script/Engine.AnimCompress_BitwiseCompressOnly")
+    codec = unreal.new_object(codec_cls, outer=acs)
+    acs.set_editor_property("codecs", [codec])
     eal.save_loaded_asset(acs)
 except Exception as e:  # noqa: BLE001
     unreal.log_warning(f"建不了动作压缩设置：{e}")
+    acs = None
+if acs is None:
+    # 退而求其次：引擎自带的录制用压缩设置（不依赖 ACL 插件）
+    acs = unreal.load_asset("/Engine/Animation/DefaultRecorderBoneCompression")
+    if acs is None:
+        unreal.log_warning("也找不到 /Engine/Animation/DefaultRecorderBoneCompression，动作保持默认压缩")
+if acs is not None:
+    try:
+        print("动作压缩用：" + acs.get_path_name() + " 编解码器：" + ", ".join(c.get_class().get_name() for c in acs.get_editor_property("codecs")))
+    except Exception:  # noqa: BLE001
+        pass
 codec_note = "默认"
 for take, path in anims.items():
     a = unreal.load_asset(path)
@@ -118,7 +139,7 @@ for take, path in anims.items():
         try:
             a.set_editor_property("bone_compression_settings", acs)
             eal.save_loaded_asset(a)
-            codec_note = "BitwiseCompressOnly"
+            codec_note = acs.get_name()
         except Exception as e:  # noqa: BLE001
             unreal.log_warning(f"动作 {take} 改不了压缩：{e}")
 print(f"动作压缩：{codec_note}")
