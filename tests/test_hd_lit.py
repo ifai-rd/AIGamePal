@@ -218,11 +218,16 @@ MICS = {
   mic("/Game/Maps/HLOD/FlattenMaterial_1.FlattenMaterial_1", mat("/Engine/EngineMaterials/BaseFlattenMaterial.BaseFlattenMaterial"),
       { tp("BaseColorTexture", "T_Flat_D"), tp("NormalTexture", "T_Flat_N") }),
 }
+local HD = require("hdmesh")
 local out = {}
-for _, c in ipairs(require("hdmesh").scanMIC()) do out[#out + 1] = c.path:match("([^/.]+)$") end
-return table.concat(out, ",")
+for _, c in ipairs(HD.scanMIC({ HDAllowHLOD = true })) do out[#out + 1] = c.path:match("([^/.]+)$") end
+local def = {}
+for _, c in ipairs(HD.scanMIC({})) do def[#def + 1] = c.path:match("([^/.]+)$") end
+return table.concat(out, ","), table.concat(def, ",")
 ''')
-    print("候选顺序：", names)
+    names, default = names
+    print("候选顺序：", names, "| 默认（不用 HLOD）：", default)
+    assert "Flatten" not in default and "Approximate" not in default, "12-14 实机：HLOD 材质颜色不稳、贴地会被吃掉，默认不用"
     assert names.split(",")[0] == "FlattenMaterial_1", names
     assert names.split(",")[-1].startswith("MI_MossyBuddha"), names
 
