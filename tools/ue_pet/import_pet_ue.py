@@ -169,6 +169,32 @@ if WITH_MAT:
         except Exception:  # noqa: BLE001
             size = "读不到"
         print(f"贴图 {tp}：不生成 mip，大小 {size}")
+    # 12-15 实机：游戏不认我们烹的材质，只能借游戏的材质、在游戏里把贴图换成我们的；
+    # 但游戏的角色材质多半用“虚拟贴图”取样器，运行时从 png 建的普通贴图塞进去会被悄悄忽略（画面还是原来的贴图）。
+    # 所以包里放两份贴图：T_<Name>（普通）和 T_<Name>_VT（虚拟贴图），游戏里 PetCharTexture 选。
+    if textures:
+        for suffix, vt in (("", False), ("_VT", True)):
+            dst = f"{dest}/T_{name}{suffix}"
+            if eal.does_asset_exist(dst):
+                eal.delete_asset(dst)
+            dup = eal.duplicate_asset(textures[0], dst)
+            if not dup:
+                print(f"贴图 {dst}：复制失败")
+                continue
+            setp(dup, "srgb", True)
+            setp(dup, "virtual_texture_streaming", vt)
+            setp(dup, "mip_gen_settings", unreal.TextureMipGenSettings.TMGS_FROM_TEXTURE_GROUP if vt
+                 else unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+            try:
+                dup.post_edit_change()
+            except Exception:  # noqa: BLE001
+                pass
+            eal.save_loaded_asset(dup)
+            try:
+                got_vt = dup.get_editor_property("virtual_texture_streaming")
+            except Exception:  # noqa: BLE001
+                got_vt = "读不到"
+            print(f"贴图 {dst}：虚拟贴图={got_vt}")
     mat = tools.create_asset(f"M_{name}", dest, unreal.Material, unreal.MaterialFactoryNew())
     tint = mel.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -600, 120)
     tint.set_editor_property("parameter_name", "Tint")

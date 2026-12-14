@@ -607,7 +607,17 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
     -- 写文件名（比如 uv_test.png，放在皮肤文件夹里）：排查用，看贴图坐标和颜色能不能正常出来
     local ct = cfg.PetCharTexture
     if type(ct) == "string" and ct:match("%.png$") then order = { ct, stem .. "_raw.png" } end
-    for _, f in ipairs(order) do
+    -- 包里的贴图（打包时 -WithMaterial 生成）：默认先用虚拟贴图版 T_<名字>_VT，再普通版 T_<名字>，最后才用 png。
+    -- 12-15 实机：游戏角色材质的底色取样器多半是虚拟贴图，塞 png 建的普通贴图会被忽略，画面还是原来的贴图。
+    local pakDir, pakName = cfg._petDir, cfg._petName
+    if pakDir and pakName and (ct == nil or ct == "" or ct == "auto" or ct == "pakvt" or ct == "pak") then
+        local tries = ct == "pak" and { "T_" .. pakName } or { "T_" .. pakName .. "_VT", "T_" .. pakName }
+        for _, nm in ipairs(tries) do
+            local tx = U.load(pakDir .. "/" .. nm .. "." .. nm)
+            if tx then tex, used = tx, nm; break end
+        end
+    end
+    for _, f in ipairs(tex and {} or order) do
         local fh = safeFile(f) and io.open(skin.dir .. f, "rb")
         if fh then
             fh:close()
@@ -631,6 +641,9 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
             local mid, p = tryParent(comp, index, c.m, { c.param }, tex)
             if mid then
                 neutralize(mid, c)
+                local back = U.call(mid, "K2_GetTextureParameterValue", FName(p))
+                local backName = U.valid(back) and (U.str(U.call(back, "GetName")) or "?") or "空"
+                used = used .. "（读回 " .. backName .. "）"
                 local filled = applyFill(mid, c, world, cfg)
                 for _, s in ipairs(applyScalars(mid, c, cfg)) do filled[#filled + 1] = s end
                 for _, s in ipairs(applyVectors(mid, c, cfg)) do filled[#filled + 1] = s end

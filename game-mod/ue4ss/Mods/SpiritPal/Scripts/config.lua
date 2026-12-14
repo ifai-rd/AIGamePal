@@ -140,7 +140,7 @@ return {
     PetCharSource = "world",    -- world：主角和场景里别的角色身上都找（默认）；player：只找主角
     PetCharVector = "",         -- 改借来材质的颜色参数，例："SkinTint=1,1,1,1"
     PetCharScalar = "",         -- 改借来材质的数值参数，例："ColorTiling=1; NormalTiling=1"（衣服材质会把贴图平铺几十倍）
-    PetCharTexture = "raw",     -- raw：原色贴图（默认）；lit：调过色的贴图
+    PetCharTexture = "auto",    -- auto（默认）：先用包里的虚拟贴图版 T_<名字>_VT，再普通版，最后 png；pak：只用包里普通版；raw / lit：png；也可写皮肤文件夹里的 png 名
     PetCharFill = "",           -- 把借来材质的其它贴图换成纯色，去掉主角衣服的布纹，例："Mix=1,0.5,0,1; MaskTex=0,0,0,0"
     PetAnimMode = "bones",      -- bones：Lua 每帧转骨头（默认）；anim：放包里的动作资源（12-14 实机会崩，别用）
     PetAnimate = true,          -- false：只摆模型不放动作（排查用）。这两个也能在 settings.txt 里改

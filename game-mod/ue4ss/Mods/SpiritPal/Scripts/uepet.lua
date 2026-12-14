@@ -147,7 +147,10 @@ function M.build(body, cfg)
         local n = tonumber(nm) or 1
         local okn, bad, why = 0, 0, nil
         local HD = require("hdmesh")
-        if want == "char" then HD.charList = nil end   -- 每次生成重新找一遍（玩家换装后材质会变）
+        if want == "char" then HD.charList = nil end
+        -- 告诉 charMaterial 包里贴图在哪（T_<名字>、T_<名字>_VT 和模型放在同一个文件夹）
+        cfg._petDir = path:match("^(.*)/[^/]*$")
+        cfg._petName = (path:match("/SK_([%w_]+)%.") or path:match("/SK_([%w_]+)$"))   -- 每次生成重新找一遍（玩家换装后材质会变）
         for i = 0, math.max(0, n - 1) do
             local mid, w
             if want == "char" then

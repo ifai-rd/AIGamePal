@@ -21,6 +21,11 @@ if (-not (Test-Path $uproject)) {
   '{ "FileVersion": 3, "EngineAssociation": "5.7", "Description": "AIGamePal pet assets", "Plugins": [ { "Name": "PythonScriptPlugin", "Enabled": true }, { "Name": "EditorScriptingUtilities", "Enabled": true } ] }' | Out-File $uproject -Encoding ascii
   "[/Script/UnrealEd.ProjectPackagingSettings]`r`nbUseIoStore=True`r`nbUseZenStore=False`r`nbShareMaterialShaderCode=False" | Out-File "$proj\Config\DefaultGame.ini" -Encoding ascii
 }
+# 打开虚拟贴图支持（游戏的角色材质用虚拟贴图取样器，包里要有一份虚拟贴图版的宠物贴图，见 import_pet_ue.py）
+$ini = "$proj\Config\DefaultEngine.ini"
+if (-not (Test-Path $ini) -or -not (Select-String -Path $ini -Pattern 'r.VirtualTextures=True' -Quiet)) {
+  "`r`n[/Script/Engine.RendererSettings]`r`nr.VirtualTextures=True" | Out-File $ini -Append -Encoding ascii
+}
 $cmd = Join-Path $UnrealRoot "Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 $pak = Join-Path $UnrealRoot "Engine\Binaries\Win64\UnrealPak.exe"
 if (-not (Test-Path $cmd)) { throw "找不到 $cmd（UnrealRoot 填虚幻的安装目录，比如 D:\Epic Games\UE_5.7）" }
