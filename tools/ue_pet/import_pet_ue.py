@@ -148,6 +148,27 @@ textures = []
 if WITH_MAT:
     # 受光照材质
     textures = assets_of("Texture2D")
+    # 宠物的贴图是切得很碎的图集：屏幕上只有一百多像素高时，显卡用小 mip 会把碎块平均成一个灰蓝色（12-15 实机）。
+    # 所以不生成 mip、不走流式加载；--nearest 再加最近点采样（像素风，排查用）
+    for tp in textures:
+        tx = unreal.load_asset(tp)
+        if not tx:
+            continue
+        setp(tx, "mip_gen_settings", unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+        setp(tx, "never_stream", True)
+        setp(tx, "srgb", True)
+        if "--nearest" in sys.argv[3:]:
+            setp(tx, "filter", unreal.TextureFilter.TF_NEAREST)
+        try:
+            tx.post_edit_change()
+        except Exception:  # noqa: BLE001
+            pass
+        eal.save_loaded_asset(tx)
+        try:
+            size = f"{tx.blueprint_get_size_x()}×{tx.blueprint_get_size_y()}"
+        except Exception:  # noqa: BLE001
+            size = "读不到"
+        print(f"贴图 {tp}：不生成 mip，大小 {size}")
     mat = tools.create_asset(f"M_{name}", dest, unreal.Material, unreal.MaterialFactoryNew())
     tint = mel.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -600, 120)
     tint.set_editor_property("parameter_name", "Tint")

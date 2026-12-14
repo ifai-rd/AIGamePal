@@ -223,6 +223,16 @@ if len(parts) > 1:
     bpy.ops.object.join()
 pet = bpy.context.view_layer.objects.active
 pet.name = "Pet"
+# 检查贴图坐标：合并时各块的 UV 层名字不一样，会多出几层、有的块落在 (0,0) 上，游戏里整只变成一个颜色
+uvl = pet.data.uv_layers
+if len(uvl):
+    uv0 = uvl[0].data
+    n = len(uv0)
+    zero = sum(1 for d in uv0 if abs(d.uv.x) < 1e-6 and abs(d.uv.y) < 1e-6)
+    uniq = len({(round(d.uv.x, 4), round(d.uv.y, 4)) for d in uv0})
+    print(f"贴图坐标：{len(uvl)} 层（{', '.join(l.name for l in uvl)}），第一层 {n} 个点，落在 (0,0) 的 {zero} 个，不同坐标 {uniq} 个")
+else:
+    print("贴图坐标：没有！游戏里贴图会是一个颜色")
 pet.data.name = "Pet"
 mod = pet.modifiers.new("Armature", "ARMATURE")
 mod.object = rig
