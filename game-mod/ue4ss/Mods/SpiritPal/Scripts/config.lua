@@ -136,6 +136,8 @@ return {
     PetCastShadow = true,
     PetMaterial = "char",       -- char：借玩家角色身上的材质、换上我们的贴图（受光照）；skin：不受光照（骨骼模型上不显示）；keep：引擎默认材质
     PetCharMaterialSkip = 0,    -- 角色材质候选跳过前几个（第一个不好看时试下一个）
+    PetCharTexture = "raw",     -- raw：原色贴图（默认）；lit：调过色的贴图
+    PetCharFill = "",           -- 把借来材质的其它贴图换成纯色，去掉主角衣服的布纹，例："Mix=1,0.5,0,1; MaskTex=0,0,0,0"
     PetAnimMode = "bones",      -- bones：Lua 每帧转骨头（默认）；anim：放包里的动作资源（12-14 实机会崩，别用）
     PetAnimate = true,          -- false：只摆模型不放动作（排查用）。这两个也能在 settings.txt 里改
     HDModel = true,

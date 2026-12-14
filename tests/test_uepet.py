@@ -140,7 +140,9 @@ def test_skin_texture_on_pet():
     res = L.execute(r'''
 local TEX = { name = "tex", IsValid = function() return true end }
 local RL = { IsValid = function() return true end,
-  ImportFileAsTexture2D = function(self, w, path) IMPORTED = path; return TEX end }
+  ImportFileAsTexture2D = function(self, w, path) IMPORTED = path; return TEX end,
+  CreateRenderTarget2D = function(self, w, x, y, fmt, col) RTCOL = col; return { name = "rt", IsValid = function() return true end } end,
+  ClearRenderTarget2D = function() end }
 local PARENT = { name = "w3d", IsValid = function() return true end }
 local oldFind = StaticFindObject
 StaticFindObject = function(p)
@@ -227,6 +229,7 @@ def test_char_material():
     import tempfile, os
     d = tempfile.mkdtemp()
     open(os.path.join(d, "fish_0_lit.png"), "wb").write(b"x")
+    open(os.path.join(d, "fish_0_raw.png"), "wb").write(b"x")
     L = new_lua()
     L.execute(FAKE)
     L.globals().SKDIR = d.replace("\\", "/") + "/"
@@ -235,7 +238,9 @@ local TEX = { name = "ourtex", IsValid = function() return true end }
 local FLAT = { name = "flat", IsValid = function() return true end }
 ASSETS["/Engine/EngineMaterials/FlatNormal.FlatNormal"] = FLAT
 local RL = { IsValid = function() return true end,
-  ImportFileAsTexture2D = function(self, w, path) IMPORTED = path; return TEX end }
+  ImportFileAsTexture2D = function(self, w, path) IMPORTED = path; return TEX end,
+  CreateRenderTarget2D = function(self, w, x, y, fmt, col) RTCOL = col; return { name = "rt", IsValid = function() return true end } end,
+  ClearRenderTarget2D = function() end }
 local function mi(name, params)
   local arr = {}
   for _, p in ipairs(params) do
@@ -245,7 +250,7 @@ local function mi(name, params)
     TextureParameterValues = arr, ScalarParameterValues = {} }
 end
 local HAIR = mi("MaterialInstanceConstant /Game/Char/MI_Hero_Hair", { { "BaseColor", "T_Hair_BC" } })
-local CAP = mi("MaterialInstanceConstant /Game/Char/MI_Hero_Cap_01", { { "BaseColor", "T_Cap_BC" }, { "Normal", "T_Cap_N" } })
+local CAP = mi("MaterialInstanceConstant /Game/Char/MI_Hero_Cap_01", { { "BaseColor", "T_Cap_BC" }, { "Normal", "T_Cap_N" }, { "Mix", "T_Cap_Mix" } })
 local MESH = { IsValid = function() return true end, GetNumMaterials = function() return 2 end,
   GetMaterial = function(self, i) return i == 0 and HAIR or CAP end }
 local PLAYER = { IsValid = function() return true end, Mesh = MESH }
@@ -266,13 +271,14 @@ end
 FAKEBODY.skin = { hd = "fish.spm", dir = SKDIR }
 FAKEBODY.world = "w"
 FAKEBODY.player = PLAYER
-local cfg = { PetAsset = "/Game/P/SK_Fish.SK_Fish" }
+local cfg = { PetAsset = "/Game/P/SK_Fish.SK_Fish", PetCharFill = "mix = 1,0.5,0,1; MaskTex=keep" }
 local pet, note = require("uepet").build(FAKEBODY, cfg)
-return note, IMPORTED, table.concat(SET, ",")
+return note, IMPORTED, table.concat(SET, ","), RTCOL and RTCOL.G
 ''')
-    note, imported, sets = res
-    assert imported.endswith("fish_0_lit.png"), imported
-    assert "BaseColor=ourtex" in sets and "Normal=flat" in sets, sets
+    note, imported, sets, g = res
+    assert imported.endswith("fish_0_raw.png"), imported
+    assert "BaseColor=ourtex" in sets and "Normal=flat" in sets and "Mix=rt" in sets, sets
+    assert g == 0.5 and "Mix=1,0.5,0,1" in note, (g, note)
     assert "MI_Hero_Cap_01" in note and "Hair" not in note, note
     # 角色身上什么都找不到时，日志要列出组件和材质，方便下一轮查
     res = L.execute(r'''

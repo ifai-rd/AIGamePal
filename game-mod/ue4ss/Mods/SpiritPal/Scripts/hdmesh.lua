@@ -445,14 +445,72 @@ function M.charDiagText()
         #list > 0 and table.concat(list, "，") or "无")
 end
 
--- 给骨骼模型的第 index 个材质槽套角色材质。贴图优先用 <贴图>_lit.png（只调色不烘明暗），没有就用原色 _raw，再没有用烘过的。
+-- 纯色小贴图（用渲染目标做，不用打包）：把借来材质上的 Mix、MaskTex 之类换成固定颜色，去掉主角衣服的旧布纹。
+-- spec 是 "r,g,b,a"（0~1），缓存起来，同一种颜色只做一张
+function M.solidTex(world, spec)
+    M.solidCache = M.solidCache or {}
+    local t = M.solidCache[spec]
+    if U.valid(t) then return t end
+    local v = {}
+    for x in tostring(spec):gmatch("[%d%.]+") do v[#v + 1] = tonumber(x) end
+    if #v < 3 then return nil end
+    local col = { R = v[1], G = v[2], B = v[3], A = v[4] or 1 }
+    local rl = U.find("/Script/Engine.Default__KismetRenderingLibrary")
+    if not rl then return nil end
+    -- 2 = RTF_RGBA8（线性，遮罩图都是线性的）
+    local ok, rt = pcall(function() return rl:CreateRenderTarget2D(world, 4, 4, 2, col, false, false) end)
+    if not (ok and U.valid(rt)) then return nil end
+    pcall(function() rl:ClearRenderTarget2D(world, rt, col) end)
+    M.solidCache[spec] = rt
+    return rt
+end
+
+-- PetCharFill："Mix=1,0.5,0,1; MaskTex=0,0,0,0"。参数名不分大小写，也可以写参数名的一部分；值写 keep 就不换
+function M.parseFill(s)
+    local out = {}
+    for item in tostring(s or ""):gmatch("[^;]+") do
+        local k, v = item:match("^%s*([^=]-)%s*=%s*(.-)%s*$")
+        if k and k ~= "" and v and v ~= "" then out[#out + 1] = { key = lower(k), val = v } end
+    end
+    return out
+end
+
+local function applyFill(mid, cand, world, cfg)
+    local done = {}
+    local rules = M.parseFill(cfg.PetCharFill)
+    if #rules == 0 then return done end
+    for _, tx in ipairs(cand.texs or {}) do
+        if tx.name ~= cand.param then
+            local n = lower(tx.name)
+            for _, r in ipairs(rules) do
+                if n == r.key or n:find(r.key, 1, true) then
+                    if r.val ~= "keep" then
+                        local st = M.solidTex(world, r.val)
+                        if st and U.ok(mid, "SetTextureParameterValue", FName(tx.name), st) then
+                            done[#done + 1] = tx.name .. "=" .. r.val
+                        else
+                            done[#done + 1] = tx.name .. "=失败"
+                        end
+                    end
+                    break
+                end
+            end
+        end
+    end
+    return done
+end
+
+-- 给骨骼模型的第 index 个材质槽套角色材质。贴图默认用原色 _raw.png（受场景光照，用不着再调暗调灰），
+-- PetCharTexture = "lit" 时先用 _lit.png（只调色不烘明暗）；都没有就用烘过的。
 function M.charMaterial(comp, index, player, skin, world, cfg)
     if not (skin and skin.hd and skin.dir) then return nil, "没有导入的贴图" end
     local stem = skin.hd:gsub("%.spm$", "") .. "_0"
     local tex, used = nil, nil
     local rl = U.find("/Script/Engine.Default__KismetRenderingLibrary")
     M.charTexCache = M.charTexCache or {}
-    for _, f in ipairs({ stem .. "_lit.png", stem .. "_raw.png", stem .. ".png" }) do
+    local order = { stem .. "_raw.png", stem .. "_lit.png", stem .. ".png" }
+    if cfg.PetCharTexture == "lit" then order = { stem .. "_lit.png", stem .. "_raw.png", stem .. ".png" } end
+    for _, f in ipairs(order) do
         local fh = safeFile(f) and io.open(skin.dir .. f, "rb")
         if fh then
             fh:close()
@@ -476,11 +534,16 @@ function M.charMaterial(comp, index, player, skin, world, cfg)
             local mid, p = tryParent(comp, index, c.m, { c.param }, tex)
             if mid then
                 neutralize(mid, c)
+                local filled = applyFill(mid, c, world, cfg)
                 local short = c.path:match("([^/%.]+)$") or c.path
-                local others = {}
+                local others, scal = {}, {}
                 for _, tx in ipairs(c.texs) do if tx.name ~= c.param then others[#others + 1] = tx.name end end
-                return mid, ("%s（%s）+ %s，候选 %d 个，其它贴图参数：%s"):format(short, p, used, #M.charList,
-                    #others > 0 and table.concat(others, " ") or "无")
+                for _, sc in ipairs(c.scalars or {}) do
+                    if #scal < 16 then scal[#scal + 1] = ("%s=%.2f"):format(sc.name, tonumber(sc.value) or 0) end
+                end
+                return mid, ("%s（%s）+ %s，候选 %d 个，其它贴图参数：%s；换成纯色：%s；数值参数：%s"):format(short, p, used, #M.charList,
+                    #others > 0 and table.concat(others, " ") or "无", #filled > 0 and table.concat(filled, " ") or "无",
+                    #scal > 0 and table.concat(scal, " ") or "无")
             end
         end
     end
