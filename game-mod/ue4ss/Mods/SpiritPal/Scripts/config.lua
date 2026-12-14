@@ -19,6 +19,19 @@ return {
     IdleOrbitPeriod = 9.0,
     IdleStyle = "perch",        -- perch（站久了落到你肩上歇着）/ orbit（一直绕着你飞）
     PerchDelay = 7,             -- 站多久落肩（秒）
+    -- 落地走路（只对导入的高清模型）：你在地上走或站着时，它落到你身边地上跟着走；一跑、一跳、一打架就起飞
+    GroundWalk = true,
+    GroundSide = 70,            -- 走在你右边多远（厘米；跟随模式是左肩时在左边）
+    GroundBack = 25,            -- 比你靠后多少
+    GroundMaxSpeed = 420,       -- 你移动快过这个（厘米/秒，大约是跑起来）它就飞
+    GroundMaxStep = 70,         -- 它脚下的地面和你脚底差太多（台阶太高、悬崖）就飞着
+    GroundCatchUp = 450,        -- 离你太远就先飞过来再落地
+    GroundFootOffset = 21,      -- 模型中心到脚底的距离（厘米，导入时默认模型高 42 厘米；脚陷进地里就调大，悬空就调小）
+    GroundStride = 22,          -- 步长（厘米，越小迈得越碎）
+    GroundBounce = 2.5,         -- 走路一颠一颠的高度
+    GroundWaddle = 6,           -- 走路左右晃的角度
+    GroundTrace = true,         -- 用射线找精灵脚下的地面（台阶、坡）；关掉就按你的脚底高度
+    GroundTraceEvery = 0.2,     -- 多久找一次地面（秒）
     PerchSide = 24,             -- 落肩点离角色中心的横向距离
     PerchHeight = 62,           -- 落肩点相对角色中心的高度
     PerchBack = 4,              -- 落肩点往身后退多少

@@ -1,0 +1,183 @@
+"""落地走路（站长 12-14：不一定一直飘着，能下地走路更好）。
+高清模型：你在地上走或站着时，它落到你身边地上跟着走，脚踩地面；一跑、一跳、一打架就起飞；
+脚下是空的或台阶太高就飞着。地面高度：玩家脚底（胶囊体半高只读一次）+ 每 0.2 秒一条向下的射线。"""
+import math
+import pathlib
+
+from lupa import lua54
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "game-mod/ue4ss/Mods/SpiritPal/Scripts"
+
+
+def new_lua():
+    L = lua54.LuaRuntime(unpack_returned_tuples=True)
+    L.execute(f'package.path = [[{SCRIPTS.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end')
+    return L
+
+
+SIM = r'''
+local Follow = require("follow")
+local cfg = require("config")
+function SIM(f, seconds, script)
+  -- script(t) 返回 player, vel, extra(表)
+  local zs, walks, out = {}, {}, nil
+  local dt = 1 / 60
+  for i = 1, math.floor(seconds / dt) do
+    local t = i * dt
+    local p, v, extra = script(t)
+    local input = { player = p, playerVel = v, camYaw = 0, camPitch = -10, camPos = { X = p.X - 300, Y = p.Y, Z = p.Z + 60 },
+      fps = 60, canWalk = true, playerFootZ = p.Z - 90, footOffset = 21 }
+    for k, val in pairs(extra or {}) do input[k] = val end
+    out = f:step(dt, input)
+    zs[#zs + 1] = out.pos.Z
+    walks[#walks + 1] = out.walk or 0
+  end
+  return out, zs, walks
+end
+function NEWF() return Follow.new(cfg) end
+STAND = function(t) return { X = 0, Y = 0, Z = 90 }, { X = 0, Y = 0, Z = 0 } end
+'''
+
+
+def last(t, n):
+    return [t[i] for i in range(len(t) - n + 1, len(t) + 1)]
+
+
+def test_lands_beside_player_and_stands_on_ground():
+    L = new_lua()
+    L.execute(SIM)
+    out, zs, walks = L.execute('local f = NEWF(); return SIM(f, 6, STAND)')
+    z = last(zs, 60)
+    print(f"站着 6 秒：在地上的程度 {out.walk:.2f}，高度 {min(z):.1f}~{max(z):.1f}（地面 0，模型半高 21）")
+    assert out.walk > 0.95
+    assert all(abs(v - 21) < 3 for v in z), "脚踩地面，不再上下飘"
+    d = math.hypot(out.pos.X, out.pos.Y)
+    assert 50 < d < 110, f"在身边，不贴脸也不跑远（{d:.0f}）"
+    assert out.perch < 0.05, "能下地时不落肩"
+
+
+def test_walks_along_and_steps():
+    L = new_lua()
+    L.execute(SIM)
+    out, zs, walks = L.execute(r'''
+local f = NEWF()
+SIM(f, 4, STAND)
+local steps = {}
+local o, zs, w = SIM(f, 4, function(t) return { X = 180 * t, Y = 0, Z = 90 }, { X = 180, Y = 0, Z = 0 } end)
+return o, zs, w
+''')
+    z = last(zs, 120)
+    print(f"走路（1.8 米/秒）：在地上的程度 {out.walk:.2f}，速度 {out.speed:.0f}，高度 {min(z):.1f}~{max(z):.1f}")
+    assert out.walk > 0.95 and out.speed > 120
+    assert all(abs(v - 21) < 4 for v in z)
+    assert out.wing < 0, "走路时翅膀收着"
+
+
+def test_takes_off_when_running_jumping_fighting():
+    L = new_lua()
+    L.execute(SIM)
+    res = L.execute(r'''
+local function after(script, extra, secs)
+  local f = NEWF()
+  SIM(f, 5, STAND)
+  local o, zs = SIM(f, secs or 1.2, function(t) local p, v = script(t); return p, v, extra end)
+  return o.walk, o.pos.Z
+end
+local runW, runZ = after(function(t) return { X = 650 * t, Y = 0, Z = 90 }, { X = 650, Y = 0, Z = 0 } end)
+local jumpW, jumpZ = after(function(t) return { X = 0, Y = 0, Z = 90 + 150 * t }, { X = 0, Y = 0, Z = 300 } end)
+local fightW = after(STAND, { combat = true })
+local cliffW = after(STAND, { groundZ = false })
+local stepW = after(STAND, { groundZ = -150 })
+local okW = after(STAND, { groundZ = 20 })
+local offW = after(STAND, { canWalk = false })
+return runW, runZ, jumpW, jumpZ, fightW, cliffW, stepW, okW, offW
+''')
+    runW, runZ, jumpW, jumpZ, fightW, cliffW, stepW, okW, offW = res
+    print(f"跑：{runW:.2f} 高 {runZ:.0f}；跳：{jumpW:.2f}；打架：{fightW:.2f}；悬崖：{cliffW:.2f}；台阶太高：{stepW:.2f}；小台阶：{okW:.2f}；关掉：{offW:.2f}")
+    assert runW < 0.05 and runZ > 60, "跑起来就飞"
+    assert jumpW < 0.05, "跳起来就飞"
+    assert fightW < 0.05, "打架就飞"
+    assert cliffW < 0.05 and stepW < 0.05, "脚下是空的、台阶太高：飞着"
+    assert okW > 0.95, "小台阶照样走"
+    assert offW < 0.01
+
+
+def test_small_step_follows_ground():
+    L = new_lua()
+    L.execute(SIM)
+    out, zs, _ = L.execute('local f = NEWF(); return SIM(f, 6, function(t) return { X = 0, Y = 0, Z = 90 }, { X = 0, Y = 0, Z = 0 }, { groundZ = 30 } end)')
+    assert abs(zs[len(zs)] - 51) < 3, "踩在精灵脚下那级台阶上"
+
+
+def test_ground_module():
+    L = new_lua()
+    res = L.execute(r'''
+U = require("util")
+U.log = function() end
+local calls = { half = 0, trace = 0 }
+local cap = { IsValid = function() return true end, GetScaledCapsuleHalfHeight = function() calls.half = calls.half + 1; return 96 end }
+local pawn = { IsValid = function() return true end, CapsuleComponent = cap, GetAddress = function() return 1 end }
+local mode = "hit"
+local ksl = { IsValid = function() return true end, LineTraceSingle = function(self, w, s, e, ch, complex, ignore, draw, hit)
+  calls.trace = calls.trace + 1
+  if mode == "err" then error("坏了") end
+  if mode == "miss" then return false end
+  hit.ImpactPoint = { X = s.X, Y = s.Y, Z = 12 }
+  return true
+end }
+StaticFindObject = function(p) if p == "/Script/Engine.Default__KismetSystemLibrary" then return ksl end end
+local G = require("ground").new({})
+local ploc = { X = 0, Y = 0, Z = 96 }
+local foot, gz
+for i = 1, 60 do foot, gz = G:update(i / 60, "w", pawn, ploc, { X = 50, Y = 0, Z = 30 }) end
+local r1 = { foot, gz, calls.half, calls.trace }
+mode = "miss"
+G.nextTrace = 0
+foot, gz = G:update(2, "w", pawn, ploc, { X = 50, Y = 0, Z = 30 })
+local r2 = gz
+mode = "err"
+G.nextTrace = 0; G:update(3, "w", pawn, ploc, { X = 50, Y = 0, Z = 30 })
+G.nextTrace = 0; foot, gz = G:update(4, "w", pawn, ploc, { X = 50, Y = 0, Z = 30 })
+local before = calls.trace
+G.nextTrace = 0; G:update(5, "w", pawn, ploc, { X = 50, Y = 0, Z = 30 })
+return r1[1], r1[2], r1[3], r1[4], r2, gz, foot, calls.trace - before
+''')
+    foot, gz, half_calls, traces, miss, after_err, foot2, more = res
+    print(f"脚底 {foot}，地面 {gz}，读半高 {half_calls} 次，1 秒射线 {traces} 次")
+    assert foot == 0 and gz == 12
+    assert half_calls == 1, "胶囊体半高只读一次"
+    assert 4 <= traces <= 6, "射线每 0.2 秒一次"
+    assert miss is False, "脚下是空的"
+    assert after_err is None and foot2 == 0 and more == 0, "出错两次后不再打射线，只用脚底高度"
+
+
+def test_body_walk_motion():
+    L = new_lua()
+    B = L.eval('require("body")')[0]
+    cfg = L.eval('require("config")')[0]
+    hs = L.eval('{X = 1, Y = 1, Z = 1}')
+    legs = []
+    for i in range(40):
+        walk = L.eval(f'{{ w = 1, step = {i * math.pi / 20}, mv = 1 }}')
+        l = B.partMotion("leg_l", 0, 0, hs, cfg, None, None, walk).Pitch
+        r = B.partMotion("leg_r", 0, 0, hs, cfg, None, None, walk).Pitch
+        legs.append((l, r))
+    assert max(l for l, _ in legs) > 20 and min(l for l, _ in legs) < -20, "腿迈得开"
+    assert all(abs(l + r) < 1 for l, r in legs), "两条腿一前一后"
+    zs = []
+    for i in range(60):
+        walk = L.eval(f'{{ w = 1, step = {i * 0.2}, mv = 0 }}')
+        h, _, _ = B.hdMotion(i / 15, -20, hs, cfg, None, None, walk)
+        zs.append(h.Translation.Z)
+    assert max(abs(z) for z in zs) < 0.01, "站在地上不上下飘（脚别离地）"
+
+
+if __name__ == "__main__":
+    test_lands_beside_player_and_stands_on_ground()
+    test_walks_along_and_steps()
+    test_takes_off_when_running_jumping_fighting()
+    test_small_step_follows_ground()
+    test_ground_module()
+    test_body_walk_motion()
+    print("PASS ground walk")

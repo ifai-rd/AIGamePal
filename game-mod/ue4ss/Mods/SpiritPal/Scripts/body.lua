@@ -346,7 +346,8 @@ Body.hingeCenter = hingeCenter
 --   自己的节奏（和扇翅无关，落肩、悬停时也一直在动）：呼吸缩放 ±HDBreath、上下浮动 ±HDBob cm、左右摇摆 ±HDSwayDeg 度、
 --   前后点头一点点；扇翅越用力（飞得快）摇得越多一点；说话时的挤压叠在上面。t：秒，w：扇翅角度，hs：说话挤压
 -- act：待机小动作的整体偏移（idleacts.lua），wgt 0~1 是它的权重
-function Body.hdMotion(t, w, hs, cfg, act, wgt)
+-- walk：落地走路 { w = 0~1 在地上的程度, step = 步子相位, mv = 0~1 走得多快 }
+function Body.hdMotion(t, w, hs, cfg, act, wgt, walk)
     cfg = cfg or {}
     local breath = cfg.HDBreath or 0.03
     local bob = cfg.HDBob or 4
@@ -358,6 +359,13 @@ function Body.hdMotion(t, w, hs, cfg, act, wgt)
     local pitch = math.sin(t * pi2 * 0.17 + 0.4) * swayDeg * 0.35
     local z = math.sin(t * pi2 * 0.45 + 0.7) * bob * (0.8 + 0.4 * flap)
     local yaw, dsx, dsz = 0, 0, 0
+    if walk and walk.w > 0 then
+        -- 在地上：不再上下飘（脚要踩地），走起来一颠一颠、左右晃
+        local mv = (walk.mv or 0) * walk.w
+        z = z * (1 - walk.w) + math.abs(math.sin(walk.step or 0)) * (cfg.GroundBounce or 2.5) * mv
+        roll = roll * (1 - 0.6 * walk.w) + math.sin(walk.step or 0) * (cfg.GroundWaddle or 6) * mv
+        pitch = pitch * (1 - 0.6 * walk.w)
+    end
     if act then
         wgt = wgt or 1
         pitch = pitch + (act.pitch or 0) * wgt
@@ -388,7 +396,7 @@ end
 -- 拆块动：每个部件绕自己的关节转（角度，度）。t：秒，w：扇翅角度，hs：说话挤压，flap 0~1：飞得多快
 -- 虚幻的转角：Pitch 绕左右轴（抬头为正）、Yaw 绕竖轴、Roll 绕前后轴（正值让右边 +Y 一侧往下）
 -- act：待机小动作的部件偏移表（按 arm_l 或 arm 这样的名字），wgt 是权重
-function Body.partMotion(role, t, w, hs, cfg, act, wgt)
+function Body.partMotion(role, t, w, hs, cfg, act, wgt, walk)
     cfg = cfg or {}
     local amp = cfg.HDPartAmp or 1
     local pi2 = 2 * math.pi
@@ -423,6 +431,20 @@ function Body.partMotion(role, t, w, hs, cfg, act, wgt)
         r = math.sin(t * pi2 * 0.4 + 1.2) * 3
         p = -3 * flap
     end
+    if walk and walk.w > 0 then
+        -- 走路：两条腿一前一后迈，手反着摆，尾巴跟着甩
+        local mv = (walk.mv or 0) * walk.w
+        local st = math.sin((walk.step or 0) + (side > 0 and 0 or math.pi))
+        if kind == "leg" then
+            p = p * (1 - walk.w) + st * 28 * mv
+        elseif kind == "arm" then
+            p = p - st * 18 * mv
+        elseif kind == "tail" then
+            y = y + math.sin(walk.step or 0) * 12 * mv
+        elseif kind == "wing" then
+            r = r * (1 - 0.7 * walk.w)
+        end
+    end
     local a = act and (act[role] or act[kind])
     if a then
         wgt = wgt or 1
@@ -441,6 +463,10 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
         for _, p in ipairs(self.parts) do if p.hdPart then n = n + 1 end end
         self.hdPartCount = n
     end
+    local walk = nil
+    if st and (st.walk or 0) > 0 then
+        walk = { w = st.walk, step = st.step or 0, mv = math.min(1, (st.speed or 0) / 90) }
+    end
     -- 待机小动作：平静时（没在使劲扇翅飞、没在说话）隔一阵做一个；纯 Lua 计算，不多调引擎
     local actBody, actParts, actW
     if self.hdPartCount > 0 or self.hasHD then
@@ -455,6 +481,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
         local calm = not talking
         if st then
             calm = calm and ((st.idle or 0) > 0.6 or (st.perch or 0) > 0.5) and (st.combat or 0) < 0.2
+                and (st.speed or 0) < 40
         end
         local key
         actBody, actParts, key, actW = self.acts:update(dt or 1 / 60, calm)
@@ -469,7 +496,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
         local d = p.def
         if p.hd then
             if U.valid(p.comp) and self.cfg.HDAnimate ~= false then
-                local h = Body.hdMotion(self.hdTime or 0, wing, headScale, self.cfg, actBody, actW)
+                local h = Body.hdMotion(self.hdTime or 0, wing, headScale, self.cfg, actBody, actW, walk)
                 U.ok(p.comp, "K2_SetRelativeTransform", h, false, {}, true)   -- 每帧 1 次引擎调用
             end
             goto continue
@@ -479,7 +506,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             if U.valid(p.comp) and self.cfg.HDAnimate ~= false then
                 p.slot = p.slot or (pi_ % 2)
                 if self.hdPartCount <= 2 or (self.hdFrame % 2) == p.slot then
-                    local rot = Body.partMotion(p.hdPart, self.hdTime or 0, wing, headScale, self.cfg, actParts, actW)
+                    local rot = Body.partMotion(p.hdPart, self.hdTime or 0, wing, headScale, self.cfg, actParts, actW, walk)
                     U.ok(p.comp, "K2_SetRelativeLocationAndRotation", p.pivot, rot, false, {}, true)
                 end
             end
