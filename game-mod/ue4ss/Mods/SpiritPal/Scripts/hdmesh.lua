@@ -83,6 +83,7 @@ end
 -- Approximate_L1_xxx（近似网格 HLOD）是正的（对调了反而变橙）。HDLitSwapRB：true / false 强制，"auto"（默认）按名字
 function M.swapRB(path, cfg)
     local v = cfg and cfg.HDLitSwapRB
+    if v == nil then v = true end   -- 12-14 实机三种 HLOD 材质对调后都最接近原色，默认对调
     if v == true or v == false then return v end
     local n = lower(path)
     if n:find("approximate", 1, true) then return false end
@@ -144,6 +145,27 @@ function M.micTextures(mic)
     return out
 end
 
+-- 读材质实例自己记着的数值参数：返回 { {name=, value=} }
+function M.micScalars(mic)
+    local out = {}
+    local arr = U.field(mic, "ScalarParameterValues")
+    if arr == nil then return out end
+    local n = 0
+    local okn, num = pcall(function() return arr:GetArrayNum() end)
+    if okn and tonumber(num) then n = tonumber(num) elseif type(arr) == "table" then n = #arr end
+    for i = 1, math.min(n, 40) do
+        local e = U.field(arr, i)
+        local info = e ~= nil and U.field(e, "ParameterInfo") or nil
+        local name = U.str(info and U.field(info, "Name"))
+        if name and name ~= "" then out[#out + 1] = { name = name, value = tonumber(U.field(e, "ParameterValue")) } end
+    end
+    return out
+end
+
+-- 场景材质里“按离地高度 / 地形混色”的开关：12-14 实机落到地上整只变鲜绿（像混进了草地颜色），这些数值清零
+M.BLEND_WORDS = { "rvt", "virtualtexture", "landscape", "terrain", "blend", "ground", "height", "moss", "grass", "snow",
+    "wet", "puddle", "dirt", "dust", "fade", "tint", "foliage", "worldaligned", "world_aligned" }
+
 -- 在游戏已加载的“材质实例”里找能贴底色图的受光照材质：材质实例记着自己用的每张贴图的参数名，
 -- 有一张底色图（T_Xxx_D 之类）挂在某个参数上，说明这个参数真的决定颜色（12-12 的 BasePBR 是按名字猜的，猜错了整只纯白）。
 -- 其它贴图越少越好（法线、ORM 之类会按我们的贴图坐标印出怪纹理）。
@@ -195,7 +217,7 @@ function M.scanMIC()
                     local names = {}
                     for _, t in ipairs(texs) do names[#names + 1] = t.name .. "=" .. (t.texName ~= "" and t.texName or "?") end
                     scored[#scored + 1] = { m = mic, param = param, path = path, base = bpath, score = score,
-                        texs = texs, desc = table.concat(names, " ") }
+                        texs = texs, scalars = M.micScalars(mic), desc = table.concat(names, " ") }
                 end
             end
         end
@@ -207,6 +229,17 @@ end
 
 -- 把材质实例里底色以外的贴图换成中性的（平的法线、黑的自发光）
 local function neutralize(mid, cand)
+    cand.zeroed = cand.zeroed or {}
+    for _, sc in ipairs(cand.scalars or {}) do
+        local n = lower(sc.name)
+        for _, w in ipairs(M.BLEND_WORDS) do
+            if n:find(w, 1, true) then
+                U.ok(mid, "SetScalarParameterValue", FName(sc.name), 0)
+                cand.zeroed[sc.name] = true
+                break
+            end
+        end
+    end
     for _, t in ipairs(cand.texs or {}) do
         if t.name ~= cand.param then
             local n = lower(t.name)
@@ -480,7 +513,8 @@ function M.build(body, skin, world, cfg)
         -- 原色贴图：按选中的材质决定用红蓝对调的还是原样的（M.swapRB），用到时才读
         local function litTex(path)
             if cfg.HDMaterial == "unlit" then return nil end
-            local names = M.swapRB(path, cfg) and { M.rawName(sec.tex, true), M.rawName(sec.tex) } or { M.rawName(sec.tex) }
+            M.lastSwap = M.swapRB(path, cfg)
+            local names = M.lastSwap and { M.rawName(sec.tex, true), M.rawName(sec.tex) } or { M.rawName(sec.tex) }
             for _, nm in ipairs(names) do
                 local f = io.open(skin.dir .. nm, "rb")
                 if f then
@@ -559,6 +593,24 @@ function M.build(body, skin, world, cfg)
         for _, pt in ipairs(parts) do names[#names + 1] = pt.role end
         note = note .. "，单独动的部件：" .. table.concat(names, " ")
     end
+    if usedLit and M.lastSwap ~= nil then note = note .. "，红蓝对调 " .. (M.lastSwap and "是" or "否") end
+    if M.chosen and M.chosen.cand then
+        local zs, all = {}, {}
+        for k in pairs(M.chosen.cand.zeroed or {}) do zs[#zs + 1] = k end
+        for _, sc in ipairs(M.chosen.cand.scalars or {}) do all[#all + 1] = sc.name .. "=" .. tostring(sc.value) end
+        note = note .. "，材质数值参数 " .. (#all > 0 and table.concat(all, " ") or "无") .. "，清零 " .. (#zs > 0 and table.concat(zs, " ") or "无")
+    end
+    -- 模型最低点（脚底）在中心下方多少厘米：落地走路用它算站多高（12-14 实机：按 21cm 猜，整只陷在地下）
+    local minZ = nil
+    for _, sec in ipairs(mesh.sections) do
+        local pz = sec.pivot and sec.pivot.Z or 0
+        for _, v in ipairs(sec.verts) do
+            local z = v.Z + pz
+            if minZ == nil or z < minZ then minZ = z end
+        end
+    end
+    M.lastMinZ = minZ
+    if minZ then note = note .. string.format("，脚底在中心下方 %.0f 厘米", -minZ) end
     if cfg.HDCastShadow ~= false then note = note .. "，投影子" end
     if paramNote then note = note .. "。材质原来的" .. paramNote end
     M.lastLit = usedLit

@@ -88,6 +88,8 @@ MICS = {
       { tp("Tex_A", "T_Barrel_D"), tp("NormalMap", "T_Barrel_N"), tp("ORM", "T_Barrel_ORM") }, "Tex_A"),   -- 贴图多：排后面
   mic("/Game/Props/MI_Box.MI_Box", M_PROP, { tp("BaseColorMap", "T_Box_BC"), tp("Normal", "T_Box_N") }, "BaseColorMap"),
 }
+MICS[#MICS].ScalarParameterValues = tarray({ { ParameterInfo = { Name = fname("RVT_Blend") }, ParameterValue = 1 },
+  { ParameterInfo = { Name = fname("Roughness") }, ParameterValue = 0.5 } })
 FindAllOf = function(cls) if cls == "MaterialInstanceConstant" then return MICS end if cls == "Material" then return {} end end
 FLAT = obj("FlatNormal")
 local loaded = { ["/Engine/EngineMaterials/FlatNormal.FlatNormal"] = FLAT,
@@ -153,7 +155,10 @@ def test_build_lit_uses_raw_and_shadow():
     note, lit, texfiles, sets, shadow, tried = run_build("{}", d)
     print("受光照：", note, "|", texfiles, "|", sets)
     assert lit is True and "MI_Box" in note and "（受光照）" in note, note
-    assert "BaseColorMap=box_0_raw.png" in sets, "受光照材质用原色贴图，不用烘过的（MI_Box 不是 Flatten，不对调红蓝）"
+    assert "BaseColorMap=box_0_rawbgr.png" in sets, "受光照材质用原色贴图（默认红蓝对调的那份，12-14 实机），不用烘过的"
+    assert "红蓝对调 是" in note, note
+    assert "脚底在中心下方 21 厘米" in note, "落地走路按模型真实的最低点算站多高"
+    assert "清零 RVT_Blend" in note and "Roughness" not in note.split("清零")[1], "地形混色这类数值清零，别的不动"
     assert "Normal=FlatNormal" in sets, "原材质的法线图换成平的，免得印出箱子的花纹"
     assert shadow == "true" and "投影子" in note
 

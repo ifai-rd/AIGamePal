@@ -28,7 +28,7 @@ return {
     GroundLandStep = 50,        -- 它脚下的地面和你脚底高差小于这个才落地
     GroundMaxStep = 90,         -- 已经在地上时，高差超过这个才起飞（两个数分开，台阶上不会一会落一会飞）
     GroundCatchUp = 450,        -- 离你太远就先飞过来再落地
-    GroundFootOffset = 21,      -- 模型中心到脚底的距离（厘米，导入时默认模型高 42 厘米；脚陷进地里就调大，悬空就调小）
+    -- GroundFootOffset = 21,   -- 模型中心到脚底的距离（厘米）。默认按模型真实的最低点自动算；脚陷进地里就填大一点，悬空填小一点
     GroundStride = 22,          -- 步长（厘米，越小迈得越碎）
     GroundBounce = 2.5,         -- 走路一颠一颠的高度
     GroundWaddle = 6,           -- 走路左右晃的角度
@@ -150,9 +150,9 @@ return {
                                 -- unlit＝强制不受光照（明暗是导入时烘进贴图的）；也可以填材质路径，配合 HDMaterialParam
     HDMaterialSkip = 0,         -- auto 找到的候选材质跳过前几个（实机上第一个效果不好时，改成 1、2 试下一个）
     HDGuessParams = false,      -- 按常见参数名猜游戏母材质（12-12 实机猜中 BasePBR 却整只纯白，默认不猜）
-    HDLitSwapRB = "auto",       -- 受光照材质要不要用红蓝对调的原色贴图：auto＝按材质名（实机 FlattenMaterial 要对调、Approximate 不用）；
-                                -- 颜色发橙就试 true 或 false 强制
-    HDBoundsScale = 3,          -- 高清模型的包围盒放大几倍（12-14 实机：落在地上时看不见，疑似被引擎按包围盒剔除了）
+    HDLitSwapRB = true,         -- 受光照材质用红蓝对调的原色贴图（12-14 实机三种 HLOD 材质都是对调后最接近原色）；
+                                -- 颜色不对就试 false 或 "auto"（按材质名猜）。日志“红蓝对调 是/否”
+    HDBoundsScale = 1,          -- 高清模型的包围盒放大几倍（12-14 实机：落地看不见原来是陷进地里，不是被剔除，保持 1）
     HDCastShadow = true,        -- 高清模型投影子（和场景在同一个世界里的关键）
     HDLightScaleLit = 0,        -- 用上受光照材质时自带点光的倍数（0＝不要，交给场景的光）
     -- 颜色（0~1）。陪伴程序换角色时会通过指令覆盖。
