@@ -65,6 +65,13 @@ def _bare(text: str) -> str:
     return STRAY_TAG_RE.sub("", TAG_RE.sub("", text or "")).strip()
 
 
+def _too_short(text: str) -> bool:
+    """事件台词只剩两三个字、还没有句末标点（实机出现过只念“挑战”）：当成没说完，重来。
+    “稳住！”这种打架时的短喊有感叹号，照样放行。"""
+    t = (text or "").strip()
+    return len(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", t)) < 4 and not re.search(r"[。！？!?~～…]$", t)
+
+
 def _hp_words(r: float) -> str:
     """Boss 剩的血用话说，不给数字（小模型会把 0.08 说成“八层血”“残 8%”）。"""
     return "只剩一丝血" if r < 0.15 else "还剩不到一半血" if r < 0.5 else "还剩一大半血"
@@ -1757,6 +1764,8 @@ class Brain:
             bad = bad_numbers(plain, ok)
             recent = list(self.recent) + list(extra_recent or [])
             why = f"说了资料里没有的数字 {bad[0]}" if bad else (wrong_mood(*mood, plain) if mood else "") or is_repeat(plain, recent)
+            if not why and _too_short(plain):
+                why = "太短了，像没说完"   # 实机 12-15：站着不动时她只说了“挑战”两个字
             if why.startswith("开头") and exact_only:
                 why = ""
             if not why:
