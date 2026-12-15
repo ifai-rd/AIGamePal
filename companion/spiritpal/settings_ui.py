@@ -30,6 +30,7 @@ from .config import APP_DIR
 from .tts import kokoro_voices
 from .settings_store import GAME_DEFAULTS, PERSONA_DIR, SettingsStore
 from . import skins as skinlib
+from .llm import REMOTE_PRESETS, is_remote
 
 # ---------------------------------------------------------------- 配色
 INK = "#0b0b0d"
@@ -1616,8 +1617,13 @@ class SettingsWindow(QWidget):
 
     # ---------------------------------------------------------- 灵智
     def _page_mind(self):
-        pg = Page("灵智", "Mind", "她用哪个本地大模型思考，以及有多爱说话。")
+        pg = Page("灵智", "Mind", "她用哪个大模型思考（本机或远程接口），以及有多爱说话。")
         c = Card("大模型", "model")
+        self.seg_where = Segmented([("local", "本机（Ollama）"), ("remote", "远程 AI 接口")], "local")
+        self.seg_where.changed.connect(lambda _: (self._dirty(), self._mind_vis()))
+        c.lay.addWidget(row("用哪里的模型", self.seg_where,
+                            "本机：不联网、不花钱，但要占显卡。远程：不占显卡、电脑配置低也能用，要联网，按用量付费（陪聊一晚通常几分钱）。"))
+
         mr = QHBoxLayout()
         self.cb_model = NoWheelCombo()
         self.cb_model.setEditable(True)
@@ -1629,10 +1635,54 @@ class SettingsWindow(QWidget):
         mr.addWidget(ref)
         mw = QWidget()
         mw.setLayout(mr)
-        c.lay.addWidget(row("模型", mw, "列表来自本机 Ollama。12GB 显卡边玩边聊：qwen3.5:4b 最稳；开了 DLSS 可以用 qwen3.5:9b，人设效果更好。"))
+        self.row_local = row("模型", mw, "列表来自本机 Ollama。12GB 显卡边玩边聊：qwen3.5:4b 最稳；开了 DLSS 可以用 qwen3.5:9b，人设效果更好。")
+        c.lay.addWidget(self.row_local)
+
+        # ---- 远程
+        self.cb_svc = NoWheelCombo()
+        for k, p in REMOTE_PRESETS.items():
+            self.cb_svc.addItem(p["label"], k)
+        self.cb_svc.currentIndexChanged.connect(lambda _: self._svc_changed())
+        self.row_svc = row("服务商", self.cb_svc, "DeepSeek 便宜、中文好；“其他”可以填硅基流动、OpenRouter、Kimi、智谱等任何 OpenAI 兼容接口")
+        c.lay.addWidget(self.row_svc)
+        self.f_url = QLineEdit()
+        self.f_url.textEdited.connect(lambda _: self._dirty())
+        self.row_url = row("接口地址", self.f_url, "留空 = 用服务商默认地址；选“其他”时填服务商文档里的 base_url（一般以 /v1 结尾）")
+        c.lay.addWidget(self.row_url)
+        kr = QHBoxLayout()
+        self.f_key = QLineEdit()
+        self.f_key.setEchoMode(QLineEdit.Password)
+        self.f_key.setPlaceholderText("sk-…")
+        self.f_key.textEdited.connect(lambda _: self._dirty())
+        kr.addWidget(self.f_key, 1)
+        self.btn_eye = QPushButton("显示")
+        self.btn_eye.clicked.connect(self._toggle_key)
+        kr.addWidget(self.btn_eye)
+        kw = QWidget()
+        kw.setLayout(kr)
+        self.row_key = row("API Key", kw, " ")
+        self.lbl_keyurl = [l for l in self.row_key.findChildren(QLabel) if l.property("role") == "hint"][0]
+        self.lbl_keyurl.setOpenExternalLinks(True)
+        c.lay.addWidget(self.row_key)
+        rr = QHBoxLayout()
+        self.cb_rmodel = NoWheelCombo()
+        self.cb_rmodel.setEditable(True)
+        self.cb_rmodel.setMinimumWidth(260)
+        self.cb_rmodel.currentTextChanged.connect(lambda _: self._dirty_if_user())
+        rr.addWidget(self.cb_rmodel, 1)
+        rref = QPushButton("刷新列表")
+        rref.clicked.connect(lambda: self._load_remote_models(loud=True))
+        rr.addWidget(rref)
+        self.btn_test = QPushButton("测试连接")
+        self.btn_test.clicked.connect(self._test_remote)
+        rr.addWidget(self.btn_test)
+        rw = QWidget()
+        rw.setLayout(rr)
+        self.row_rmodel = row("模型", rw, "注意：用远程接口时，你说的话、游戏状态和“看一眼”的截图会发给这家服务商；API Key 只存在你电脑上的 config.local.toml 里。")
+        c.lay.addWidget(self.row_rmodel)
         self.t_nogpu = Toggle(False)
-        self.t_nogpu.toggled.connect(lambda on: (self._dirty_if_user(), mw.setEnabled(not on)))
-        c.lay.addWidget(row("省显卡模式", self.t_nogpu, "打开后完全不用大模型：死了、喝药、遇到 Boss 时念写好的台词，零延迟、不占显卡；代价是不能聊天、不会查攻略"))
+        self.t_nogpu.toggled.connect(lambda on: (self._dirty_if_user(), self._mind_vis()))
+        c.lay.addWidget(row("省显卡模式", self.t_nogpu, "打开后完全不用大模型（本机和远程都不用）：死了、喝药、遇到 Boss 时念写好的台词，零延迟、不占显卡；代价是不能聊天、不会查攻略"))
         pg.add(c)
 
         c2 = Card("性子", "temper")
@@ -1680,7 +1730,7 @@ class SettingsWindow(QWidget):
         c2.lay.addWidget(row("语速", self.seg_qspeed, "在角色自己的语速上再调快或调慢"))
         self.t_web = Toggle(True)
         self.t_web.toggled.connect(lambda _: self._dirty_if_user())
-        c2.lay.addWidget(row("联网查攻略", self.t_web, "只把搜索关键词发给搜索引擎，AI 仍在本地运行"))
+        c2.lay.addWidget(row("联网查攻略", self.t_web, "只把搜索关键词发给搜索引擎"))
         pg.add(c2)
 
         c3 = Card("提醒与吐槽", "remind")
@@ -1718,6 +1768,107 @@ class SettingsWindow(QWidget):
         self._loading = False
         if not names and loud:
             self._set_status("连不上 Ollama，模型列表没刷新（可以直接手动输入模型名）", warn=True)
+
+    # ---- 远程 AI 接口
+    def _svc_key(self) -> str:
+        return self.cb_svc.currentData() or "deepseek"
+
+    def _mind_vis(self):
+        remote = self.seg_where.value() == "remote"
+        off = hasattr(self, "t_nogpu") and self.t_nogpu.isChecked()   # 省显卡模式：模型设置都用不上
+        for w in (self.seg_where, self.row_local, self.row_svc, self.row_url, self.row_key, self.row_rmodel):
+            w.setEnabled(not off)
+        self.row_local.setVisible(not remote)
+        for w in (self.row_svc, self.row_url, self.row_key, self.row_rmodel):
+            w.setVisible(remote)
+        if remote:
+            p = REMOTE_PRESETS[self._svc_key()]
+            self.f_url.setPlaceholderText(p["base_url"] or "https://…/v1")
+            env = p["key_env"]
+            link = f"<a href='{p['key_url']}' style='color:{GOLD}'>去申请 Key</a>　" if p["key_url"] else ""
+            self.lbl_keyurl.setText(f"{link}也可以不填这里，改设系统环境变量 {env}")
+
+    def _svc_changed(self):
+        if getattr(self, "_loading", False):
+            return
+        p = REMOTE_PRESETS[self._svc_key()]
+        self._loading = True
+        self.f_url.clear()   # 换服务商：地址回到默认
+        self.cb_rmodel.clear()
+        self.cb_rmodel.addItems(p["models"] or [""])
+        self.cb_rmodel.setCurrentText(p["model"])
+        self._loading = False
+        self._mind_vis()
+        self._dirty()
+
+    def _toggle_key(self):
+        show = self.f_key.echoMode() == QLineEdit.Password
+        self.f_key.setEchoMode(QLineEdit.Normal if show else QLineEdit.Password)
+        self.btn_eye.setText("隐藏" if show else "显示")
+
+    def _remote_cfg(self) -> dict:
+        cfg = dict(self.store.get("llm", {}) or {})
+        cfg.update(provider=self._svc_key(), remote_base_url=self.f_url.text().strip(),
+                   remote_model=self.cb_rmodel.currentText().strip(), api_key=self.f_key.text().strip())
+        return cfg
+
+    def _load_remote_models(self, loud=False):
+        from .llm import resolve
+
+        r = resolve(self._remote_cfg())
+        cur = self.cb_rmodel.currentText()
+
+        def work():
+            names, err = [], None
+            try:
+                import httpx
+                h = {"Authorization": f"Bearer {r['api_key']}"} if r["api_key"] else {}
+                resp = httpx.get(f"{r['base']}/models", headers=h, timeout=8)
+                resp.raise_for_status()
+                names = sorted(m.get("id", "") for m in resp.json().get("data", []) if m.get("id"))
+            except Exception as e:  # noqa: BLE001
+                err = e.__class__.__name__
+            QTimer.singleShot(0, self, lambda: self._remote_models_done(names, cur, loud, err))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _remote_models_done(self, names, cur, loud, err):
+        if names:
+            self._loading = True
+            self.cb_rmodel.clear()
+            self.cb_rmodel.addItems(names)
+            self.cb_rmodel.setCurrentText(cur)
+            self._loading = False
+        if loud:
+            if names:
+                self._set_status(f"拿到 {len(names)} 个模型")
+            else:
+                self._set_status(f"模型列表没拿到（{err or '服务商没提供列表'}），可以直接手动输入模型名", warn=True)
+
+    def _test_remote(self):
+        from .llm import LLM
+
+        cfg = self._remote_cfg()
+        self.btn_test.setEnabled(False)
+        self.btn_test.setText("测试中…")
+
+        def work():
+            llm = LLM(cfg)
+            msg = llm.check()
+            if not msg:
+                try:
+                    reply = llm.complete([{"role": "user", "content": "用一句话打个招呼"}], max_tokens=30).strip()
+                    msg = f"连上了 ✓ {llm.describe()}：{reply[:30]}"
+                except Exception as e:  # noqa: BLE001
+                    msg = f"连上了，但对话失败：{e}"
+            QTimer.singleShot(0, self, lambda: self._test_done(msg))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _test_done(self, msg):
+        self.btn_test.setEnabled(True)
+        self.btn_test.setText("测试连接")
+        self._set_status(msg, warn="✓" not in msg)
 
     # ---------------------------------------------------------- 战斗与跟随
     def _page_combat(self):
@@ -1899,6 +2050,19 @@ class SettingsWindow(QWidget):
         self.cb_model.clear()
         self.cb_model.addItem(st.get("llm.model", "qwen3.5:4b"))
         self.cb_model.setCurrentText(st.get("llm.model", "qwen3.5:4b"))
+        prov = str(st.get("llm.provider", "ollama") or "ollama")
+        if not is_remote(prov):
+            self._local_provider = prov   # 切回本机时还原（ollama 或本机 openai 兼容服务）
+        self.seg_where.set_value("remote" if is_remote(prov) else "local")
+        svc = prov if prov in REMOTE_PRESETS else "deepseek"
+        self.cb_svc.setCurrentIndex(max(0, self.cb_svc.findData(svc)))
+        p = REMOTE_PRESETS[svc]
+        self.f_url.setText(st.get("llm.remote_base_url", "") or "")
+        self.f_key.setText(st.get("llm.api_key", "") or "")
+        self.cb_rmodel.clear()
+        self.cb_rmodel.addItems(p["models"] or [""])
+        self.cb_rmodel.setCurrentText(st.get("llm.remote_model", "") or p["model"])
+        self._mind_vis()
         self.t_banter.setChecked(bool(st.get("banter.enabled", True)))
         self.s_chat.set_value(st.get("banter.chattiness", 0.8))
         self.s_gap.set_value(st.get("banter.min_gap_seconds", 12))
@@ -1960,6 +2124,13 @@ class SettingsWindow(QWidget):
         st = self.store
         st.set("persona.name", self.pkey)
         st.set("llm.model", self.cb_model.currentText().strip())
+        if self.seg_where.value() == "remote":
+            st.set("llm.provider", self._svc_key())
+        else:
+            st.set("llm.provider", getattr(self, "_local_provider", "ollama"))
+        st.set("llm.remote_base_url", self.f_url.text().strip())
+        st.set("llm.remote_model", self.cb_rmodel.currentText().strip())
+        st.set("llm.api_key", self.f_key.text().strip())
         st.set("tts.engine", self.seg_tts.value())
         st.set("tts.volume", round(self.s_vol.value(), 2))
         st.set("banter.enabled", self.t_banter.isChecked())

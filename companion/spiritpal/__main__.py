@@ -1,7 +1,7 @@
 """SpiritPal 零伴 · 桌面陪伴程序入口。
 
 python -m spiritpal            正常启动（悬浮立绘 + 托盘 + 按键说话）
-python -m spiritpal --check    检查环境（Ollama、模型、麦克风、游戏目录）
+python -m spiritpal --check    检查环境（大模型、麦克风、游戏目录）
 python -m spiritpal --voices   试听 Kokoro 中文女声，挑一个喜欢的
 python -m spiritpal --console  不开界面，在命令行里打字聊天（调试用）
 python -m spiritpal --preview-skin 形象 输出.png   画形象三视图（做形象时自查）
@@ -55,8 +55,9 @@ def cmd_check(cfg, persona):
     if not cfg["llm"].get("enabled", True):
         print("[✓] 省显卡模式：不用大模型，念写好的台词")
     else:
-        err = LLM(cfg["llm"]).check()
-        print("[✓] 本地大模型可用" if not err else f"[✗] {err}")
+        llm = LLM(cfg["llm"])
+        err = llm.check()
+        print(f"[✓] 大模型可用：{llm.describe()}" if not err else f"[✗] {err}")
         ok &= not err
     try:
         import sounddevice as sd
@@ -157,7 +158,7 @@ class App:
             self.brain.settings_now = getattr(self, "settings_now", None)
             if self.cfg["banter"].get("report_card", True):
                 self.brain.on_recap = self.make_report
-            if llm_on and not err:
+            if llm_on and not err and not llm.remote:   # 远程接口不用预热（还白花一次调用）
                 if ui: ui.status("预热大模型…")
                 try:
                     llm.complete([{"role": "user", "content": "你好"}], max_tokens=1)

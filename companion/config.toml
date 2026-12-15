@@ -72,7 +72,12 @@ input_device = ""
 [llm]
 # false = 省显卡模式：完全不用大模型，事件来了念写好的台词（零延迟、不占显卡，但不能聊天）
 enabled = true
-# ollama（默认）或 openai（兼容 OpenAI 接口的本地服务：LM Studio、llama.cpp server、vLLM 等）
+# 本机：ollama（默认）或 openai（兼容 OpenAI 接口的本地服务：LM Studio、llama.cpp server、vLLM 等）
+# 远程（不用跑本地模型、不占显卡，要联网、按用量付费）：
+#   deepseek  = DeepSeek 官方接口
+#   dashscope = 阿里云百炼（通义千问）
+#   custom    = 其他 OpenAI 兼容接口（硅基流动、OpenRouter、Kimi、智谱等，在 remote_base_url 填地址）
+# 用远程时，你说的话、游戏状态、“看一眼”的截图会发给对应服务商。设置页 → 灵智 里可以直接切换。
 provider = "ollama"
 base_url = "http://127.0.0.1:11434"
 # 本机 Ollama 没开时自动拉起（电脑重启后 Ollama 没自启也能用）。launch 留空 = 自动找默认安装位置
@@ -91,8 +96,11 @@ vram_min_mb = 600
 temperature = 0.85
 # 对推理模型关闭思考，回答更快
 think = false
-# openai 兼容服务需要的话填
+# API Key：远程接口必填（也可以不写在这里，改设环境变量 DEEPSEEK_API_KEY / DASHSCOPE_API_KEY / SPIRITPAL_API_KEY）
 api_key = ""
+# 远程接口的地址和模型，留空 = 用服务商的默认值（DeepSeek：deepseek-v4-flash；百炼：qwen-plus）
+remote_base_url = ""
+remote_model = ""
 max_history_turns = 12
 
 [tts]
