@@ -62,7 +62,7 @@ def test_export_and_build():
     out = tmp / "skins"
     st = skins.export_hd(glb, out, "parts")
     assert sorted(st["parts"]) == ["arm_l", "arm_r", "head", "wing_r"], st
-    assert len([f for f in st["files"] if f.endswith(".png") and "_raw" not in f]) == 1, "共用的贴图只存一份"
+    assert len([f for f in st["files"] if f.endswith(".png") and "_raw" not in f and "_lit" not in f]) == 1, "共用的贴图只存一份"
     raw = (out / "parts.spm").read_bytes()
     assert raw[:4] == b"SPM2"
     L = new_lua()

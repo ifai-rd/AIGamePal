@@ -16,6 +16,12 @@
    以及小动作 stretch 伸懒腰、look 东张西望、spin 转圈、hop 蹦、wag 甩尾、wave 挥手、scratch 挠头、doze 打瞌睡。
    没有对应部位的动作照样导出（比如没有尾巴，甩尾就只有身子晃）。
 5. 导出 .fbx：一个骨骼模型 + 每个动作一段（虚幻导入时每段变成一个动作资源）。贴图一起打进去。
+--turn / --unlift：先改“定型姿势”再绑骨头（12-15 站长：大肥鱼一直拎着裙角、尾巴翘向一边，飞起来不合理）。
+    --turn 部位:轴:角度    绕那块的原点（关节）转，轴是 X/Y/Z（Blender 坐标，面朝 -Y），可写多次；
+                          比如 arm.L:Y:85 把举着的左手放下，tail:Z:62 把尾巴转到身后。
+    --unlift 方向,下压,收拢[,腰高]   把裙子朝某个方向（-x/+x/-y/+y）被拎起的那片压回去：
+                          越靠那个方向、越靠下摆，往下压“下压×身高”、往里收“收拢”比例；腰高（身高比例，默认 0.66）以上不动。
+    大肥鱼的飞行姿势：--turn arm.L:Y:85 --turn arm.R:Y:-28 --turn tail:Z:62 --turn tail:X:-10 --unlift -x,0.125,0.4
 --preview：每个动作截四帧，并拼成一张总图 _sheet.png，方便先看效果再进虚幻（--preview-size 改单帧大小，默认 512）。
 """
 import math
@@ -36,6 +42,8 @@ SRC, OUT = argv[0], argv[1]
 HEIGHT_CM = 42.0
 PREVIEW = None
 PREVIEW_SIZE = 512
+TURNS = []      # --turn 部位:轴:角度，比如 arm.L:Y:85（绕那块的原点转，改“定型姿势”）
+UNLIFTS = []    # --unlift 方向,下压,收拢[,腰高]，比如 -x,0.125,0.4（把被手拎起的裙角压回去）
 i = 2
 while i < len(argv):
     if argv[i] == "--height":
@@ -46,6 +54,12 @@ while i < len(argv):
         i += 2
     elif argv[i] == "--preview-size":
         PREVIEW_SIZE = int(argv[i + 1])
+        i += 2
+    elif argv[i] == "--turn":
+        TURNS.append(argv[i + 1])
+        i += 2
+    elif argv[i] == "--unlift":
+        UNLIFTS.append(argv[i + 1])
         i += 2
     else:
         raise SystemExit("不认识的参数：" + argv[i])
@@ -117,8 +131,94 @@ bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
 bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
 
+# ---------------- 改定型姿势（--turn / --unlift）
 def world_verts(o):
     return [v.co.copy() for v in o.data.vertices]
+
+
+def turn_part(spec):
+    try:
+        name, axis, deg = spec.rsplit(":", 2)
+        deg = float(deg)
+    except ValueError:
+        raise SystemExit("--turn 要写成 部位:轴:角度，比如 arm.L:Y:85")
+    axis = axis.upper()
+    if axis not in ("X", "Y", "Z"):
+        raise SystemExit("--turn 的轴只能是 X / Y / Z：" + spec)
+    hits = [m for m in meshes if m.name.lower() == name.lower()]
+    if not hits:
+        raise SystemExit("--turn 找不到部位 %s（有：%s）" % (name, "、".join(m.name for m in meshes)))
+    for m in hits:
+        piv = origins[m.name]
+        T = Matrix.Translation(piv) @ Matrix.Rotation(math.radians(deg), 4, axis) @ Matrix.Translation(-piv)
+        m.data.transform(T)
+        m.data.update()
+    print("定型姿势：%s 绕 %s 轴转 %g 度" % (name, axis, deg))
+
+
+def unlift(spec):
+    bits = spec.split(",")
+    try:
+        side, drop, squeeze = bits[0].strip().lower(), float(bits[1]), float(bits[2])
+        waist_k = float(bits[3]) if len(bits) > 3 else 0.66
+    except (IndexError, ValueError):
+        raise SystemExit("--unlift 要写成 方向,下压,收拢[,腰高]，比如 -x,0.125,0.4")
+    dirs = {"-x": (-1, 0), "+x": (1, 0), "x": (1, 0), "-y": (0, -1), "+y": (0, 1), "y": (0, 1)}
+    if side not in dirs:
+        raise SystemExit("--unlift 方向只能是 -x/+x/-y/+y：" + spec)
+    dx, dy = dirs[side]
+    vs = [v for m in meshes for v in world_verts(m)]
+    zlo = min(v.z for v in vs)
+    hgt = max(v.z for v in vs) - zlo
+    feet = [v for v in vs if v.z < zlo + 0.05 * hgt] or vs     # 中轴：脚底那一圈的中心（不受裙子歪的影响）
+    cx = sum(v.x for v in feet) / len(feet)
+    cy = sum(v.y for v in feet) / len(feet)
+    waist = zlo + waist_k * hgt
+    # 那个方向上裙摆最低处有多高（只看离中轴够远的点，不算腿）
+    hem = None
+    for m in meshes:
+        if part_role(m.name, 0):
+            continue
+        for v in m.data.vertices:
+            p = v.co
+            r = math.hypot(p.x - cx, p.y - cy)
+            if r > 0.08 * hgt and p.z < waist and ((p.x - cx) * dx + (p.y - cy) * dy) > 0.97 * r:
+                hem = p.z if hem is None else min(hem, p.z)
+    if hem is None or waist - hem < 1e-6:
+        print("裙角：%s 方向没找到要压的裙子，跳过" % side)
+        return
+    n = 0
+    for m in meshes:
+        if part_role(m.name, 0):        # 只动身子（裙子在身子里）；手、头、尾巴各自另转
+            continue
+        for v in m.data.vertices:
+            p = v.co
+            if p.z >= waist:
+                continue
+            ox, oy = p.x - cx, p.y - cy
+            r = math.hypot(ox, oy)
+            if r < 0.08 * hgt:
+                continue
+            w = max(0.0, (ox * dx + oy * dy) / r) ** 1.5      # 越靠那个方向越多
+            kz = min(1.0, (waist - p.z) / (waist - hem))         # 越靠下摆越多
+            kz *= min(1.0, max(0.0, (p.z - zlo - 0.10 * hgt) / (0.06 * hgt)))   # 脚和鞋（身高 10% 以下）不动
+            kk = w * kz
+            if kk <= 0:
+                continue
+            s = 1 - squeeze * kk
+            # 拎起的方向上收拢多些，侧面少收一点
+            sx = s if dx else 1 - 0.25 * squeeze * kk
+            sy = s if dy else 1 - 0.25 * squeeze * kk
+            v.co = Vector((cx + ox * sx, cy + oy * sy, p.z - drop * hgt * kk))
+            n += 1
+        m.data.update()
+    print("裙角：%s 方向压回 %d 个点（下摆原来高 %.2f，腰 %.2f）" % (side, n, hem - zlo, waist - zlo))
+
+
+for spec in TURNS:
+    turn_part(spec)
+for spec in UNLIFTS:
+    unlift(spec)
 
 
 allv = [v for m in meshes for v in world_verts(m)]
@@ -223,6 +323,16 @@ if len(parts) > 1:
     bpy.ops.object.join()
 pet = bpy.context.view_layer.objects.active
 pet.name = "Pet"
+# 检查贴图坐标：合并时各块的 UV 层名字不一样，会多出几层、有的块落在 (0,0) 上，游戏里整只变成一个颜色
+uvl = pet.data.uv_layers
+if len(uvl):
+    uv0 = uvl[0].data
+    n = len(uv0)
+    zero = sum(1 for d in uv0 if abs(d.uv.x) < 1e-6 and abs(d.uv.y) < 1e-6)
+    uniq = len({(round(d.uv.x, 4), round(d.uv.y, 4)) for d in uv0})
+    print(f"贴图坐标：{len(uvl)} 层（{', '.join(l.name for l in uvl)}），第一层 {n} 个点，落在 (0,0) 的 {zero} 个，不同坐标 {uniq} 个")
+else:
+    print("贴图坐标：没有！游戏里贴图会是一个颜色")
 pet.data.name = "Pet"
 mod = pet.modifiers.new("Armature", "ARMATURE")
 mod.object = rig

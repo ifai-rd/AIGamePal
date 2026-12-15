@@ -20,9 +20,7 @@ M.LIT = {
     { "/Paper2D/DefaultLitSpriteMaterial.DefaultLitSpriteMaterial", "SpriteTexture" },
 }
 M.UNLIT = {
-    -- 不透明版排第一（3D 界面组件自带，游戏用了界面就一定有）：会写深度和运动矢量，动起来不拖影、不发虚
-    -- （12-14 实机：原来那个半透明的在浮动、做小动作时糊成一片）
-    { "/Engine/EngineMaterials/Widget3DPassThrough_Opaque.Widget3DPassThrough_Opaque", "SlateUI" },
+    -- 不要用 Widget3DPassThrough_Opaque：12-14 实机试过，贴图不显示，整只纯黑剪影
     { "/Engine/EngineMaterials/Widget3DPassThrough.Widget3DPassThrough", "SlateUI" },
     { "/Paper2D/MaskedUnlitSpriteMaterial.MaskedUnlitSpriteMaterial", "SpriteTexture" },
 }
@@ -165,6 +163,33 @@ function M.micScalars(mic)
     return out
 end
 
+-- 读材质实例记着的颜色参数（连同父材质实例往上找 3 层）：返回 { {name=, value={R,G,B,A}} }
+function M.micVectors(mic)
+    local out, seen = {}, {}
+    local m, up = mic, 0
+    while U.valid(m) and up <= 3 do
+        local arr = U.field(m, "VectorParameterValues")
+        if arr ~= nil then
+            local n = 0
+            local okn, num = pcall(function() return arr:GetArrayNum() end)
+            if okn and tonumber(num) then n = tonumber(num) elseif type(arr) == "table" then n = #arr end
+            for i = 1, math.min(n, 24) do
+                local e = U.field(arr, i)
+                local info = e ~= nil and U.field(e, "ParameterInfo") or nil
+                local name = U.str(info and U.field(info, "Name"))
+                if name and name ~= "" and not seen[name] then
+                    seen[name] = true
+                    local v = U.field(e, "ParameterValue")
+                    local function c(k) return tonumber(v and U.field(v, k)) or 0 end
+                    out[#out + 1] = { name = name, value = { c("R"), c("G"), c("B"), c("A") } }
+                end
+            end
+        end
+        m, up = U.field(m, "Parent"), up + 1
+    end
+    return out
+end
+
 -- 场景材质里“按离地高度 / 地形混色”的开关：12-14 实机落到地上整只变鲜绿（像混进了草地颜色），这些数值清零
 M.BLEND_WORDS = { "rvt", "virtualtexture", "landscape", "terrain", "blend", "ground", "height", "moss", "grass", "snow",
     "wet", "puddle", "dirt", "dust", "fade", "tint", "foliage", "worldaligned", "world_aligned" }
@@ -261,7 +286,7 @@ local function neutralize(mid, cand)
                 for _, w in ipairs(rule.words) do if n:find(w, 1, true) then hit = true end end
                 if hit then
                     local nt = U.load(rule.tex)
-                    if nt then U.ok(mid, "SetTextureParameterValue", FName(t.name), nt) end
+                    if nt then M.setTexAll(mid, t.name, nt) end
                     break
                 end
             end
@@ -270,11 +295,18 @@ local function neutralize(mid, cand)
 end
 
 -- 试着把贴图挂到某个材质的某个参数上：成功返回动态材质
+-- 12-15 实机：游戏角色材质的贴图参数挂在“材质图层 0”上（Association 0 = LayerParameter，Index 0），
+-- 只按名字设（全局参数）游戏不读。全局、图层 0 两种都设一遍。
+function M.setTexAll(mid, name, tex)
+    U.ok(mid, "SetTextureParameterValue", FName(name), tex)
+    U.ok(mid, "SetTextureParameterValueByInfo", { Name = FName(name), Association = 0, Index = 0 }, tex)
+end
+
 local function tryParent(comp, index, parent, params, tex)
     local mid = U.call(comp, "CreateDynamicMaterialInstance", index, parent, FName("None"))
     if not U.valid(mid) then return nil end
     for _, p in ipairs(params) do
-        U.ok(mid, "SetTextureParameterValue", FName(p), tex)
+        M.setTexAll(mid, p, tex)
         local got = U.call(mid, "K2_GetTextureParameterValue", FName(p))
         if U.valid(got) and (U.addr(got) == nil or U.addr(got) == U.addr(tex)) then return mid, p end
     end
@@ -370,6 +402,334 @@ M.PROBE_SCALAR = { "Roughness", "RoughnessMult", "RoughnessScale", "Metallic", "
     "Emissive", "Opacity", "NormalIntensity", "NormalStrength", "AO", "AOIntensity", "Tint", "Desaturation", "Fresnel",
     "RimIntensity", "SubsurfaceIntensity" }
 M.PROBE_VECTOR = { "BaseColorTint", "Tint", "Color", "BaseColor", "Emissive", "EmissiveColor", "RimColor", "FresnelColor" }
+
+-- 骨骼模型能用的受光照材质：借玩家角色身上的材质实例（12-14 实机：Widget3DPassThrough 贴到骨骼模型上不显示，
+-- 整只灰白，因为它没开“用于骨骼模型”；角色自己的材质一定开了，而且就是游戏角色的光照和质感）。
+-- 找底色参数（材质实例记着的贴图参数里像底色图的那个），换成我们的贴图；法线、自发光换成中性的。
+-- 12-15 实机：主角身上只有 Cloth_01~04，这些衣服材质把底色图按固定方式平铺（改 ColorTiling 也没用），贴出来是碎斑块。
+-- 所以也去场景里别的角色（NPC、敌人）身上找：脸、皮肤、身体这类材质一般按模型自己的贴图坐标采样，不平铺。
+M.CHAR_SKIP = { "hair", "eye", "teeth", "brow", "lash", "fx", "glow", "trans", "aigamepal", "widget", "decal", "outline" }
+M.CHAR_PREFER = { "face", "skin", "body", "head", "torso", "arm", "leg", "hand" }
+M.CHAR_AVOID = { "cloth", "fabric", "tile", "detail" }
+
+function M.charCandidates(player, match, source)
+    match = (match and match ~= "") and lower(match) or nil
+    local out, seen = {}, {}
+    local diag = { comps = 0, mats = {} }
+    M.charDiag = diag
+    if not U.valid(player) then diag.noPlayer = true; return out end
+    local comps = {}
+    local cls = U.find("/Script/Engine.SkinnedMeshComponent")
+    local arr = cls and U.call(player, "K2_GetComponentsByClass", cls)
+    if arr ~= nil then
+        pcall(function() arr:ForEach(function(_, c) comps[#comps + 1] = c:get() end) end)
+    end
+    if #comps == 0 then
+        local m = U.field(player, "Mesh")
+        if U.valid(m) then comps[1] = m; diag.fromMesh = true end
+    end
+    if source ~= "player" and type(FindAllOf) == "function" then
+        -- 场景里所有骨骼模型组件（只在生成精灵时找一次，不是每帧）
+        local ok, all = pcall(FindAllOf, "SkeletalMeshComponent")
+        if ok and type(all) == "table" then
+            local n0 = #comps
+            for _, c in ipairs(all) do
+                if #comps - n0 >= 300 then break end
+                if U.valid(c) then comps[#comps + 1] = c end
+            end
+            diag.world = #comps - n0
+        end
+    end
+    diag.comps = #comps
+    for _, c in ipairs(comps) do
+        local n = tonumber((U.call(c, "GetNumMaterials"))) or 0
+        for i = 0, math.min(n, 12) - 1 do
+            local mi = U.call(c, "GetMaterial", i)
+            local name = U.valid(mi) and (U.str(U.call(mi, "GetFullName")) or "") or ""
+            if name ~= "" and not seen[name] then
+                seen[name] = true
+                -- 只看材质自己的名字（路径里常有 Character/Skin 之类的目录名，会误伤）
+                local short = name:match("([^/%.]+)$") or name
+                local low = lower(short)
+                local skip = false
+                if match then
+                    -- 指定了名字（PetCharMaterialMatch）：只要名字里带这几个字的，不管跳过表
+                    skip = not low:find(match, 1, true)
+                else
+                    for _, w in ipairs(M.CHAR_SKIP) do if low:find(w, 1, true) then skip = true end end
+                end
+                local texs = M.micTextures(mi)
+                -- 运行时生成的动态材质常常自己不记贴图，往上找父材质实例（最多 3 层），借的时候也借那个父材质
+                local up = 0
+                while #texs == 0 and up < 3 do
+                    local par = U.field(mi, "Parent")
+                    if not U.valid(par) then break end
+                    mi, up = par, up + 1
+                    texs = M.micTextures(mi)
+                end
+                if up > 0 then short = short .. "^" .. up end
+                local pnames = {}
+                for _, tx in ipairs(texs) do pnames[#pnames + 1] = tx.name end
+                diag.mats[#diag.mats + 1] = short .. (skip and "(跳过)" or "") .. "[" .. table.concat(pnames, " ") .. "]"
+                if not skip and #texs > 0 then
+                    local base = nil
+                    for _, tx in ipairs(texs) do
+                        if looksBase(tx.name, tx.texName) then base = tx.name; break end
+                    end
+                    -- 参数名认不出来时，拿第一个贴图参数凑合（排在后面，认得出来的优先）
+                    local score = base and 0 or -20
+                    if #texs <= 4 then score = score + 5 end
+                    for _, w in ipairs(M.CHAR_PREFER) do if low:find(w, 1, true) then score = score + 10; break end end
+                    for _, w in ipairs(M.CHAR_AVOID) do if low:find(w, 1, true) then score = score - 15; break end end
+                    out[#out + 1] = { m = mi, path = name, param = base or texs[1].name, texs = texs, scalars = M.micScalars(mi), vectors = M.micVectors(mi), score = score }
+                end
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.score > b.score end)
+    return out
+end
+
+-- 诊断用：角色身上找到几个组件、每个材质叫什么、有哪些贴图参数（最多列 8 个材质）
+function M.charDiagText()
+    local d = M.charDiag
+    if not d then return "" end
+    if d.noPlayer then return "没拿到玩家角色" end
+    local list = {}
+    for i = 1, math.min(#d.mats, 16) do list[i] = d.mats[i] end
+    return ("组件 %d 个%s%s，材质 %d 个：%s"):format(d.comps, d.fromMesh and "（读 Mesh 字段）" or "",
+        d.world and ("（场景里 " .. d.world .. " 个）") or "", #d.mats,
+        #list > 0 and table.concat(list, "，") or "无")
+end
+
+-- 纯色小贴图（用渲染目标做，不用打包）：把借来材质上的 Mix、MaskTex 之类换成固定颜色，去掉主角衣服的旧布纹。
+-- spec 是 "r,g,b,a"（0~1），缓存起来，同一种颜色只做一张
+function M.solidTex(world, spec)
+    M.solidCache = M.solidCache or {}
+    local t = M.solidCache[spec]
+    if U.valid(t) then return t end
+    local v = {}
+    for x in tostring(spec):gmatch("[%d%.]+") do v[#v + 1] = tonumber(x) end
+    if #v < 3 then return nil end
+    local col = { R = v[1], G = v[2], B = v[3], A = v[4] or 1 }
+    local rl = U.find("/Script/Engine.Default__KismetRenderingLibrary")
+    if not rl then return nil end
+    -- 2 = RTF_RGBA8（线性，遮罩图都是线性的）
+    local ok, rt = pcall(function() return rl:CreateRenderTarget2D(world, 4, 4, 2, col, false, false) end)
+    if not (ok and U.valid(rt)) then return nil end
+    pcall(function() rl:ClearRenderTarget2D(world, rt, col) end)
+    M.solidCache[spec] = rt
+    return rt
+end
+
+-- PetCharFill："Mix=1,0.5,0,1; MaskTex=0,0,0,0"。参数名不分大小写，也可以写参数名的一部分；值写 keep 就不换
+function M.parseFill(s)
+    local out = {}
+    for item in tostring(s or ""):gmatch("[^;]+") do
+        local k, v = item:match("^%s*([^=]-)%s*=%s*(.-)%s*$")
+        if k and k ~= "" and v and v ~= "" then out[#out + 1] = { key = lower(k), val = v } end
+    end
+    return out
+end
+
+-- PetCharScalar："ColorTiling=1; NormalIntensity=0"：改借来材质的数值参数（12-15 实机：Cloth_02/04 把底色图平铺了 40 倍）。
+-- 名字和材质里记着的参数对上（不分大小写，也可以写一部分）就用材质里的写法，对不上照原样设。
+local function applyScalars(mid, cand, cfg)
+    local done = {}
+    for item in tostring(cfg.PetCharScalar or ""):gmatch("[^;]+") do
+        local k, v = item:match("^%s*([^=]-)%s*=%s*(.-)%s*$")
+        local x = tonumber(v)
+        if k and k ~= "" and x then
+            local name = k
+            local lk = lower(k)
+            for _, sc in ipairs(cand.scalars or {}) do
+                local n = lower(sc.name)
+                if n == lk then name = sc.name; break end
+                if n:find(lk, 1, true) then name = sc.name end
+            end
+            U.ok(mid, "SetScalarParameterValue", FName(name), x)
+            -- 游戏角色材质的参数放在材质图层 0 上（贴图已证实），图层参数也写一份
+            U.ok(mid, "SetScalarParameterValueByInfo", { Name = FName(name), Association = 0, Index = 0 }, x)
+            local back = tonumber((U.call(mid, "K2_GetScalarParameterValue", FName(name))))
+            done[#done + 1] = name .. "=" .. v .. (back and ("(读回 " .. ("%.2f"):format(back) .. ")") or "(读不回)")
+        end
+    end
+    return done
+end
+
+-- PetCharVector："SkinColor=1,1,1,1; Tint=1,1,1"：改借来材质的颜色参数（皮肤材质可能把底色和固定肤色混在一起）
+local function applyVectors(mid, cand, cfg)
+    local done = {}
+    for item in tostring(cfg.PetCharVector or ""):gmatch("[^;]+") do
+        local k, v = item:match("^%s*([^=]-)%s*=%s*(.-)%s*$")
+        local x = {}
+        for s in tostring(v or ""):gmatch("[%d%.%-]+") do x[#x + 1] = tonumber(s) end
+        if k and k ~= "" and #x >= 3 then
+            local name, lk = k, lower(k)
+            for _, vc in ipairs(cand.vectors or {}) do
+                local n = lower(vc.name)
+                if n == lk then name = vc.name; break end
+                if n:find(lk, 1, true) then name = vc.name end
+            end
+            U.ok(mid, "SetVectorParameterValue", FName(name), { R = x[1], G = x[2], B = x[3], A = x[4] or 1 })
+            U.ok(mid, "SetVectorParameterValueByInfo", { Name = FName(name), Association = 0, Index = 0 },
+                { R = x[1], G = x[2], B = x[3], A = x[4] or 1 })
+            done[#done + 1] = name .. "=" .. v
+        end
+    end
+    return done
+end
+
+local function applyFill(mid, cand, world, cfg)
+    local done = {}
+    local rules = M.parseFill(cfg.PetCharFill)
+    if #rules == 0 then return done end
+    for _, tx in ipairs(cand.texs or {}) do
+        if tx.name ~= cand.param then
+            local n = lower(tx.name)
+            for _, r in ipairs(rules) do
+                if n == r.key or n:find(r.key, 1, true) then
+                    if r.val ~= "keep" then
+                        local st = M.solidTex(world, r.val)
+                        if st then M.setTexAll(mid, tx.name, st) end
+                        if st then
+                            done[#done + 1] = tx.name .. "=" .. r.val
+                        else
+                            done[#done + 1] = tx.name .. "=失败"
+                        end
+                    end
+                    break
+                end
+            end
+        end
+    end
+    return done
+end
+
+-- 给骨骼模型的第 index 个材质槽套角色材质。贴图默认用原色 _raw.png（受场景光照，用不着再调暗调灰），
+-- PetCharTexture = "lit" 时先用 _lit.png（只调色不烘明暗）；都没有就用烘过的。
+function M.charMaterial(comp, index, player, skin, world, cfg)
+    if not (skin and skin.hd and skin.dir) then return nil, "没有导入的贴图" end
+    local stem = skin.hd:gsub("%.spm$", "") .. "_0"
+    local tex, used = nil, nil
+    local rl = U.find("/Script/Engine.Default__KismetRenderingLibrary")
+    M.charTexCache = M.charTexCache or {}
+    local order = { stem .. "_raw.png", stem .. "_lit.png", stem .. ".png" }
+    if cfg.PetCharTexture == "lit" then order = { stem .. "_lit.png", stem .. "_raw.png", stem .. ".png" } end
+    -- 写文件名（比如 uv_test.png，放在皮肤文件夹里）：排查用，看贴图坐标和颜色能不能正常出来
+    local ct = cfg.PetCharTexture
+    if type(ct) == "string" and ct:match("%.png$") then order = { ct, stem .. "_raw.png" } end
+    -- 包里的贴图（打包时 -WithMaterial 生成）：默认先用虚拟贴图版 T_<名字>_VT，再普通版 T_<名字>，最后才用 png。
+    -- 12-15 实机：游戏角色材质的底色取样器多半是虚拟贴图，塞 png 建的普通贴图会被忽略，画面还是原来的贴图。
+    local pakDir, pakName = cfg._petDir, cfg._petName
+    if pakDir and pakName and (ct == nil or ct == "" or ct == "auto" or ct == "pakvt" or ct == "pak") then
+        local tries = ct == "pak" and { "T_" .. pakName } or { "T_" .. pakName .. "_VT", "T_" .. pakName }
+        for _, nm in ipairs(tries) do
+            local tx = U.load(pakDir .. "/" .. nm .. "." .. nm)
+            if tx then tex, used = tx, nm; break end
+        end
+    end
+    for _, f in ipairs(tex and {} or order) do
+        local fh = safeFile(f) and io.open(skin.dir .. f, "rb")
+        if fh then
+            fh:close()
+            tex = M.charTexCache[skin.dir .. f]
+            if not U.valid(tex) and rl then
+                local okt, t = pcall(function() return rl:ImportFileAsTexture2D(world, skin.dir .. f) end)
+                tex = okt and U.valid(t) and t or nil
+                if tex then
+                    if U.field(tex, "SRGB") == false then pcall(function() tex.SRGB = true end); U.ok(tex, "UpdateResource") end
+                    M.charTexCache[skin.dir .. f] = tex
+                end
+            end
+            if tex then used = f; break end
+        end
+    end
+    if not tex then return nil, "读不了贴图" end
+    if not (M.charList and #M.charList > 0) then M.charList = M.charCandidates(player, cfg.PetCharMaterialMatch, cfg.PetCharSource) end
+    local skipN = cfg.PetCharMaterialSkip or 0
+    for i, c in ipairs(M.charList) do
+        if i > skipN then
+            local mid, p = tryParent(comp, index, c.m, { c.param }, tex)
+            if mid then
+                neutralize(mid, c)
+                local function nm(o)
+                    if o == nil then return "nil" end
+                    if not U.valid(o) then return "无效(" .. type(o) .. ")" end
+                    local s = U.str(U.call(o, "GetFullName")) or U.str(U.call(o, "GetName"))
+                    return s and (s:match("([^/%.:]+)$") or s) or ("?" .. type(o))
+                end
+                local back = U.call(mid, "K2_GetTextureParameterValue", FName(p))
+                if not U.valid(back) then back = U.call(mid, "GetTextureParameterValue", FName(p)) end
+                -- 槽上实际挂的是不是我们这个动态材质
+                local onSlot = U.call(comp, "GetMaterial", index)
+                local same = (U.addr(onSlot) and U.addr(mid)) and (U.addr(onSlot) == U.addr(mid)) or nil
+                -- 母材质链（给打包时做“替身母材质”用）：每层的完整路径
+                local chain, pm = {}, c.m
+                for _ = 1, 4 do
+                    if not U.valid(pm) then break end
+                    chain[#chain + 1] = U.str(U.call(pm, "GetFullName")) or "?"
+                    pm = U.field(pm, "Parent")
+                end
+                M.charChain = table.concat(chain, " → ")
+                U.log("借来的材质链：" .. M.charChain)
+                used = used .. "（读回 " .. nm(back) .. "；槽上 " .. nm(onSlot) .. (same == true and " =我们的" or same == false and " ≠我们的" or "") .. "）"
+                local filled = applyFill(mid, c, world, cfg)
+                for _, s in ipairs(applyScalars(mid, c, cfg)) do filled[#filled + 1] = s end
+                for _, s in ipairs(applyVectors(mid, c, cfg)) do filled[#filled + 1] = s end
+                local short = c.path:match("([^/%.]+)$") or c.path
+                local others, scal = {}, {}
+                for _, tx in ipairs(c.texs) do if tx.name ~= c.param then others[#others + 1] = tx.name end end
+                for _, sc in ipairs(c.scalars or {}) do
+                    if #scal < 16 then scal[#scal + 1] = ("%s=%.2f"):format(sc.name, tonumber(sc.value) or 0) end
+                end
+                for _, vc in ipairs(c.vectors or {}) do
+                    if #scal < 28 then
+                        scal[#scal + 1] = ("%s=(%.2f,%.2f,%.2f,%.2f)"):format(vc.name, vc.value[1], vc.value[2], vc.value[3], vc.value[4])
+                    end
+                end
+                local names = {}
+                for j, cc in ipairs(M.charList) do
+                    if j <= 12 then names[#names + 1] = (cc.path:match("([^/%.]+)$") or cc.path):gsub("^MID_", ""):gsub("_%d+$", "") end
+                end
+                return mid, ("%s（%s）+ %s，候选 %d 个（" .. table.concat(names, " ") .. "），其它贴图参数：%s；改了：%s；数值参数：%s"):format(short, p, used, #M.charList,
+                    #others > 0 and table.concat(others, " ") or "无", #filled > 0 and table.concat(filled, " ") or "无",
+                    #scal > 0 and table.concat(scal, " ") or "无")
+            end
+        end
+    end
+    local why = "玩家角色身上没找到能贴底色的材质（候选 " .. #M.charList .. " 个；" .. M.charDiagText() .. "）"
+    M.charList = nil   -- 空的不留着，下次生成再找（可能主角那时还没加载好）
+    return nil, why
+end
+
+-- 给别的组件（比如虚幻打包的骨骼模型）贴上导入模型那张烘好调好色的贴图，用不受光照材质。
+-- 贴图名按 export_hd 的规则：<spm 文件名去掉 .spm>_<序号>.png，这里取第 0 张。成功返回 动态材质, 说明
+function M.skinMaterial(comp, index, skin, world, cfg)
+    if not (skin and skin.hd and skin.dir) then return nil, "没有导入的贴图" end
+    local file = skin.hd:gsub("%.spm$", "") .. "_0.png"
+    if not safeFile(file) then return nil, "贴图名不对" end
+    M.skinTexCache = M.skinTexCache or {}
+    local tex = M.skinTexCache[skin.dir .. file]
+    if not U.valid(tex) then
+        local rl = U.find("/Script/Engine.Default__KismetRenderingLibrary")
+        if not rl then return nil, "没有 KismetRenderingLibrary" end
+        local okt, t = pcall(function() return rl:ImportFileAsTexture2D(world, skin.dir .. file) end)
+        if not (okt and U.valid(t)) then return nil, "读不了贴图 " .. file end
+        tex = t
+        if U.field(tex, "SRGB") == false and (cfg.HDTextureSRGB == nil or cfg.HDTextureSRGB == true) then
+            pcall(function() tex.SRGB = true end)
+            U.ok(tex, "UpdateResource")
+        end
+        M.skinTexCache[skin.dir .. file] = tex
+    end
+    for _, m in ipairs(M.UNLIT) do
+        local parent = U.load(m[1])
+        local mid = parent and tryParent(comp, index, parent, { m[2] }, tex)
+        if mid then return mid, file .. " + " .. (m[1]:match("([^/%.]+)$") or m[1]) end
+    end
+    return nil, "没有能贴图的材质"
+end
 
 function M.describe(mid)
     local tex, sc, vec = {}, {}, {}

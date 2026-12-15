@@ -146,6 +146,7 @@ function Body:spawn(world, player)
     if not U.valid(actor) then return false, "生成失败: " .. tostring(err) end
     self.actor = actor
     self.world = world
+    self.player = player     -- 虚幻宠物借玩家角色身上的材质用（uepet.lua）
     U.ok(actor, "SetMobility", 2)              -- Movable，必须在完成生成前设置
     U.call(statics, "FinishSpawningActor", actor, t, 1)
     U.ok(actor, "SetActorEnableCollision", false)
@@ -496,10 +497,13 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
         if self.acts == nil then
             local roles = {}
             for _, p in ipairs(self.parts) do if p.hdPart then roles[#roles + 1] = p.hdPart end end
+            if self.uePet and self.uePet.roles then
+                for _, r in ipairs(self.uePet.roles) do roles[#roles + 1] = r end
+            end
             local IA = require("idleacts")
             local acfg = self.cfg
-            if self.uePet then
-                -- 虚幻模型：只做有对应动作的小动作（伸懒腰、挥手……要在虚幻里做好）
+            if self.uePet and self.uePet.mode == "anim" then
+                -- 虚幻模型放动作资源时：只做有对应动作的小动作（伸懒腰、挥手……要在虚幻里做好）
                 local only = {}
                 for _, k in ipairs(IA.ORDER) do if self.uePet.anims[k] then only[#only + 1] = k end end
                 acfg = setmetatable({ HDActs = only }, { __index = self.cfg })
@@ -522,9 +526,18 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             self.actLogged = nil
         end
         if self.uePet then
-            -- 虚幻模型的动作由骨骼动画负责：状态变了才换动作，平时不调引擎
+            -- 放动作资源时：状态变了才换动作，平时不调引擎
             require("uepet").update(self.uePet, st, talking, self.hdTime, key)
         end
+    end
+    if self.uePet and self.uePet.mode == "bones" and self.cfg.HDAnimate ~= false then
+        -- 转骨头：和导入模型的部件一样的算法，每帧整体 1 次 + 骨头轮流
+        local t_ = self.hdTime or 0
+        require("uepet").pose(self.uePet, {
+            body = (Body.hdMotion(t_, wing, headScale, self.cfg, actBody, actW, walk)),
+            part = function(role) return Body.partMotion(role, t_, wing, headScale, self.cfg, actParts, actW, walk) end,
+            frame = self.hdFrame,
+        })
     end
     for pi_, p in ipairs(self.parts) do
         local d = p.def
@@ -634,7 +647,10 @@ function Body:setHidden(h)
 end
 
 function Body:destroy()
-    if self:alive() then U.ok(self.actor, "K2_DestroyActor") end
+    if self:alive() and not U.ok(self.actor, "K2_DestroyActor") then
+        U.log("精灵销毁失败，先藏起来")
+        U.ok(self.actor, "SetActorHiddenInGame", true)
+    end
     self.actor, self.parts, self.light, self.trail = nil, {}, nil, nil
 end
 

@@ -8,7 +8,11 @@ param(
   [Parameter(Mandatory=$true)][string]$Name,
   [string]$Work = "D:\AI\ue",
   # 包文件名（不带扩展名）。默认 zzz_AIGamePal_<Name>_P；有的游戏只挂特定名字的包时可以改，比如 pakchunk99-Windows_P
-  [string]$ContainerName = ""
+  [string]$ContainerName = "",
+  # 在包里建自己的受光照材质（默认不建：自建材质的包在游戏里整个加载不了，见 import_pet_ue.py）
+  [switch]$WithMaterial,
+  # 传给 import_pet_ue.py 的额外参数，比如替身母材质：-ExtraArgs "--dummy-parent=/Game/.../MI_X.MI_X --dummy-base=/Game/.../M_Y.M_Y"
+  [string]$ExtraArgs = ""
 )
 $ErrorActionPreference = "Stop"
 if ($Name -notmatch '^[A-Za-z][A-Za-z0-9_]*$') { throw "Name 只能用英文字母、数字、下划线" }
@@ -18,6 +22,11 @@ New-Item -ItemType Directory -Force "$proj\Content", "$proj\Config", "$Work\out\
 if (-not (Test-Path $uproject)) {
   '{ "FileVersion": 3, "EngineAssociation": "5.7", "Description": "AIGamePal pet assets", "Plugins": [ { "Name": "PythonScriptPlugin", "Enabled": true }, { "Name": "EditorScriptingUtilities", "Enabled": true } ] }' | Out-File $uproject -Encoding ascii
   "[/Script/UnrealEd.ProjectPackagingSettings]`r`nbUseIoStore=True`r`nbUseZenStore=False`r`nbShareMaterialShaderCode=False" | Out-File "$proj\Config\DefaultGame.ini" -Encoding ascii
+}
+# 打开虚拟贴图支持（游戏的角色材质用虚拟贴图取样器，包里要有一份虚拟贴图版的宠物贴图，见 import_pet_ue.py）
+$ini = "$proj\Config\DefaultEngine.ini"
+if (-not (Test-Path $ini) -or -not (Select-String -Path $ini -Pattern 'r.VirtualTextures=True' -Quiet)) {
+  "`r`n[/Script/Engine.RendererSettings]`r`nr.VirtualTextures=True" | Out-File $ini -Append -Encoding ascii
 }
 $cmd = Join-Path $UnrealRoot "Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 $pak = Join-Path $UnrealRoot "Engine\Binaries\Win64\UnrealPak.exe"
@@ -33,7 +42,7 @@ function Log([string]$pattern) { process { $_ | Out-File $log -Append -Encoding 
 # 上次半路失败留下的旧资源（空骨骼的动作）会让虚幻删目录时报错，先直接删文件
 Remove-Item -Recurse -Force (Join-Path $proj (Join-Path "Content\AIGamePal" $Name)) -ErrorAction SilentlyContinue
 Write-Host "1/3 导入 fbx、建材质……"
-& $cmd $uproject -run=pythonscript "-script=`"$py`" `"$fbxArg`" $Name" -AllowStdOutLogVerbosity -unattended -nosplash -stdout 2>&1 | Log "OK /Game|PetAsset|PetAnims|Error|导入失败|认不出"
+& $cmd $uproject -run=pythonscript "-script=`"$py`" `"$fbxArg`" $Name$(if ($WithMaterial) { ' --with-material' })$(if ($ExtraArgs) { ' ' + $ExtraArgs })" -AllowStdOutLogVerbosity -unattended -nosplash -stdout 2>&1 | Log "OK /Game|PetAsset|PetAnims|Error|导入失败|认不出|动作压缩|压缩|贴图|材质槽|替身|材质实例|材质参数"
 if (-not (Select-String -Path $log -Pattern "OK /Game/AIGamePal/$Name/" -Quiet)) { throw "导入没成功（日志里没有 OK 行），先别烹饪，详见 $log" }
 Write-Host "2/3 烹饪（第一次要编译着色器，可能要十几分钟）……"
 & $cmd $uproject -run=Cook -TargetPlatform=Windows "-CookDir=$(($proj -replace '\\','/'))/Content/AIGamePal/$Name" -NoDefaultMaps -NoGameAlwaysCook -unattended -nullrhi -nosplash -stdout 2>&1 | Log "Success|Error|LogCook: Display: Cook"
