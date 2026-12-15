@@ -16,8 +16,6 @@ name = "ayin"
 # 按住说话。可用：单个字符（如 "`"、"v"）或 pynput 键名（如 "caps_lock"、"f9"、"alt_r"），
 # 鼠标侧键写 "mouse_x1" / "mouse_x2"。
 push_to_talk = "`"
-# 打字聊天（弹出输入框）
-type_chat = "ctrl+alt+t"
 # 闭嘴/打断当前说话
 stop_talking = "ctrl+alt+s"
 # 主动吐槽开关

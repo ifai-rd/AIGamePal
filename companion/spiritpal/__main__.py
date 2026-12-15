@@ -121,7 +121,7 @@ class App:
             try:
                 self.stt = build_stt(self.cfg["stt"], extra_hint=self.persona.name)
             except Exception as e:
-                log.error("语音识别加载失败（只能打字聊天）：%s", e)
+                log.error("语音识别加载失败（听不到你说话了）：%s", e)
             if ui: ui.status("加载语音合成…")
             tts = build_tts(self.cfg["tts"], self.persona.get("voice", default={}) or {})
             self.speaker = Speaker(tts, self.player, self.link, ui)
@@ -233,7 +233,7 @@ def run_gui(cfg, persona):
     from PySide6.QtWidgets import QApplication
 
     from .hotkey import Hotkeys
-    from .overlay import AvatarWindow, ChatInput, UiBus, make_tray
+    from .overlay import AvatarWindow, UiBus, make_tray
 
     qapp = QApplication(sys.argv)
     qapp.setQuitOnLastWindowClosed(False)
@@ -245,8 +245,6 @@ def run_gui(cfg, persona):
     win = AvatarWindow(persona, cfg["overlay"], bus) if cfg["overlay"].get("enabled", True) else None
     if win:
         win.show()
-    chat = ChatInput(app.typed)
-    chat.setPlaceholderText(f"跟{persona.name}说点什么…（回车发送，Esc 取消）")
 
     def toggle_overlay():
         if win:
@@ -277,7 +275,6 @@ def run_gui(cfg, persona):
 
     hk = cfg["hotkeys"]
     keys = Hotkeys(hk, app.ptt_down, app.ptt_up, {
-        hk.get("type_chat", ""): on_ui(chat.popup),
         hk.get("stop_talking", ""): stop_talking,
         hk.get("toggle_banter", ""): on_ui(toggle_banter),
         hk.get("look", ""): look_now,
@@ -297,7 +294,6 @@ def run_gui(cfg, persona):
 
     tray = make_tray(qapp, persona, {
         "设置…": open_settings_window,
-        "打字聊天": chat.popup,
         "看一眼屏幕": look_now,
         "显示/隐藏立绘": toggle_overlay,
         "静音/取消静音": toggle_mute,

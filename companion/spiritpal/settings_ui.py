@@ -1540,9 +1540,6 @@ class SettingsWindow(QWidget):
         self.k_ptt = KeyCapture("`")
         self.k_ptt.changed.connect(lambda _: self._dirty())
         c.lay.addWidget(row("按住说话", self.k_ptt, "默认是 Esc 下面的 ` 键。鼠标侧键填 mouse_x1 / mouse_x2"))
-        self.f_type = QLineEdit()
-        self.f_type.textEdited.connect(lambda _: self._dirty())
-        c.lay.addWidget(row("打字聊天", self.f_type))
         self.f_stop = QLineEdit()
         self.f_stop.textEdited.connect(lambda _: self._dirty())
         c.lay.addWidget(row("让她闭嘴", self.f_stop))
@@ -1666,7 +1663,6 @@ class SettingsWindow(QWidget):
         hk = st.get("hotkeys", {}) or {}
         self.k_ptt.value = hk.get("push_to_talk", "`")
         self.k_ptt._refresh()
-        self.f_type.setText(hk.get("type_chat", ""))
         self.f_stop.setText(hk.get("stop_talking", ""))
         self.f_banter.setText(hk.get("toggle_banter", ""))
         self.f_look.setText(hk.get("look", "ctrl+alt+v"))
@@ -1709,7 +1705,7 @@ class SettingsWindow(QWidget):
         st.set("banter.auto_tips", self.t_tips.isChecked())
         st.set("guides.web_search", self.t_web.isChecked())
         st.set("hotkeys.push_to_talk", self.k_ptt.value)
-        for k, f in (("type_chat", self.f_type), ("stop_talking", self.f_stop), ("toggle_banter", self.f_banter), ("look", self.f_look)):
+        for k, f in (("stop_talking", self.f_stop), ("toggle_banter", self.f_banter), ("look", self.f_look)):
             st.set(f"hotkeys.{k}", f.text().strip())
 
     # ---------------------------------------------------------- 游戏实时设置
