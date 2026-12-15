@@ -44,6 +44,15 @@ def test_rule_state_machine():
     assert r.state == "normal" and r.misses == 0
 
 
+def test_called_right_negation():
+    r = AddressRule({"required": ["主人"]})
+    for t in ["我都没喊你主人", "凭什么叫你主人", "才不叫你主人", "你不是我主人", "不叫主人", "休想让我叫主人"]:
+        assert not r.called_right(t), t
+    for t in ["主人，这怎么打", "好吧主人，我错了", "主人你说得对，我没听"]:
+        assert r.called_right(t), t
+    assert any("叫我什么" in r.warn_line() for _ in range(5))
+
+
 def test_other_personas_unaffected():
     assert AddressRule.from_persona(load_persona("ayin")) is None
     assert AddressRule.from_persona(load_persona("maozhu")) is None
@@ -60,15 +69,21 @@ def _brain(persona_key):
 def test_brain_reply_notes():
     b, sent, brain_mod = _brain("fish_queen")
     b._talk_shot_now = lambda: None
+    said = []
+    b._say_plain = lambda line: said.append(line)
     n = len(sent)
     b._reply("这个 Boss 怎么打")
-    sys0 = sent[n][0]["content"]
-    assert "你叫我什么" in sys0 and "特别要求" in sys0
-    assert "攻略资料" not in sys0, "提醒时不去查攻略"
+    # 第一次没叫：直接念写好的一句，不问 AI（12-15 实机：AI 收到提醒也照样回答）
+    assert len(sent) == n, "提醒这一步不经过大模型"
+    assert said and "叫我什么" in said[-1]
+    del b._say_plain
     n = len(sent)
-    b._reply("快说怎么打")
+    b._reply("我都没喊你主人，快说怎么打")   # 否定句不算叫了
     sys1 = sent[n][0]["content"]
     assert "罢工" in sys1 and b.on_strike()
+    last = sent[n][-1]["content"]
+    last = last if isinstance(last, str) else str(last)
+    assert "罢工" in last and "玩家说：" in last, "罢工要求也贴在玩家这句话前面"
     # 罢工中：紧急短句不念（交给 AI 阴阳），事件反应带上罢工指示、不用备好的台词池
     assert b._quick_line({"type": "critical_hp", "percent": 5, "combat": True}) is False
     n = len(sent)
@@ -102,6 +117,7 @@ def test_nickname():
 if __name__ == "__main__":
     test_persona_loads()
     test_rule_state_machine()
+    test_called_right_negation()
     test_other_personas_unaffected()
     test_brain_reply_notes()
     test_brain_other_persona_untouched()
