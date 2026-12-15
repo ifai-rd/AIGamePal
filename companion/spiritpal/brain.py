@@ -1012,7 +1012,15 @@ class Brain:
         if fake:
             log.info("编了不存在的名字 %s，这句不念：%s", "、".join(fake), sent)
             return True
-        if state.get("nofound") and state["said"] and NOFOUND_ADVICE.search(sent) and not re.search(r"B ?站|搜|攻略站", sent):
+        keep = state.get("keep") or []
+        bare = re.sub(r"[^\w]", "", sent)
+        if bare and any(re.sub(r"[^\w]", "", k) in bare or bare in re.sub(r"[^\w]", "", k) for k in keep):
+            # 人设规定的固定开场（女王服软后的“哼，早这么乖不就好了。”）：不受查不到攻略的过滤，也不算句数
+            state["keep"], state["kept"] = [], 1
+            self.speaker.say(sent, emote)
+            state["said"].append(sent)
+            return True
+        if state.get("nofound") and len(state["said"]) > state.get("kept", 0) and NOFOUND_ADVICE.search(sent) and not re.search(r"B ?站|搜|攻略站", sent):
             return False  # 查不到还接着给打法：实测“没查到……不过一般要看准前摇再出刀”，前后矛盾
         if state.get("nofound") and not NOFOUND_OK.search(sent):
             # 回放第 5 轮：第一句就编“把魂弹扔进怪肚子里就行”。查不到时只放行“没查到 / 去搜搜”这类话
@@ -1026,10 +1034,10 @@ class Brain:
             state["count"] += 1
         return state["count"] < state["limit"]
 
-    def _speak_stream(self, chunks, cancel_id: int, mode: str = "chat") -> str:
-        """边生成边按句子送去说，超过句数上限就截断。返回实际说出的文本。"""
+    def _speak_stream(self, chunks, cancel_id: int, mode: str = "chat", keep: list | None = None) -> str:
+        """边生成边按句子送去说，超过句数上限就截断。返回实际说出的文本。keep：一定放行的固定台词。"""
         state = {"count": 0, "limit": MAX_SENTENCES.get(mode, 2), "said": [], "slack": 0 if mode == "nofound" else 2,
-                 "nofound": mode == "nofound"}
+                 "nofound": mode == "nofound", "keep": list(keep or [])}
         buf, full, emote, first = "", "", None, True
         in_think = False
         for c in chunks:
@@ -1084,7 +1092,7 @@ class Brain:
             if m:
                 emote, buf = EMOTE_TAGS[m.group(1)], buf[m.end():]
             self._say_limited(buf, emote, state)
-        if state.get("nofound") and not state["said"] and cancel_id == self._cancel:
+        if state.get("nofound") and len(state["said"]) <= state.get("kept", 0) and cancel_id == self._cancel:
             self._say_limited(f"攻略本里没写这个，{self.persona.names['call']}去 B 站或攻略站搜搜看吧。", emote, state)
         self._last_spoke = time.time()
         said = "".join(state["said"]).strip()
@@ -1218,7 +1226,7 @@ class Brain:
                     calls.extend(c.tool_calls)
                 yield c
 
-        answer = self._speak_stream(gen(), cancel_id, mode)
+        answer = self._speak_stream(gen(), cancel_id, mode, keep=rule.keep_lines if rule else None)
         if calls and cancel_id == self._cancel:
             results = []
             for c in calls:

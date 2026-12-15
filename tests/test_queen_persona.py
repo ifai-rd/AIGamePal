@@ -98,6 +98,27 @@ def test_brain_reply_notes():
     assert b.address().state == "normal"
 
 
+def test_recover_line_survives_nofound():
+    """12-15 实机：服软那句问的是攻略、又查不到，开场“哼，早这么乖不就好了。”被“查不到时只说没查到”的过滤丢了。"""
+    from spiritpal.llm import Chunk
+
+    b, sent, _ = _brain("fish_queen")
+    r = b.address()
+    r.on_user("这怎么打")
+    r.on_user("快说")
+    assert r.on_strike
+    note = r.on_user("主人，钥匙在哪儿啊？")
+    assert "早这么乖不就好了" in note and r.keep_lines
+    spoken = []
+    b.speaker.say = lambda s, e=None: spoken.append(s)
+    b._speak_stream(iter([Chunk("哼，早这么乖不就好了。把魂弹扔进怪肚子里就行。")]), b._cancel, "nofound", keep=r.keep_lines)
+    assert any("早这么乖" in x for x in spoken), spoken
+    assert not any("魂弹" in x for x in spoken), "编的攻略照样丢掉"
+    assert any("没写" in x or "搜" in x for x in spoken), "仍然补一句没查到"
+    r.on_user("主人好")
+    assert r.keep_lines == []
+
+
 def test_brain_other_persona_untouched():
     b, sent, _ = _brain("ayin")
     b._talk_shot_now = lambda: None
@@ -120,6 +141,7 @@ if __name__ == "__main__":
     test_called_right_negation()
     test_other_personas_unaffected()
     test_brain_reply_notes()
+    test_recover_line_survives_nofound()
     test_brain_other_persona_untouched()
     test_nickname()
     print("PASS queen persona")

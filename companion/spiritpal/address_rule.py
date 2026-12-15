@@ -52,6 +52,7 @@ class AddressRule:
         wl = data.get("warn_lines") or ["你叫我什么？"]
         self.warn_lines = [str(x) for x in (wl if isinstance(wl, list) else [wl]) if str(x).strip()]
         self.misses = 0
+        self.keep_lines: list[str] = []   # 这一句回答里必须放行的固定台词（服软后的开场白）
         self.state = self.NORMAL
 
     @classmethod
@@ -91,6 +92,7 @@ class AddressRule:
 
     def on_user(self, text: str) -> str:
         """玩家说了一句话：更新状态，返回这一句回答时要加给她的指示（没有就是空字符串）。"""
+        self.keep_lines = []
         if not self.required:
             return ""
         if self.called_right(text):
@@ -100,7 +102,10 @@ class AddressRule:
                     return self._fmt(self.still_tmpl)
                 log.info("称呼规则：叫了%s，服软，解除罢工", self.word)
                 self.state, self.misses = self.NORMAL, 0
-                return self._fmt(self.recover_tmpl)
+                note = self._fmt(self.recover_tmpl)
+                # 指示里用引号写好的开场白（“哼，早这么乖不就好了。”）：查不到攻略时也要放行（12-15 实机被过滤掉了）
+                self.keep_lines = [q for q in re.findall(r"“([^”]{4,})”", note) if q not in self.required]
+                return note
             self.state, self.misses = self.NORMAL, 0
             return ""
         self.misses += 1
