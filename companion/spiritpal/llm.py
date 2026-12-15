@@ -1,8 +1,11 @@
-"""本地大模型客户端：Ollama 原生接口，或任何 OpenAI 兼容的本地服务。支持流式输出和工具调用。"""
+"""大模型客户端：本机 Ollama、本机 OpenAI 兼容服务，或远程 AI 接口（DeepSeek、阿里云百炼等）。
+支持流式输出和工具调用。"""
 from __future__ import annotations
 
 import json
 import logging
+import os
+import re
 from dataclasses import dataclass, field
 from typing import Iterator
 
@@ -18,21 +21,107 @@ class Chunk:
     done: bool = False
 
 
+# 远程 AI 接口预设。都是 OpenAI 兼容格式，只是地址、默认模型、关思考的写法不同。
+# think_off：关掉“深度思考”要额外带的参数（不关的话首字要等好几秒，陪聊用不上）。
+# vision：能不能看图。None = 按模型名猜（名字带 vl、vision 等的能看），也可以在 [llm] 里写 vision = true/false 强制指定。
+REMOTE_PRESETS: dict[str, dict] = {
+    "deepseek": {
+        "label": "DeepSeek",
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-v4-flash",
+        "models": ["deepseek-v4-flash", "deepseek-v4-pro"],
+        "think_off": {"thinking": {"type": "disabled"}},
+        "think_on": {"thinking": {"type": "enabled"}},
+        "key_env": "DEEPSEEK_API_KEY",
+        "key_url": "https://platform.deepseek.com/api_keys",
+        "vision": None,
+    },
+    "dashscope": {
+        "label": "阿里云百炼（通义千问）",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "model": "qwen-plus",
+        "models": ["qwen-plus", "qwen-turbo", "qwen-max", "qwen-vl-plus"],
+        "think_off": {"enable_thinking": False},
+        "think_on": {"enable_thinking": True},
+        "key_env": "DASHSCOPE_API_KEY",
+        "key_url": "https://bailian.console.aliyun.com/?apiKey=1",
+        "vision": None,
+    },
+    "custom": {
+        "label": "其他（OpenAI 兼容）",
+        "base_url": "",
+        "model": "",
+        "models": [],
+        "think_off": {},
+        "think_on": {},
+        "key_env": "SPIRITPAL_API_KEY",
+        "key_url": "",
+        "vision": None,   # 按模型名猜
+    },
+}
+
+# 模型名里带这些字样的，一般能看图
+_VISION_NAME = re.compile(r"(?<![a-z])vl|vision|omni|gpt-4o|gpt-4\.1|gpt-5|qwen3\.5|gemini|claude|glm-4v|glm-4\.\dv", re.I)
+
+LOCAL_PROVIDERS = ("ollama", "openai")
+
+
+def is_remote(provider: str) -> bool:
+    return provider not in LOCAL_PROVIDERS
+
+
+def resolve(cfg: dict) -> dict:
+    """把 [llm] 配置换算成实际要连的地址、模型、密钥。
+
+    本机：provider = "ollama" / "openai"，用 base_url、model。
+    远程：provider = "deepseek" / "dashscope" / "custom"，用 remote_base_url、remote_model、api_key
+    （留空就用预设）。本机和远程的模型分开记，来回切换不会互相覆盖。
+    """
+    provider = str(cfg.get("provider", "ollama") or "ollama").strip().lower()
+    if not is_remote(provider):
+        return {"provider": provider, "remote": False,
+                "base": str(cfg.get("base_url", "http://127.0.0.1:11434")).rstrip("/"),
+                "model": cfg.get("model", "qwen3:8b"),
+                "api_key": str(cfg.get("api_key", "") or "").strip(),
+                "extra_off": {}, "extra_on": {}, "vision": None, "label": provider}
+    p = REMOTE_PRESETS.get(provider, REMOTE_PRESETS["custom"])
+    key = str(cfg.get("api_key", "") or "").strip() or os.environ.get(p["key_env"], "").strip()
+    vision = cfg.get("vision", "auto")
+    if not isinstance(vision, bool):
+        vision = p["vision"]
+    return {"provider": provider, "remote": True,
+            "base": (str(cfg.get("remote_base_url", "") or "").strip() or p["base_url"]).rstrip("/"),
+            "model": str(cfg.get("remote_model", "") or "").strip() or p["model"],
+            "api_key": key, "extra_off": p["think_off"], "extra_on": p["think_on"],
+            "vision": vision, "label": p["label"], "key_url": p["key_url"]}
+
+
 class LLM:
     def __init__(self, cfg: dict):
-        self.provider = cfg.get("provider", "ollama")
-        self.base = cfg.get("base_url", "http://127.0.0.1:11434").rstrip("/")
-        self.model = cfg.get("model", "qwen3:8b")
+        r = resolve(cfg)
+        self.remote = r["remote"]
+        self.label = r["label"]
+        self.key_url = r.get("key_url", "")
+        # 远程接口在请求格式上和本机 OpenAI 兼容服务一样，走同一套代码
+        self.provider = "openai" if self.remote else r["provider"]
+        self.base = r["base"]
+        self.model = r["model"]
         self.temperature = float(cfg.get("temperature", 0.8))
         self.think = bool(cfg.get("think", False))
-        self.api_key = cfg.get("api_key", "")
+        self.api_key = r["api_key"]
         self.num_ctx = int(cfg.get("num_ctx", 8192))
-        self.client = httpx.Client(timeout=httpx.Timeout(120, connect=5))
+        self._extra = r["extra_on"] if self.think else r["extra_off"]
+        # 远程的连接超时放宽一点（国内连海外服务、或者网络抖动）
+        self.client = httpx.Client(timeout=httpx.Timeout(120, connect=10 if self.remote else 5))
         self.tools_supported = True
-        self._vision: bool | None = None
+        self._vision: bool | None = r["vision"]
+        if self.remote and self._vision is None:
+            self._vision = bool(_VISION_NAME.search(self.model or ""))
 
     def check(self) -> str | None:
         """返回 None 表示正常，否则返回给人看的错误说明。"""
+        if self.remote:
+            return self._check_remote()
         try:
             if self.provider == "ollama":
                 r = self.client.get(f"{self.base}/api/tags")
@@ -45,6 +134,18 @@ class LLM:
         except httpx.HTTPError as e:
             return f"连不上本地大模型服务 {self.base}（{e.__class__.__name__}）。请先启动 Ollama。"
         return None
+
+    def _check_remote(self) -> str | None:
+        if not self.base:
+            return "远程 AI 接口没填地址。打开设置 → 灵智，填上服务商给的接口地址。"
+        if not self.api_key:
+            where = f"（在 {self.key_url} 申请）" if self.key_url else ""
+            return f"还没填 {self.label} 的 API Key{where}。打开设置 → 灵智填上。"
+        try:
+            r = self.client.get(f"{self.base}/models", headers=self._headers(), timeout=10)
+        except httpx.HTTPError as e:
+            return f"连不上 {self.label}（{self.base}，{e.__class__.__name__}）。检查一下网络，或者开了代理的话换个节点。"
+        return remote_error(r.status_code, self.label)
 
     def can_see(self) -> bool:
         """模型能不能看图。Ollama 查 /api/show 的 capabilities；OpenAI 兼容接口默认当作能看（看不了会报错）。"""
@@ -76,6 +177,10 @@ class LLM:
                 break
         return msgs
 
+    def describe(self) -> str:
+        """给人看的一句话：现在用的是哪里的哪个模型。"""
+        return f"{self.label} 的 {self.model}" if self.remote else f"本机的 {self.model}"
+
     def _headers(self):
         return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
 
@@ -90,12 +195,22 @@ class LLM:
                 yield from self._openai(messages, tools, max_tokens)
         except httpx.HTTPStatusError as e:
             body = e.response.text[:300] if e.response is not None else ""
+            if e.response is not None and e.response.status_code == 400 and _has_image(messages):
+                # 模型看不了图：记下来，这次去掉图片重试，以后也不再截图
+                log.info("模型 %s 不支持看图，去掉图片重试", self.model)
+                self._vision = False
+                yield from self.stream(_drop_images(messages), tools, max_tokens)
+                return
             if tools and ("tool" in body.lower() or e.response.status_code == 400):
                 # 模型不支持工具调用：关掉工具重试
                 log.info("模型不支持工具调用，改用关键词触发攻略搜索")
                 self.tools_supported = False
                 yield from self.stream(messages, None, max_tokens)
                 return
+            if self.remote and e.response is not None:
+                msg = remote_error(e.response.status_code, self.label)
+                if msg:
+                    raise RemoteError(msg) from e
             raise
 
     def complete(self, messages: list[dict], max_tokens: int = 400) -> str:
@@ -142,10 +257,13 @@ class LLM:
     def _openai(self, messages, tools, max_tokens):
         body = {"model": self.model, "messages": messages, "stream": True,
                 "temperature": self.temperature, "max_tokens": max_tokens}
+        body.update(self._extra)
         if tools:
             body["tools"] = tools
         pending: dict[int, dict] = {}
         with self.client.stream("POST", f"{self.base}/chat/completions", json=body, headers=self._headers()) as r:
+            if r.status_code >= 400:
+                r.read()   # 读出报错正文，后面判断“不支持工具/图片”要用
             r.raise_for_status()
             for line in r.iter_lines():
                 if not line.startswith("data:"):
@@ -171,6 +289,47 @@ class LLM:
                 args = {"query": slot["args"]}
             calls.append({"name": slot["name"], "arguments": args})
         yield Chunk(tool_calls=calls, done=True)
+
+
+class RemoteError(RuntimeError):
+    """远程接口报的、能说清楚原因的错（Key 不对、没余额、限流……）。"""
+
+
+def remote_error(status: int, label: str) -> str | None:
+    """远程接口状态码 → 给人看的说明。正常返回 None。"""
+    if status < 400 or status == 404:   # 有的服务商没有 /models，不算错
+        return None
+    if status == 401 or status == 403:
+        return f"{label} 的 API Key 不对或已失效，去设置 → 灵智里重新填一下。"
+    if status == 402:
+        return f"{label} 账户余额不足，充值后就能继续聊。"
+    if status == 429:
+        return f"{label} 那边说请求太频繁或额度用完了，等一会儿再试。"
+    if status >= 500:
+        return f"{label} 服务器暂时出问题了（{status}），过一会儿再试。"
+    return f"{label} 返回错误 {status}。"
+
+
+def _has_image(messages: list[dict]) -> bool:
+    for m in messages:
+        if m.get("images"):
+            return True
+        c = m.get("content")
+        if isinstance(c, list) and any(isinstance(p, dict) and p.get("type") == "image_url" for p in c):
+            return True
+    return False
+
+
+def _drop_images(messages: list[dict]) -> list[dict]:
+    out = []
+    for m in messages:
+        m = dict(m)
+        m.pop("images", None)
+        c = m.get("content")
+        if isinstance(c, list):
+            m["content"] = "".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
+        out.append(m)
+    return out
 
 
 def strip_think(text: str) -> str:
