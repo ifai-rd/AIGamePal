@@ -1,7 +1,7 @@
 """SpiritPal 灵伴 · 桌面陪伴程序入口。
 
 python -m spiritpal            正常启动（悬浮立绘 + 托盘 + 按键说话）
-python -m spiritpal --check    检查环境（Ollama、模型、麦克风、游戏目录）
+python -m spiritpal --check    检查环境（大模型、麦克风、游戏目录）
 python -m spiritpal --voices   试听 Kokoro 中文女声，挑一个喜欢的
 python -m spiritpal --console  不开界面，在命令行里打字聊天（调试用）
 python -m spiritpal --preview-skin 形象 输出.png   画形象三视图（做形象时自查）
@@ -46,8 +46,9 @@ def cmd_check(cfg, persona):
     else:
         ok = False
         print(f"[✗] 没找到游戏 mod 的 runtime 目录（{rt}）。先装游戏内 mod，或在 config.toml 填 game_dir / runtime_dir。")
-    err = LLM(cfg["llm"]).check()
-    print("[✓] 本地大模型可用" if not err else f"[✗] {err}")
+    llm = LLM(cfg["llm"])
+    err = llm.check()
+    print(f"[✓] 大模型可用：{llm.describe()}" if not err else f"[✗] {err}")
     ok &= not err
     try:
         import sounddevice as sd
@@ -131,11 +132,12 @@ class App:
                 if ui: ui.status(err[:40])
             guides = GuideFinder(self.cfg["guides"], APP_DIR)
             self.brain = Brain(self.cfg, self.persona, llm, guides, self.link, self.speaker, APP_DIR, ui)
-            if ui: ui.status("预热大模型…")
-            try:
-                llm.complete([{"role": "user", "content": "你好"}], max_tokens=1)
-            except Exception:
-                pass
+            if not llm.remote:   # 远程接口不用预热（还白花一次调用）
+                if ui: ui.status("预热大模型…")
+                try:
+                    llm.complete([{"role": "user", "content": "你好"}], max_tokens=1)
+                except Exception:
+                    pass
             self.ready = True
             if ui: ui.status("")
             self.brain.memory.data["sessions"] = self.brain.memory.data.get("sessions", 0) + 1
