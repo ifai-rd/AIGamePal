@@ -1297,6 +1297,16 @@ class Brain:
         from .vision import LOOK_WORDS
 
         cancel_id = self._cancel
+        # 称呼规则（比如女王要叫“主人”）：先更新状态。第一次没叫：直接念写好的一句“你叫我什么？”，
+        # 不回答、不先应一声、不经过大模型（12-15 实机：deepseek-flash 收到提醒指示也照样回答问题）
+        rule = None if (look or auto) else self.address()   # “看一眼”和自动搭话都不算玩家开口说话
+        rule_note = rule.on_user(text) if rule else ""
+        if rule and rule.state == AddressRule.WARNED:
+            if self.ui:
+                self.ui.user_text(text)
+            self.history.append({"role": "user", "content": text})
+            self._say_plain(rule.warn_line())
+            return
         if self.llm_on and not auto:
             vc0 = self.cfg.get("vision", {}) or {}
             seeing = look or (vc0.get("auto_on_words", True) and LOOK_WORDS.search(text))
@@ -1310,10 +1320,7 @@ class Brain:
             self.ui.status("思考中…")
             if not auto:
                 self.ui.user_text(text)
-        # 称呼规则（比如女王要叫“主人”）：先更新状态，罢工时不查攻略
-        rule = None if (look or auto) else self.address()   # “看一眼”和自动搭话都不算玩家开口说话
-        rule_note = rule.on_user(text) if rule else ""
-        striking = bool(rule and (rule.on_strike or rule.state == AddressRule.WARNED))
+        striking = bool(rule and rule.on_strike)   # 罢工时不查攻略
         msgs = [{"role": "system", "content": self._system()}, *self.history,
                 {"role": "user", "content": text}]
         vc = self.cfg.get("vision", {}) or {}
@@ -1382,9 +1389,13 @@ class Brain:
         if mode == "chat":
             msgs[0]["content"] += "\n" + self_tune.describe(self._tune_now())
         if rule_note:
+            # 放在系统提示末尾小模型容易忽略（12-15 实机），玩家这句话前面再贴一遍
             msgs[0]["content"] += "\n【这一句的特别要求，优先于上面的规则】" + rule_note
+            last = msgs[-1]
+            if isinstance(last.get("content"), str):
+                msgs[-1] = {**last, "content": f"[回答前必须遵守：{rule_note}]\n玩家说：{last['content']}"}
             if striking:
-                tools = None   # 罢工 / 提醒时不去查攻略
+                tools = None   # 罢工时不去查攻略
         self._last_user_text = text
         msgs = self._trim_for_image(msgs)   # 也记下这次带没带图（_trimmed_img）
 
@@ -1685,7 +1696,8 @@ class Brain:
                          f"\n{self.persona.names['call']}在这个 Boss 手里死了好几次了：先用一句话安慰或调侃，再从资料里挑一个最关键的技巧告诉他。不准编资料里没有的。\n")
         msgs = [{"role": "system", "content": self._system(extra + strike_note)},
                 *list(self.history)[-4:],
-                {"role": "user", "content": f"[游戏事件，不是玩家说的话] {desc}\n" +
+                {"role": "user", "content": (f"[你在罢工，必须遵守：{self.address().event_note()}]\n" if strike else "") +
+                 f"[游戏事件，不是玩家说的话] {desc}\n" +
                  ("用你的风格说两三句（八十字以内）。" if extra else "用你的风格说一句（二十五字以内）。") +
                  self._style_rules()}]
         if ev.get("_img"):

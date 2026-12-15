@@ -5,7 +5,7 @@
     [address_rule]
     required = ["主人"]           # 玩家说话里带这些词之一才算叫对
     strike_after = 2              # 连着几句没叫就罢工（第 1 句只提醒）
-    warn = "先冷冷地反问“你叫我什么？”……"      # 第一次没叫时给她的指示
+    warn_lines = ["【生气】你叫我什么？"]       # 第一次没叫时直接念其中一句（不经过大模型，必定生效）
     strike = "你在罢工：……"                     # 罢工期间回答玩家、对游戏事件开口时给她的指示
     recover = "他服软了：先说“哼，早这么乖不就好了。”……"   # 叫回来以后第一句的指示
     still_strike = "他叫了，但还在顶嘴：……"     # 叫了却在顶嘴时的指示（继续罢工）
@@ -49,6 +49,8 @@ class AddressRule:
         self.still_tmpl = data.get("still_strike") or DEFAULT_STILL
         dfy = data.get("defiance")
         self.defiance = [str(w) for w in (dfy if isinstance(dfy, list) else DEFAULT_DEFIANCE)]
+        wl = data.get("warn_lines") or ["你叫我什么？"]
+        self.warn_lines = [str(x) for x in (wl if isinstance(wl, list) else [wl]) if str(x).strip()]
         self.misses = 0
         self.state = self.NORMAL
 
@@ -73,7 +75,15 @@ class AddressRule:
             return tmpl
 
     def called_right(self, text: str) -> bool:
-        return any(w in (text or "") for w in self.required)
+        """说话里真的在叫“主人”才算。“我都没喊你主人”“凭什么叫你主人”“才不叫主人”“你不是我主人”不算（12-15 实机误判）。"""
+        t = re.sub(r"\s+", "", text or "")
+        for w in self.required:
+            ew = re.escape(w)
+            neg = re.compile(r"(没|不|别|凭什么|休想|甭|算什么|才不)(让我|要我|想让我)?(有|要|想|会|用)?(喊|叫|称呼|称|当|认|是)?(过)?(你)?(我的|我)?(做|为|作)?" + ew)
+            for m in re.finditer(ew, t):
+                if not neg.search(t[:m.end()][-(len(w) + 10):]):
+                    return True
+        return False
 
     def defiant(self, text: str) -> bool:
         t = re.sub(r"\s+", "", text or "")
@@ -102,6 +112,12 @@ class AddressRule:
         self.state = self.WARNED
         log.info("称呼规则：没叫%s，提醒一次", self.word)
         return self._fmt(self.warn_tmpl)
+
+    def warn_line(self) -> str:
+        """第一次没叫时直接念的一句（不交给大模型：实测 deepseek-flash 会无视提醒照样回答）。"""
+        import random
+
+        return random.choice(self.warn_lines) if self.warn_lines else "你叫我什么？"
 
     def event_note(self) -> str:
         """罢工期间对游戏事件开口时的指示。"""
