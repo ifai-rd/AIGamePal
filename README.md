@@ -102,6 +102,18 @@ ollama pull qwen3.5:9b    ← 16GB 以上显存再用，约 6.6GB，演人设更
 默认就是 4b，不用改。想用 9b：设置页面“灵智”里选，或在 `companion\config.local.toml` 写 `[llm]` 和 `model = "qwen3.5:9b"`。
 
 > 为什么默认 4b：实测（RTX 5070 12GB，4K）游戏自己占 5.7GB 显存；加 4b 共约 9.7GB，有余量；加 9b 共约 12.1GB，显存溢出，她说话从每秒 70 字掉到 16 字，游戏也会卡。
+
+**不想跑本地模型？用远程 AI 接口（DeepSeek 等）**
+
+显卡不够、或者不想让模型和游戏抢显存，可以跳过这一步，改用远程接口：
+
+1. 去 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 注册、充一点钱（陪聊很省，几块钱能用很久），创建一个 API Key
+2. 打开设置 → “灵智”，“用哪里的模型”选 **远程 AI 接口**，服务商选 DeepSeek，把 Key 粘进去，点“测试连接”
+3. 保存。默认模型是 `deepseek-v4-flash`（便宜、快）；也可以选 `deepseek-v4-pro`
+
+也支持阿里云百炼（通义千问，默认 `qwen-plus`），以及任何 OpenAI 兼容接口（硅基流动、OpenRouter、Kimi、智谱……选“其他”，填服务商文档里的地址）。
+
+注意：用远程接口时，你说的话、游戏状态和“看一眼”的截图会发给你选的服务商；Key 只存在你电脑上的 `companion\config.local.toml`。DeepSeek 默认模型看不了图，想用“看一眼”就选名字带 vl 的模型（比如百炼的 `qwen-vl-plus`）。
 也支持 LM Studio / llama.cpp 等 OpenAI 兼容接口：`provider = "openai"`，`base_url` 填它的地址（如 `http://127.0.0.1:1234/v1`）。
 
 ### 第 4 步：装陪伴程序
@@ -264,6 +276,7 @@ ollama pull qwen3.5:9b    ← 16GB 以上显存再用，约 6.6GB，演人设更
 - 立绘下方的状态会提示哪里出问题；`companion\spiritpal.log` 有详细日志
 - 双击 `setup.bat` 最后的环境检查，或运行 `.venv\Scripts\python -m spiritpal --check`
 - “连不上本地大模型” → Ollama 没开，或模型没下载
+- 用远程接口时：“API Key 不对” → 重新复制 Key；“余额不足” → 去服务商那里充值；“连不上” → 检查网络或代理
 
 **按 `` ` `` 没反应**：输入法可能吞了这个键，换成英文输入，或者在 `config.toml` 把 `push_to_talk` 改成别的键（如 `"caps_lock"`、`"f9"`、鼠标侧键 `"mouse_x1"`）。
 
