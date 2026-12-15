@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 480" width="400" height="480">
+  <!-- 大肥鱼·女王：简笔立绘。可替换部件 id：eyes_open / eyes_closed / mouth_closed / mouth_open / mouth_smile -->
+  <path d="M300 260 l80 -70 l-10 80 l10 80 z" fill="#7b74d6"/>
+  <ellipse cx="190" cy="270" rx="150" ry="125" fill="#8c86e0"/>
+  <ellipse cx="170" cy="320" rx="95" ry="60" fill="#c9c4ff"/>
+  <path d="M150 160 q40 -50 90 -10" stroke="#6b64c8" stroke-width="14" fill="none" stroke-linecap="round"/>
+  <path d="M120 330 q-40 30 -10 60 q20 -20 40 -40 z" fill="#7b74d6"/>
+  <polygon points="120,150 135,95 160,135 185,85 210,135 235,95 250,150" fill="#ffd34d" stroke="#c99a1a" stroke-width="5" stroke-linejoin="round"/>
+  <circle cx="185" cy="112" r="8" fill="#ff5f7a"/>
+  <g id="eyes_open"><ellipse cx="135" cy="245" rx="15" ry="18" fill="#1d1a33"/><circle cx="139" cy="238" r="5" fill="#fff"/>
+    <path d="M115 222 l38 10" stroke="#1d1a33" stroke-width="6" stroke-linecap="round"/></g>
+  <g id="eyes_closed" style="display:none"><path d="M118 248 q17 -10 34 0" stroke="#1d1a33" stroke-width="6" fill="none" stroke-linecap="round"/></g>
+  <g id="mouth_closed"><path d="M75 290 q20 -8 38 2" stroke="#1d1a33" stroke-width="6" fill="none" stroke-linecap="round"/></g>
+  <g id="mouth_open" style="display:none"><ellipse cx="92" cy="292" rx="16" ry="11" fill="#5b2a4a"/></g>
+  <g id="mouth_smile" style="display:none"><path d="M74 286 q20 18 40 2" stroke="#1d1a33" stroke-width="6" fill="none" stroke-linecap="round"/></g>
+  <circle cx="300" cy="150" r="10" fill="#c9c4ff" opacity="0.8"/><circle cx="325" cy="115" r="6" fill="#c9c4ff" opacity="0.7"/>
+</svg>

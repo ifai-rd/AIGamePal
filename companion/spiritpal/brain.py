@@ -18,6 +18,7 @@ from .feats import Feats
 from .persona_kit import fill, personalize
 from .llm import LLM, Chunk
 from . import offline_lines
+from .address_rule import AddressRule
 from .lines import (POOL_DESC, POOL_SIZE, allowed_numbers, bad_numbers, event_facts, is_repeat, themes_of, wrong_mood,
                     numbers_in, pool_key)
 
@@ -734,11 +735,27 @@ class Brain:
         self.history.append({"role": "assistant", "content": line})
         self._log_line(line)
 
+    def address(self) -> AddressRule | None:
+        """称呼规则（人设里写了 [address_rule] 才有）：换了角色或改了规则就重建，同一个角色保留罢工状态。"""
+        data = self.persona.get("address_rule", default=None)
+        cur = getattr(self, "_address_rule", None)
+        key = (self.persona.key, repr(data))
+        if cur is None or getattr(self, "_address_key", None) != key:
+            cur = AddressRule.from_persona(self.persona)
+            self._address_rule, self._address_key = cur, key
+        return cur
+
+    def on_strike(self) -> bool:
+        a = self.address()
+        return bool(a and a.on_strike)
+
     def _quick_line(self, ev: dict) -> bool:
         """残血、该喝药这种事，等 AI 想好一两秒就晚了：直接念人设里写好的短句。"""
         kind = ev.get("type", "")
         if not self.quick_urgent:
             return False
+        if self.on_strike():
+            return False   # 罢工中：写好的短句都是提醒和鼓励，不念；交给 AI 阴阳怪气地旁观
         if kind == "low_hp" and not ev.get("combat") and not ev.get("boss"):
             return False  # 不在打架时残血不急，交给 AI 慢慢说
         lines = self.persona.get("quick_lines", kind, default=None) or []
@@ -946,8 +963,13 @@ class Brain:
             f"不准编 Boss、敌人或招式的名字。\n"
             f"【你给玩家封的江湖称号】{'、'.join(Feats(mem).title_names()[-8:]) or '还没有'}\n"
             f"{roast_rule(self.roast)}"
+            f"{self._nickname_note()}"
             f"{extra}"
         )
+
+    def _nickname_note(self) -> str:
+        nick = str(self.persona.get("player_nickname", default="") or "").strip()
+        return f"玩家给自己起的昵称是“{nick}”：你心情好的时候（他听话、打得好）偶尔这么叫他，平时不用。\n" if nick else ""
 
     def _death_lines(self) -> str:
         log_ = self.session.get("death_log") or []
@@ -1281,6 +1303,10 @@ class Brain:
             self.ui.status("思考中…")
             if not auto:
                 self.ui.user_text(text)
+        # 称呼规则（比如女王要叫“主人”）：先更新状态，罢工时不查攻略
+        rule = None if (look or auto) else self.address()   # “看一眼”和自动搭话都不算玩家开口说话
+        rule_note = rule.on_user(text) if rule else ""
+        striking = bool(rule and (rule.on_strike or rule.state == AddressRule.WARNED))
         msgs = [{"role": "system", "content": self._system()}, *self.history,
                 {"role": "user", "content": text}]
         vc = self.cfg.get("vision", {}) or {}
@@ -1302,14 +1328,14 @@ class Brain:
         tools = TOOLS if self.llm.tools_supported else None
         mode = "chat"
         # 听起来像在问攻略：不指望模型自己去查（实测 4 个本地模型 24 次里 0 次主动调用），程序先查
-        if WHERE_RE.search(text) and not img and not self._region_known():
+        if WHERE_RE.search(text) and not img and not self._region_known() and not striking:
             self._answer_started = True
             self._say_plain(self._pick_fresh(WHERE_LINES, "where").format(me=self.persona.names["me"],
                                                                           call=self.persona.names["call"]))
             return
         # 只因为提到 Boss 就当问攻略不行：“你先别说了，我打 Boss”是要她安静（#41 复测两次都被当成问攻略）
         asks_quiet = self_tune.USER_ASK_RE.search(text) and not GUIDE_WORDS.search(re.sub(r"boss|首领", "", text, flags=re.I))
-        if GUIDE_WORDS.search(text) and not img and not asks_quiet:
+        if GUIDE_WORDS.search(text) and not img and not asks_quiet and not striking:
             mode = "guide"
             tools = None
             # 问的是哪个 Boss：问题里点名的，或者正在打的（“这关怎么过”）。资料里得真提到它才算查到，
@@ -1348,6 +1374,10 @@ class Brain:
 
         if mode == "chat":
             msgs[0]["content"] += "\n" + self_tune.describe(self._tune_now())
+        if rule_note:
+            msgs[0]["content"] += "\n【这一句的特别要求，优先于上面的规则】" + rule_note
+            if striking:
+                tools = None   # 罢工 / 提醒时不去查攻略
         self._last_user_text = text
         msgs = self._trim_for_image(msgs)   # 也记下这次带没带图（_trimmed_img）
 
@@ -1622,10 +1652,13 @@ class Brain:
             desc += f"（参考开场白，可以照着这个味道改说法：{greet}）"
         extra = ""
         rec = ev.get("_rec") or {}
+        strike = self.on_strike()
         # 备好的台词：零延迟，打架时一闪而过的事最需要
         key = pool_key(kind, ev)
         if kind == "map_changed" and cn:
             key = None  # 知道中文地名：现想一句带地名的
+        if strike:
+            key = None  # 罢工中：备好的台词是正常语气，不用；现想一句阴阳怪气的
         if key and not greet and not (rec.get("deaths") in AUTO_TIP_DEATHS):
             line = self._take_pool(key)
             if line:
@@ -1636,13 +1669,14 @@ class Brain:
                 # 台词池还没备好：换地图、复活这种马上就该开口的，先念写好的（回放里现想要 10 秒）
                 self._say_offline(kind, ev)
                 return
-        if (kind == "player_died" and self.auto_tips and ev.get("boss")
+        strike_note = ("\n【你在罢工，优先于上面的规则】" + self.address().event_note() + "\n") if strike else ""
+        if not strike and (kind == "player_died" and self.auto_tips and ev.get("boss")
                 and rec.get("deaths") in AUTO_TIP_DEATHS and not rec.get("beaten_at")):
             ref, ok = self._lookup_scored(f"{ev['boss']} 打法 技巧")
             if ok:
                 extra = ("【攻略资料，只能用这里的内容】\n" + ref[:1200] +
                          f"\n{self.persona.names['call']}在这个 Boss 手里死了好几次了：先用一句话安慰或调侃，再从资料里挑一个最关键的技巧告诉他。不准编资料里没有的。\n")
-        msgs = [{"role": "system", "content": self._system(extra)},
+        msgs = [{"role": "system", "content": self._system(extra + strike_note)},
                 *list(self.history)[-4:],
                 {"role": "user", "content": f"[游戏事件，不是玩家说的话] {desc}\n" +
                  ("用你的风格说两三句（八十字以内）。" if extra else "用你的风格说一句（二十五字以内）。") +
