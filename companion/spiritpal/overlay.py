@@ -11,7 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QApplication, QLineEdit, QMenu, QSystemTrayIcon, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 def _variant(svg: str, show: set[str], hide: set[str]) -> bytes:
@@ -451,43 +451,6 @@ def build_quick_menu(menu: QMenu, values: dict, on_set, extra: dict | None = Non
         a.triggered.connect(fn)
         menu.addAction(a)
     return menu
-
-
-class ChatInput(QLineEdit):
-    """打字聊天的小输入框。"""
-
-    def __init__(self, on_submit):
-        super().__init__(None)
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
-        self.setPlaceholderText("跟阿萤说点什么…（回车发送，Esc 取消）")
-        self.setStyleSheet("QLineEdit{font:15px 'Microsoft YaHei UI';padding:10px 14px;border-radius:12px;"
-                           "background:#1b1b24;color:#fff3dc;border:2px solid #ffd36b;}")
-        self.resize(520, 46)
-        self.on_submit = on_submit
-        self.returnPressed.connect(self._submit)
-
-    def popup(self, placeholder: str | None = None):
-        if placeholder:
-            self.setPlaceholderText(placeholder)
-        scr = QApplication.primaryScreen().availableGeometry()
-        self.move(scr.center().x() - self.width() // 2, scr.bottom() - 220)
-        self.clear()
-        self.show()
-        self.raise_()
-        self.activateWindow()
-        self.setFocus()
-
-    def keyPressEvent(self, e):
-        if e.key() == Qt.Key_Escape:
-            self.hide()
-            return
-        super().keyPressEvent(e)
-
-    def _submit(self):
-        t = self.text().strip()
-        self.hide()
-        if t:
-            self.on_submit(t)
 
 
 def make_tray(app, persona, actions: dict, on_show=None) -> QSystemTrayIcon:

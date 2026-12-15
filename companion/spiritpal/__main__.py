@@ -137,7 +137,7 @@ class App:
             try:
                 self.stt = build_stt(self.cfg["stt"], extra_hint=self.persona.name)
             except Exception as e:
-                log.error("语音识别加载失败（只能打字聊天）：%s", e)
+                log.error("语音识别加载失败（听不到你说话了）：%s", e)
             if ui: ui.status("加载语音合成…")
             tts = build_tts(self.cfg["tts"], self.persona.get("voice", default={}) or {})
             if hasattr(tts, "warmup"):  # GPT-SoVITS 冷启动第一句要二十多秒，后台先念一句
@@ -402,7 +402,7 @@ def run_gui(cfg, persona):
     from PySide6.QtWidgets import QApplication
 
     from .hotkey import Hotkeys
-    from .overlay import AvatarWindow, ChatInput, UiBus, make_tray
+    from .overlay import AvatarWindow, UiBus, make_tray
 
     qapp = QApplication(sys.argv)
     qapp.setQuitOnLastWindowClosed(False)
@@ -414,11 +414,8 @@ def run_gui(cfg, persona):
     win = AvatarWindow(persona, cfg["overlay"], bus, state_fn=lambda: app.link.state() if app.link else {}) if cfg["overlay"].get("enabled", True) else None
     if win:
         win.show()
-    chat = ChatInput(app.typed)
-    chat.setPlaceholderText(f"跟{persona.name}说点什么…（回车发送，Esc 取消）")
 
     def persona_changed(p):
-        chat.setPlaceholderText(f"跟{p.name}说点什么…（回车发送，Esc 取消）")
         if win:
             win.load_avatar(p.dir / ((p.get("avatar", default={}) or {}).get("file", "avatar.svg")))
     app.on_persona_changed = persona_changed
@@ -514,7 +511,6 @@ def run_gui(cfg, persona):
     keys = Hotkeys(hk, app.ptt_down, app.ptt_up, on_double=(lambda: threading.Thread(
         target=app.toggle_open_mic, daemon=True).start()) if (cfg.get("open_mic") or {}).get("double_tap", True) else None,
         combos={
-        hk.get("type_chat", ""): on_ui(chat.popup),
         hk.get("stop_talking", ""): stop_talking,
         hk.get("toggle_banter", ""): on_ui(toggle_banter),
         hk.get("look", ""): look_now,
@@ -547,7 +543,6 @@ def run_gui(cfg, persona):
 
     extra = {
         "-1": None,
-        "打字聊天": chat.popup,
         "看一眼屏幕": look_now,
         "让她闭嘴": stop_talking,
         "主动吐槽 开/关": toggle_banter,
