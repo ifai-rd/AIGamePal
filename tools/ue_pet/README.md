@@ -10,6 +10,8 @@
 ```
 # 1. Blender：自动加骨骼、做 14 段动作，导出 fbx（模型要先拆块并命名：Head、Arm.L、Arm.R、Tail……）
 blender -b -P tools\ue_pet\rig_pet.py -- D:\AI\pets\大肥鱼.glb D:\AI\pets\fish.fbx --height 42 --preview D:\AI\pets\fish_preview
+#    大肥鱼要先改成飞行姿势（放下手、压回被拎起的裙角、尾巴转到身后），在上面这行末尾加：
+#    --turn arm.L:Y:85 --turn arm.R:Y:-28 --turn tail:Z:62 --turn tail:X:-10 --unlift -x,0.125,0.4
 
 # 2. 虚幻：导入、建材质、烹饪、打包
 powershell -File tools\ue_pet\build_pet_pak.ps1 -UnrealRoot "D:\Epic Games\UE_5.7" -Fbx D:\AI\pets\fish.fbx -Name BigFatFish -WithMaterial
