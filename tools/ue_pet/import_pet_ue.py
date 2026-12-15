@@ -432,7 +432,9 @@ if WITH_MAT:
             ours.set_editor_property("texture_parameter_values", vals)
             # --vec="Color=1,1,1;Tint=1,1,1"：颜色参数（全局 + 图层），比如把母材质默认的暖色倍数改成白色
             #（12-15 实机：主角衣服材质 Cloth_03_b 带 Color=(1,0.52,0.18)，宠物围裙偏橙、裙子偏紫）
-            vec_arg = arg("--vec", "")
+            vec_arg = arg("--vec", "Albedo_Controls=0.7,1.1,1.5,0")   # 12-15 实机：R 饱和度、G 亮度、B 对比度；这组裙子不发紫、围裙不太橙（--vec=none 关掉）
+            if vec_arg.lower() == "none":
+                vec_arg = ""
             if vec_arg:
                 vv = list(ours.get_editor_property("vector_parameter_values"))
                 for item in vec_arg.split(";"):
