@@ -19,7 +19,7 @@
    飞行类动作都在第 5 步的姿势上加起伏；双马尾和裙摆带波浪，越往梢越慢半拍。
 7. 导出前（12-16 实机第一轮后改）：默认把飞行姿势做成静止姿势（--rest fly），因为游戏只能用 Lua 每帧转几根骨头，
    放打包动作会崩；上臂、大腿、头、裙摆总根、双马尾总根用游戏认的名字（arm_l arm_r leg_l leg_r head skirt hair），
-   Lua 在飞行姿势上叠小幅摆动。导出时缩到 --height 厘米（默认 43，游戏里 PetScale=1）、转 180 度（游戏里 PetYaw=0）。
+   Lua 在飞行姿势上叠小幅摆动。导出时缩到 --height 厘米（默认 43，游戏里 PetScale=1）、转 --turn 度（默认 90，实机测定；游戏里 PetYaw=0）。
    进虚幻打包时颜色用（12-16 实机三组对比选的 B 组）：
    build_pet_pak.ps1 ... -Name Aurelia -WithMaterial -ExtraArgs '--vec="Albedo_Controls=1.2,0.9,1.3,0"'
 8. 输出：<名字>.fbx（骨骼模型 + 14 段动作，直接给 build_pet_pak.ps1）、rigged.blend、<名字>_rigged.glb，
@@ -36,7 +36,7 @@ from mathutils import Matrix, Vector
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 if len(argv) < 2:
-    raise SystemExit("用法：rig_humanoid.py -- 输入.glb 输出文件夹 [--preview] [--size 512] [--height 43] [--rest fly|a]")
+    raise SystemExit("用法：rig_humanoid.py -- 输入.glb 输出文件夹 [--preview] [--size 512] [--height 43] [--rest fly|a] [--turn 90]")
 SRC, OUT = argv[0], argv[1]
 PREVIEW = "--preview" in argv
 SIZE = int(argv[argv.index("--size") + 1]) if "--size" in argv else 512
@@ -45,6 +45,9 @@ HEIGHT_CM = float(argv[argv.index("--height") + 1]) if "--height" in argv else 4
 # 静止姿势：fly（默认）= 把飞行姿势做成模型的静止姿势。12-16 实机：游戏只能“Lua 每帧转几根骨头”（放打包动作会崩），
 # 静止姿势是 A 字站姿的话，她在游戏里就一直站着悬空。a = 保留原来的 A 字站姿（以后能放动作了再用）
 REST = argv[argv.index("--rest") + 1] if "--rest" in argv else "fly"
+# 导出前绕竖轴转几度（Blender 里逆时针为正；虚幻里相当于 PetYaw 取反）。
+# 12-16 实机第三轮：转 180 度导出后要 PetYaw=90 才对（跑远看到后脑勺、朝镜头跑看到脸），所以默认转 90 度，游戏里 PetYaw=0
+TURN_DEG = float(argv[argv.index("--turn") + 1]) if "--turn" in argv else 90.0
 NAME = os.path.splitext(os.path.basename(SRC))[0]
 os.makedirs(OUT, exist_ok=True)
 
@@ -564,10 +567,10 @@ def bake_actions(rig, names, rec):
     return made
 
 
-def turn_around(obj, rig):
-    """12-16 实机：面朝 -Y 导出的人形宠物在游戏里要 PetYaw=180 才和主角同向。导出前把模型和骨架整个绕竖轴转 180 度，
-    游戏里 PetYaw 用默认的 0。只转静止姿势，动作是相对骨头的，不受影响。"""
-    r = Matrix.Rotation(math.pi, 4, "Z")
+def turn_around(obj, rig, back=False):
+    """导出前把模型和骨架整个绕竖轴转 TURN_DEG 度（back=True 转回来），游戏里 PetYaw 用默认的 0。
+    只转静止姿势，动作是相对骨头的，不受影响。"""
+    r = Matrix.Rotation(math.radians(-TURN_DEG if back else TURN_DEG), 4, "Z")
     obj.data.transform(r)
     rig.data.transform(r)
     bpy.context.view_layer.update()
@@ -701,7 +704,7 @@ def main():
         bake_anim_force_startend_keying=True, bake_anim_simplify_factor=0.0,
         path_mode="COPY", embed_textures=True, mesh_smooth_type="FACE",
     )
-    turn_around(obj, rig)   # 转回来，预览图的相机按面朝 -Y 摆
+    turn_around(obj, rig, back=True)   # 转回来，预览图的相机按面朝 -Y 摆
     for tr in rig.animation_data.nla_tracks:
         tr.mute = True
     print("动作：", ", ".join(f"{n}({f}帧)" for n, f in made))
