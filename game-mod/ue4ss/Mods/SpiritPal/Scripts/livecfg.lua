@@ -18,7 +18,7 @@ local REBUILD = { PetAsset = true, PetScale = true, PetYaw = true, PetFootOffset
 local BOOL = { ShowBubble = true, HideInCombat = true, PetAnimate = true }
 local ALIAS = { ShowName = "ShowNameTag" }
 local COLOR = { BodyColor = "body", WingColor = "wing", AccentColor = "accent", HairColor = "hair" }
-local STR = { Mode = true, NameTag = true, BossBehavior = true, IdleStyle = true, Skin = true }
+local STR = { Mode = true, NameTag = true, BossBehavior = true, IdleStyle = true, Skin = true, PoseForce = true }
 
 local function parseColor(s)
     local r, g, b = (s or ""):match("^%s*([%d%.]+)%s*,%s*([%d%.]+)%s*,%s*([%d%.]+)")

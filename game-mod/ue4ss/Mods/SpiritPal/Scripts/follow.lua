@@ -470,6 +470,7 @@ function Follow:step(dt, input)
         combat = cb, gait = gname, tooClose = self.tooClose,
         teleported = self.teleported, speed = myspeed, idle = self.idleBlend, perch = self.perchBlend,
         walk = self.walkBlend, step = self.stepPhase,
+        talking = input.talking and true or false,   -- 在说话（整句话期间一直为真；头部挤压是一跳一跳的，不能拿来判断）
     }
 end
 

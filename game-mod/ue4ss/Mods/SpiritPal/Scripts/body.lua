@@ -541,7 +541,9 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
         require("uepet").pose(self.uePet, {
             body = (Body.hdMotion(t_, wing, headScale, self.cfg, actBody, actW, walk)),
             part = function(role) return Body.partMotion(role, t_, wing, headScale, self.cfg, partsAct, actW, walk) end,
-            frame = self.hdFrame, dt = dt, st = st, talking = talking, act = actKey, blend = self.cfg.PoseBlend,
+            -- 12-16 实机：说话时头部挤压一跳一跳，拿它判断“在说话”会每 0.1 秒变一次，说话姿势一直摆不出来；用跟随状态里的说话标记
+            frame = self.hdFrame, dt = dt, st = st, talking = (st and st.talking ~= nil) and st.talking or talking,
+            act = actKey, blend = self.cfg.PoseBlend, force = self.cfg.PoseForce,
         })
     end
     for pi_, p in ipairs(self.parts) do

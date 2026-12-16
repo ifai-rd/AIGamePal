@@ -63,6 +63,8 @@ def test_pose_table_loads_and_picks():
     assert pick("{ walk = 1, speed = 50 }") == "stand"
     assert pick("{ speed = 0 }", False, "wave") == "wave"
     assert pick("{ speed = 0 }", False, "spin") == "hover", "姿势表里没有的小动作照旧"
+    force = lambda f: L.globals().P.posePick(Pz, L.eval("{ speed = 0 }"), False, None, f)  # noqa: E731
+    assert force("wave") == "wave" and force("rest") is None and force("") == "hover"
 
 
 def test_engine_calls_only_while_switching():
@@ -96,7 +98,16 @@ def test_slerp_ends():
     assert abs(abs(qh.W) - 1) < 1e-6
 
 
+def test_talking_flag_from_follow():
+    """说话时头部挤压一跳一跳，跟随状态里要有整句话期间都为真的 talking。"""
+    src = (SCRIPTS / "follow.lua").read_text(encoding="utf-8")
+    assert "talking = input.talking" in src
+    body = (SCRIPTS / "body.lua").read_text(encoding="utf-8")
+    assert "st.talking" in body
+
+
 if __name__ == "__main__":
+    test_talking_flag_from_follow()
     test_pose_table_loads_and_picks()
     test_engine_calls_only_while_switching()
     test_slerp_ends()

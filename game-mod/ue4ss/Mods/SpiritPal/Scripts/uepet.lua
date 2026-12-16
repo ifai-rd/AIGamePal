@@ -386,8 +386,13 @@ function M.loadPoses(comp, path)
 end
 
 -- 现在该摆哪个姿势（纯 Lua）。nil = 静止姿势
-function M.posePick(P, st, talking, act)
+function M.posePick(P, st, talking, act, force)
     local poses = P.lib.poses
+    -- 排查用：settings.txt 里写 PoseForce<Tab>wave 就一直摆这个姿势（rest = 静止姿势），空着就按状态选
+    if force and force ~= "" then
+        if force == "rest" then return nil end
+        if poses[force] then return force end
+    end
     if act and poses[act] then return act end
     local s = M.stateOf(st, talking)
     if s == "walk" or s == "idle" then s = "stand" elseif s == "perch" then s = "hover" end
@@ -417,7 +422,7 @@ end
 function M.poseStep(pet, P, m)
     local done = {}
     if not P then return done end
-    local want = M.posePick(P, m.st, m.talking, m.act) or false
+    local want = M.posePick(P, m.st, m.talking, m.act, m.force) or false
     if want ~= P.to then
         for _, b in ipairs(P.bones) do P.from[b] = P.cur[b] or M.ID end
         P.to, P.t = want, 0
