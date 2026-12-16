@@ -54,3 +54,35 @@ powershell -File tools\ue_pet\build_pet_pak.ps1 -UnrealRoot "D:\Epic Games\UE_5.
 - 工程必须叫 `ProjectPBZ`，资源路径 `/Game/AIGamePal/...` 才和游戏对上；只打包我们自己的资源，不碰游戏原有文件。
 - 游戏用 IoStore（.utoc/.ucas），容器名以 `_P` 结尾放进 `~mods` 才会被优先加载，旁边要有一个同名的小 .pak。
 - 参考了社区给这个游戏做换装 mod 的公开做法。还没在实机跑通过，第一次跑通后把踩的坑补在这里。
+
+## 人形宠物实机踩坑（金发女王 Aurelia，12-16 游戏电脑实测）
+
+### 打包
+- `-UnrealRoot` 要写引擎的实际位置。游戏电脑上是 `D:\UnrealEngine\UE_5.7`，上面示例里的 `D:\Epic Games\UE_5.7` 在这台机器上不存在。
+- 带 `-WithMaterial` 第二次打包会失败。先报 `The asset 'MAI_Character' already exists … CanCreateAsset … return false`，再报 `AttributeError: 'NoneType' object has no attribute 'set_editor_property'`。原因是命令行模式下 `does_asset_exist` 返回 false，但文件其实已经在了。目前的绕法：每次打包前，把 `ProjectPBZ\Plugins\AkashaEffects\Content\MaterialLibrary\Template\Character\MAI_Character.uasset` 挪到别的目录。
+- 游戏里颜色发灰发白，用 `-ExtraArgs "--vec=Albedo_Controls=R,G,B,A"` 调。试过三组：1.0,1.0,1.2,0、1.2,0.9,1.3,0、1.0,1.1,1.0,0，最后选了 1.2,0.9,1.3,0。
+- 朝向：glb 的正面是 +Z。导出时不转 90 度，游戏里 PetYaw 0 是侧着的（导出已在 73f5e1c 修正）。换模型后先拍一张看朝向，再调别的。
+
+### 动作
+- 不要用 `PetAnimMode anim`（直接在模型上播放动作）。14 段动作都能加载，但游戏随后就会崩：崩溃转储里是 KERNELBASE 的 RaiseException。人形宠物改用 bones 模式加关键姿势表（pose_*.lua）。
+- 别用“头部挤压”判断是否在说话：这个值一跳一跳的，说话姿势每 0.1 秒切一次，根本摆不出来。要用整句话期间一直为真的说话标记。
+- 关键姿势里手臂的转向容易错：
+  - 转角带不带取反，第四轮手往身体里面抬，第五轮又变成往身后伸。
+  - 改完先在 Blender 里出每个姿势的正面对照图，确认左右手和方向，再进游戏验证。
+
+### 在游戏里验证姿势
+- 她默认落在主角右肩，脸和镜头朝同一个方向，主角背的长枪又正好竖在她头顶，举起的手会被挡住，看不到正脸。
+- 看手的时候，先在 settings.txt 临时加这几行，再到开阔处站定：
+  - `PerchDelay 60`（不落肩）、`SideOffset 150`、`HeightOffset 120`、`PetYaw 180`（脸朝镜头）、`PetScale 2`（放大一倍）
+  - 用 `PoseForce <姿势名>` 让她一直摆这个姿势，测完删掉
+- 判断左右手：
+  - 她脸朝镜头时，她的右手在画面左边
+  - 侧身、脸朝画面左边时，远离镜头的那只是她的右手：它会被靠近镜头的那束头发挡住一部分
+- settings.txt 里改 Pet 开头的设置会重建宠物，约 2 秒后生效。重建后，日志里会重新打一行“虚幻模型 …关键姿势 …”。
+- 小动作大约每 20～30 秒换一次，切回去也快。要等日志出现“小动作：…”那一行，再在 1～2 秒内截图。
+- 帧率看 `runtime\state.json` 的 gameFps。这次换姿势前后一直是 99～101。
+
+### 测试纪律
+- 测试时陪伴程序要用本地模型：`config.local.toml` 的 `[llm] provider = "ollama"`（千问），不要用远程的 DeepSeek。
+- 往游戏电脑部署前，核对装上去的文件和目标提交逐字节一致。`git fetch` 可能中途断开（curl 18），不报错时本地仍是旧提交，容易把旧文件当新文件装上去。
+- 先确认游戏没在运行再开测。测完要关掉自己开的游戏和陪伴程序，并把临时改的 settings.txt 恢复成原文件。
