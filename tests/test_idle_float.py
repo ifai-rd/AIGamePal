@@ -75,6 +75,50 @@ def test_follows_down_a_slope_and_up_stairs():
     assert abs(up - base) < 20, (base, up)
 
 
+def test_keeps_up_on_real_stairs():
+    """12-16 第十五轮实机：台阶一级一级往上（每级很快升 18 厘米），她一直比肩膀低。
+    台阶不能当成跳跃冻住高度，要边走边跟上去。"""
+    L = new_lua()
+    lag = L.execute(r'''
+    local cfg = require("config"); local F = require("follow"); local f = F.new(cfg)
+    local function stairs(t)
+      local k = math.floor(t / 0.25); local r = (t % 0.25) / 0.05
+      return (k + math.min(r, 1)) * 18
+    end
+    local worst = 0
+    for i = 1, 60 * 4 do
+      local t = i / 60
+      local z = stairs(t)
+      local vz = (z - stairs(t - 1/60)) * 60
+      local p = {X = 150 * t, Y = 0, Z = z}
+      local out = f:step(1/60, {player=p, playerVel={X=150,Y=0,Z=vz}, camYaw=0, camPitch=-10,
+                                camPos={X=p.X-300,Y=0,Z=60}, fps=60})
+      if t > 1 then worst = math.max(worst, (z + 60) - out.pos.Z) end
+    end
+    return worst
+    ''')
+    assert lag < 55, ("上台阶时落后太多", lag)
+    print(f"上台阶：最多比平时低 {lag:.0f} 厘米")
+
+
+def test_keeps_up_running_up_long_stairs():
+    """一直往上跑（竖直速度一直很大但不是抛物线），不能当成跳冻住高度。"""
+    L = new_lua()
+    lag = L.execute(r'''
+    local cfg = require("config"); local f = require("follow").new(cfg)
+    local worst = 0
+    for i = 1, 60 * 4 do
+      local t = i / 60; local z = math.min(t, 3) * 300
+      local p = {X = 300 * t, Y = 0, Z = z}
+      f:step(1/60, {player=p, playerVel={X=300,Y=0,Z=(t < 3) and 300 or 0}, camYaw=0, camPitch=-10,
+                    camPos={X=p.X-300,Y=0,Z=60}, fps=60})
+      if t > 1 and t < 3 then worst = math.max(worst, z - f.zRef) end
+    end
+    return worst
+    ''')
+    assert lag < 80, ("一直往上跑时高度冻住了", lag)
+
+
 def test_pulls_in_when_blocked():
     L = new_lua()
     _, free, _ = _run_z(L, L.eval("function(t) return 0 end"), 4)
@@ -86,5 +130,7 @@ if __name__ == "__main__":
     test_float_is_default_and_stays_near()
     test_height_does_not_follow_hops_and_bumps()
     test_follows_down_a_slope_and_up_stairs()
+    test_keeps_up_on_real_stairs()
+    test_keeps_up_running_up_long_stairs()
     test_pulls_in_when_blocked()
     print("ok")

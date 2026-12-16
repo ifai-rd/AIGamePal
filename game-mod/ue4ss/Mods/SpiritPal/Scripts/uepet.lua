@@ -415,7 +415,9 @@ function M.loadPoses(comp, path)
     end
     local note = table.concat(names, " ") .. "（" .. #bones .. " 根骨头，飘荡 " .. #flow .. " 根"
         .. (#missing > 0 and ("，找不到 " .. table.concat(missing, " ")) or "") .. "）"
-    return { lib = lib, bones = bones, rest = rest, fname = fname, flow = flow, flowAt = 0, cur = {}, from = {}, to = false, t = 1 }, note
+    local flowOf = {}
+    for _, f in ipairs(flow) do flowOf[f.b] = f end
+    return { lib = lib, bones = bones, rest = rest, fname = fname, flow = flow, flowOf = flowOf, flowAt = 0, cur = {}, from = {}, to = false, t = 1 }, note
 end
 
 -- 现在该摆哪个姿势（纯 Lua）。nil = 静止姿势
@@ -513,8 +515,12 @@ function M.poseStep(pet, P, m)
         -- 按状态选出来的姿势要稳定 PoseHold 秒才换；小动作、说话、排查开关马上换
         if want ~= P.pend then P.pend, P.pendT = want, 0 end
         P.pendT = P.pendT + (m.dt or 1 / 60)
-        local now = (m.force and m.force ~= "") or want == "talk" or (m.act and want == m.act)
-        if now or P.pendT >= (m.hold or 0.6) then
+        -- 12-16 站长：手“抬起来嗖一下又收回去”。说话时速度一会儿过快飞线一会儿不过，说话姿势马上进、过一会儿又被换掉，手就一抬一收。
+        -- 所以说话姿势也要稳一小会儿才进（0.25 秒），离开说话姿势要稳 1.5 秒
+        local now = (m.force and m.force ~= "") or (m.act and want == m.act)
+        local hold = m.hold or 0.6
+        if want == "talk" then hold = math.min(hold, 0.25) elseif P.to == "talk" then hold = math.max(hold, m.talkHold or 1.5) end
+        if now or P.pendT >= hold then
             for _, b in ipairs(P.bones) do P.from[b] = P.cur[b] or M.ID end
             P.to, P.t, P.pend = want, 0, nil
         end
@@ -534,6 +540,10 @@ function M.poseStep(pet, P, m)
         local q = M.slerp(P.from[b], tq, k)
         P.cur[b] = q
         local base = M.qmul(q, P.rest[b])
+        -- 12-16 站长：双马尾疯狂抖。切换姿势时这里设的是不带飘荡的角度，下一帧飘荡又设带飘荡的，两边差几度来回跳；
+        -- 飘荡骨头在这里也带上同一个飘荡角
+        local fl = P.flowOf and P.flowOf[b]
+        if fl and (m.flowPerFrame or 2) > 0 then base = M.qmul(M.flowQuat(fl, m.t or 0, m.flowAmp), base) end
         if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(M.poseSway(P, b, m.part(b))), base) end
         U.ok(pet.comp, "SetBoneRotationByName", P.fname[b] or FName(b), M.quatToRot(base), 1)
         done[b] = true

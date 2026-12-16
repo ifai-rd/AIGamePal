@@ -325,17 +325,30 @@ function Follow:step(dt, input)
         local pzNow = input.player.Z
         local vz = (input.playerVel and input.playerVel.Z) or 0
         if not self.zRef or self.teleported then self.zRef = pzNow end
+        -- 第十五轮实机：上台阶时每一级都被当成一次跳，高度一直冻着，她总比肩膀低。
+        --   所以：落地（竖直速度小了一小会儿）就不算在空中；竖直速度一直差不多（跑楼梯、冲坡，不是抛物线）也不算；
+        --   超时放开以后冷却一会儿不再算跳。
+        self.zCool = max(0, (self.zCool or 0) - dt)
+        self.zLow = (abs(vz) < 60) and (self.zLow or 0) + dt or 0
         if self.airT then
             self.airT = self.airT + dt
-            if self.airT > (c.FlyZAirHold or 1.2) or (abs(pzNow - self.airZ) < 20 and abs(vz) < 60) then self.airT = nil end
-        elseif abs(vz) > (c.FlyZAirSpeed or 150) then
-            self.airT, self.airZ = 0, pzNow - vz * dt
+            if self.airT > (c.FlyZAirHold or 1.2) then
+                self.airT, self.zCool = nil, 0.8
+            elseif (abs(pzNow - self.airZ) < 20 and abs(vz) < 60) or (self.airT > 0.2 and self.zLow > 0.12) then
+                self.airT = nil
+            elseif self.airT > 0.25 and abs(vz - self.airV) < 150 then
+                self.airT, self.zCool = nil, 0.8
+            end
+        elseif self.zCool <= 0 and abs(vz) > (c.FlyZAirSpeed or 280) and abs(vz - (self.zPrevV or 0)) > 150 then
+            -- 起跳是竖直速度一下子变大；一直这么快（长楼梯）不算
+            self.airT, self.airZ, self.airV = 0, pzNow - vz * dt, vz
         end
+        self.zPrevV = vz
         if not self.airT then
             local d = pzNow - self.zRef
             local dead = c.FlyZDeadband or 15
             local over = (d > dead and d - dead) or (d < -dead and d + dead) or 0
-            self.zRef = self.zRef + over * min(1, dt * (c.FlyZFollow or 3.0)) + (d - over) * min(1, dt * (c.FlyZCenter or 0.5))
+            self.zRef = self.zRef + over * min(1, dt * (c.FlyZFollow or 6.0)) + (d - over) * min(1, dt * (c.FlyZCenter or 0.5))
         end
     end
     -- 躲东西（竹子、墙）：main.lua 从角色到目标点打射线，挡住了就给 input.clear（0～1，能飞出去多远的比例）

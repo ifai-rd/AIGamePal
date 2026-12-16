@@ -128,6 +128,26 @@ def test_pose_hold_no_flapping():
     assert L.eval("PET.poses.to") == "wave", "小动作马上换"
 
 
+def test_talk_pose_does_not_pop_in_and_out():
+    """12-16 站长：手抬起来嗖一下又收回去。边说话边飞、速度在快飞线上下，说话姿势不能一进一出。"""
+    L = new_lua()
+    L.execute("PET = P.build(BODY, CFG); HOLD = 0.6")
+    L.execute("RUN(PET, 60, { speed = 200 }, true, nil, 0)")
+    assert L.eval("PET.poses.to") == "talk"
+    changes, last = 0, "talk"
+    for k in range(8):   # 0.7 秒快飞、0.4 秒慢，来回
+        for sp, n, f0 in ((500, 42, 60 + k * 66), (200, 24, 102 + k * 66)):
+            L.execute(f"RUN(PET, {n}, {{ speed = {sp} }}, true, nil, {f0})")
+            cur = L.eval("PET.poses.to")
+            if cur != last:
+                changes, last = changes + 1, cur
+    assert changes == 0, ("说话姿势一进一出", changes)
+    L.execute("RUN(PET, 20, { speed = 0 }, false, nil, 800)")
+    assert L.eval("PET.poses.to") == "talk", "话说完了也不马上收手"
+    L.execute("RUN(PET, 120, { speed = 0 }, false, nil, 820)")
+    assert L.eval("PET.poses.to") == "hover"
+
+
 def test_flow_hair_and_skirt():
     """头发、裙摆一直小幅度飘：每根角度小、发梢比发根摆得大、各片相位错开；每帧只设两根。"""
     import math
@@ -141,6 +161,42 @@ def test_flow_hair_and_skirt():
     assert abs(ang(7, 1.0) - ang(8, 1.0)) > 0.1, "裙摆每片相位不同"
     n = L.eval("P.flowStep(PET, PET.poses, { t = 1, flowPerFrame = 2 }, {})")
     assert n == 2
+
+
+def test_tails_do_not_jitter_while_switching():
+    """12-16 站长：双马尾疯狂抖动。切换姿势时姿势表和飘荡两边轮流设同一根发束，角度要接得上，不能来回跳。"""
+    L = new_lua()
+    L.execute(r'''
+    PET = P.build(BODY, CFG)
+    ROT = {}
+    COMP.SetBoneRotationByName = function(self, n, r, sp)
+      SETS[#SETS + 1] = n
+      if n == "twintail3.L" then ROT[#ROT + 1] = { r = P.rotToQuat(r), f = FR } end
+    end
+    function RUN2(n, st, f0, t0)
+      for i = 1, n do
+        FR = f0 + i
+        P.pose(PET, { part = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end, frame = FR,
+          dt = 1 / 60, t = t0 + i / 60, st = st, talking = false, blend = 0.9, hold = 0, flowPerFrame = 2 })
+      end
+    end
+    RUN2(120, { speed = 200 }, 0, 0)
+    for k = 1, 4 do RUN2(90, { speed = 0 }, k * 180, k * 3); RUN2(90, { speed = 400 }, k * 180 + 90, k * 3 + 1.5) end
+    ''')
+    rots = L.eval("ROT")
+    worst = 0
+    prev = None
+    for i in range(1, len(rots) + 1):
+        e = rots[i]
+        q = e.r
+        if prev is not None:
+            d = abs(q.X * prev.X + q.Y * prev.Y + q.Z * prev.Z + q.W * prev.W)
+            gap = max(1, e.f - pf)
+            worst = max(worst, 2 * math.degrees(math.acos(min(1, d))) / gap)
+        prev, pf = q, e.f
+    assert len(rots) > 50
+    assert worst < 4, ("发梢相邻两次设的角度差太大（会抖）", worst)
+    print(f"发梢每帧最多变 {worst:.1f} 度")
 
 
 def test_talking_flag_from_follow():
@@ -158,5 +214,7 @@ if __name__ == "__main__":
     test_talking_flag_from_follow()
     test_pose_table_loads_and_picks()
     test_engine_calls_only_while_switching()
+    test_tails_do_not_jitter_while_switching()
+    test_talk_pose_does_not_pop_in_and_out()
     test_slerp_ends()
     print("ok")
