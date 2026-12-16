@@ -20,8 +20,8 @@
 7. 导出前（12-16 实机第一轮后改）：默认把飞行姿势做成静止姿势（--rest fly），因为游戏只能用 Lua 每帧转几根骨头，
    放打包动作会崩；上臂、大腿、头、裙摆总根、双马尾总根用游戏认的名字（arm_l arm_r leg_l leg_r head skirt hair），
    Lua 在飞行姿势上叠小幅摆动。导出时缩到 --height 厘米（默认 43，游戏里 PetScale=1）、转 --turn 度（默认 90，实机测定；游戏里 PetYaw=0）。
-   进虚幻打包时颜色用（12-16 实机三组对比选的 B 组）：
-   build_pet_pak.ps1 ... -Name Aurelia -WithMaterial -ExtraArgs '--vec="Albedo_Controls=1.2,0.9,1.3,0"'
+   进虚幻打包时颜色用（12-16 实机比了五版，站长选的 D 组：亮一点、对比低一点，不发脏）：
+   build_pet_pak.ps1 ... -Name Aurelia -WithMaterial -ExtraArgs '--vec="Albedo_Controls=1.2,1.0,1.15,0"'
 8. 关键姿势表 pose_<名字>.lua（12-16：游戏放打包动作必崩）：从动作里挑几帧，写每根骨头相对静止姿势的转角，
    拷到 game-mod/ue4ss/Mods/SpiritPal/Scripts/，游戏里 uepet.lua 按状态在这几个姿势之间平滑切换。
 9. 输出：<名字>.fbx（骨骼模型 + 14 段动作，直接给 build_pet_pak.ps1）、rigged.blend、<名字>_rigged.glb，
