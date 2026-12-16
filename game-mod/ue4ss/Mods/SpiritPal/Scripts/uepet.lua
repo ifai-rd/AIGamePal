@@ -136,6 +136,21 @@ function M.build(body, cfg)
     U.ok(comp, "SetCastShadow", cfg.PetCastShadow ~= false)
     local matNote = "包里自带材质"
     if (cfg.PetMatProbe or 0) > 0 then pcall(M.probeMaterial, comp) end
+    -- 排查材质发虚（第二十三轮：母材质是 Masked，有 Fade 参数，她静止时也像网点半透明）：
+    -- PetMatFade 写了数就给槽 0 做一个动态材质实例，把 Fade 设成这个数（只在生成时做一次）
+    if tonumber(cfg.PetMatFade) then
+        pcall(function()
+            local m0 = U.call(comp, "GetMaterial", 0)
+            local mid = U.valid(m0) and U.call(comp, "CreateDynamicMaterialInstance", 0, m0, FName("None"))
+            if U.valid(mid) then
+                local ok = U.ok(mid, "SetScalarParameterValue", FName("Fade"), tonumber(cfg.PetMatFade))
+                local back = U.call(mid, "K2_GetScalarParameterValue", FName("Fade"))
+                U.log(string.format("材质排查：Fade 设成 %s（%s），读回 %s", tostring(cfg.PetMatFade), ok and "成功" or "失败", tostring(back)))
+            else
+                U.log("材质排查：做不出动态材质实例")
+            end
+        end)
+    end
     -- PetMaterial：
     --   auto（默认）：模型槽上是包里带的材质实例（MI_<名字>，打包时用“替身母材质”接到游戏角色材质上、贴图烹好写死）就用它；
     --     不是的话（旧包）按 char 处理。12-15 实机：这样宠物有颜色、受光照，和游戏角色一个质感。
