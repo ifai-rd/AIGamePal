@@ -6,7 +6,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "companion"))
-from spiritpal.brain import ACKS, Brain  # noqa: E402
+from spiritpal.brain import ACK_DELAY, ACKS, Brain  # noqa: E402
 from spiritpal.config import load_config, load_persona  # noqa: E402
 from spiritpal.guides import WebGuides  # noqa: E402
 from spiritpal.llm import Chunk  # noqa: E402
@@ -74,7 +74,7 @@ def is_ack(text, b):
 
 
 def test_slow_answer_gets_ack_first():
-    b, llm, spoken = make("【开心】你今天状态不错嘛。", 2.5)
+    b, llm, spoken = make("【开心】你今天状态不错嘛。", ACK_DELAY["think"] + 1.0)   # 比“应一声”的等待长 1 秒（原来写死 2.5，和 think 的 2.5 秒一样，CI 上偶尔抢不过）
     b.user_said("你觉得我今天打得怎么样")
     settle(b)
     assert len(spoken) == 2 and is_ack(spoken[0], b) and spoken[0] in b.ack_lines()["think"], spoken
