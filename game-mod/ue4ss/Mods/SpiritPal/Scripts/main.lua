@@ -366,7 +366,24 @@ local function frame()
     local footZ, groundZ = nil, nil
     if canWalk then footZ, groundZ = S.ground:update(now, ctx.world, ctx.pawn, ploc, S.follow.groundSpot or S.follow.pos, S.body.actor) end
 
+    -- 躲东西：每 0.15 秒从角色肩膀高度往她想去的位置打一条射线（每帧平均约 0.1 次引擎调用），射线出错 3 次就不打了
+    if cfg.AvoidObstacles ~= false and S.body.actor and (S.clearFails or 0) < 3 and now >= (S.nextClear or 0) then
+        S.nextClear = now + 0.15
+        local tg = S.follow.wantTarget
+        if tg then
+            -- 起点往她那边挪 35 厘米，不打到角色身上背的武器
+            local hx, hy = tg.X - ploc.X, tg.Y - ploc.Y
+            local hl = math.sqrt(hx * hx + hy * hy)
+            local k = hl > 1 and math.min(35, hl * 0.5) / hl or 0
+            local from = { X = ploc.X + hx * k, Y = ploc.Y + hy * k, Z = ploc.Z + 50 }
+            local f = S.ground:clearance(ctx.world, { ctx.pawn, S.body.actor }, from, tg, 30)
+            if f == nil then S.clearFails = (S.clearFails or 0) + 1 else S.clear = f end
+        end
+    end
+
     local out = S.follow:step(dt, {
+        clear = S.clear,
+        bobScale = (S.body.uePet and S.body.uePet.poses) and (cfg.HumanBobScale or 0.35) or 1,
         fps = S.gameFps,
         player = ploc, playerVel = pvel, camYaw = yaw, camPitch = camPitch, camPos = camPos,
         combat = inCombat(), talking = talkingNow, emoteExcite = excite,
@@ -396,7 +413,13 @@ local function frame()
             local wantScale = cfg.Scale * (out.scaleMul or 1) * sc
             local scl = nil
             if not S.scaleSet or math.abs(wantScale - (S.curScale or 0)) > 0.01 then scl = wantScale; S.curScale = wantScale end
-            S.body:place(pos, out.yaw, out.pitch, out.roll, scl, out.teleported or S.leaveJump)
+            -- 人形宠物（有关键姿势表）：快飞姿势本身已经前倾，整体再按速度前倾就几乎趴平了（12-16 站长：用力过猛），收小
+            local pitch, roll = out.pitch, out.roll
+            if S.body.uePet and S.body.uePet.poses then
+                local k = cfg.HumanLeanScale or 0.35
+                pitch, roll = (pitch or 0) * k, (roll or 0) * k
+            end
+            S.body:place(pos, out.yaw, pitch, roll, scl, out.teleported or S.leaveJump)
             S.leaveJump = false
             S.scaleSet = true
             S.body:applyTransforms(out.wing, out.scale, out.glow, dt, out)

@@ -6,11 +6,11 @@ local U = require("util")
 local M = {}
 
 local NUM = {
-    Scale = { 0.4, 2.5 }, SideOffset = { 20, 200 }, HeightOffset = { 20, 220 }, BackOffset = { -60, 120 },
+    Scale = { 0.4, 2.5 }, SideOffset = { 20, 250 }, HeightOffset = { 20, 220 }, BackOffset = { -60, 120 },
     LightIntensity = { 0, 5000 }, LightRadius = { 50, 800 }, BubbleFontSize = { 12, 40 },
     WingAmplitude = { 0.3, 1.8 }, IdleOrbitRadius = { 40, 250 },
     PerchDelay = { 2, 60 }, PerchSide = { 0, 80 }, PerchHeight = { 20, 140 },
-    FloatSide = { 0, 200 }, FloatHeight = { 0, 220 }, FloatBack = { -60, 150 },
+    FlyZDeadband = { 0, 200 }, FlyZFollow = { 0.1, 10 }, FlyZCenter = { 0, 5 }, HumanLeanScale = { 0, 1 }, HumanBobScale = { 0, 2 }, HumanFlowPerFrame = { 0, 6 }, HumanFlowAmp = { 0, 3 },
     PoseBlend = { 0.1, 3 }, HumanSwayScale = { 0, 2 }, HumanHairSway = { 0, 30 },
     PetScale = { 0.01, 200 }, PetCharMaterialSkip = { 0, 20 }, PetYaw = { -180, 180 }, PetFootOffset = { -100, 200 },
 }

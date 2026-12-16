@@ -40,6 +40,27 @@ function Ground:trace(world, ignore, x, y, top, bottom)
     return p.Z
 end
 
+-- 躲东西（12-16 站长：不能穿过竹子）：从 from 到 to 打一条射线，返回能飞出去的比例（1＝没挡着），出错返回 nil
+function Ground:clearance(world, ignore, from, to, margin)
+    local ksl = U.find("/Script/Engine.Default__KismetSystemLibrary")
+    if not ksl then return nil end
+    local hit = {}
+    local ok, r = pcall(function()
+        return ksl:LineTraceSingle(world, from, to, 0, false, ignore, 0, hit,
+            true, { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0)
+    end)
+    if not ok then return nil end
+    if not r then return 1 end
+    local p = U.vec(U.field(hit, "ImpactPoint")) or U.vec(U.field(hit, "Location"))
+    if not p then return 1 end
+    local dx, dy, dz = to.X - from.X, to.Y - from.Y, to.Z - from.Z
+    local total = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if total < 1 then return 1 end
+    local hx, hy, hz = p.X - from.X, p.Y - from.Y, p.Z - from.Z
+    local d = math.sqrt(hx * hx + hy * hy + hz * hz)
+    return math.max(0.15, math.min(1, (d - (margin or 30)) / total))
+end
+
 -- 每帧调用。返回 角色脚下的地面高度, 精灵脚下的地面高度（nil＝不知道，false＝脚下是空的）
 -- 12-14 实机：只按“角色位置 − 胶囊体半高”算脚底，精灵落到了地面以下看不见。现在角色脚下也打射线，以射线为准；
 -- 两条射线轮流打（每条 0.4 秒一次），每帧平均调用次数不变。

@@ -535,7 +535,7 @@ ACTIONS = [
     ("idle", 60, a_idle), ("walk", 24, a_walk),
     ("hover", 48, make_fly(10, 8, 0.02, 5, 3, 22, 40)), ("float", 90, a_float),
     ("fly", 36, make_fly(24, 12, 0.015, 15, 7, 40, 70)),
-    ("flyfast", 24, make_fly(36, 18, 0.01, 20, 12, 60, 85)),
+    ("flyfast", 24, make_fly(28, 14, 0.01, 20, 12, 50, 80)),   # 12-16 站长：原来 36 度趴太平
     ("talk", 30, a_talk),
     ("stretch", 78, a_stretch), ("look", 90, a_look), ("spin", 48, a_spin), ("hop", 42, a_hop), ("wag", 66, a_wag),
     ("wave", 72, a_wave), ("scratch", 66, a_scratch), ("doze", 120, a_doze),

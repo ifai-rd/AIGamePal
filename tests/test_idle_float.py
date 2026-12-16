@@ -28,11 +28,51 @@ def test_float_is_default_and_stays_near():
     style, perch, lo, hi = r
     assert style == "float"
     assert perch < 0.01, "默认不落肩"
-    assert 30 < lo and hi < 120, (lo, hi)
+    assert 80 < lo and hi < 160, ("在肩膀外侧，不在头顶", lo, hi)
     assert hi - lo < 50, ("只是轻轻浮动，不绕圈", lo, hi)
     print(f"站定 30 秒：离角色 {lo:.0f}～{hi:.0f}，不落肩")
 
 
+def _run_z(L, zfun, secs=6, clear=None):
+    return L.execute(r'''
+    local zfun, secs, clear = ...
+    local cfg = require("config")
+    local F = require("follow")
+    local f = F.new(cfg)
+    local lo, hi, out = 1e9, -1e9, nil
+    local n = math.floor(60 * secs)
+    for i = 1, n do
+      local t = i / 60
+      local p = {X = 200 * t, Y = 0, Z = zfun(t)}
+      out = f:step(1/60, {player=p, playerVel={X=200,Y=0,Z=0}, camYaw=0, camPitch=-10,
+                          camPos={X=p.X-300,Y=0,Z=60}, fps=60, clear=clear})
+      if i > n / 2 then lo = math.min(lo, out.pos.Z); hi = math.max(hi, out.pos.Z) end
+    end
+    local dy = out.pos.Y
+    return hi - lo, dy
+    ''', zfun, secs, clear)
+
+
+def test_height_does_not_follow_hops_and_bumps():
+    """角色一跳一跳、走石子路高度抖，她在空中不跟着颠。"""
+    L = new_lua()
+    flat, _ = _run_z(L, L.eval("function(t) return 0 end"))
+    bumps, _ = _run_z(L, L.eval("function(t) return 6 * math.sin(t * 25) + 4 * math.sin(t * 41) end"))
+    hops, _ = _run_z(L, L.eval("function(t) local k = (t % 1.2) / 0.6; return k < 1 and 60 * math.sin(k * math.pi) or 0 end"))
+    assert bumps - flat < 4, (flat, bumps)
+    assert hops - flat < 25, (flat, hops)
+    print(f"高度起伏：平地 {flat:.1f}，石子路 {bumps:.1f}，一直蹦 {hops:.1f}（厘米）")
+
+
+def test_pulls_in_when_blocked():
+    L = new_lua()
+    _, free = _run_z(L, L.eval("function(t) return 0 end"), 4)
+    _, blocked = _run_z(L, L.eval("function(t) return 0 end"), 4, 0.3)
+    assert abs(blocked) < abs(free) * 0.6, (free, blocked)
+
+
 if __name__ == "__main__":
     test_float_is_default_and_stays_near()
+    test_height_does_not_follow_hops_and_bumps()
+    test_pulls_in_when_blocked()
     print("ok")

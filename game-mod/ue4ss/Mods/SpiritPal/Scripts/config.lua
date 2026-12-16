@@ -5,9 +5,13 @@ return {
 
     ---------------------------------------------------------------- 跟随
     Mode = "shoulder_right",    -- shoulder_right（右肩）/ shoulder_left（左肩）/ above（头顶）
-    SideOffset = 70,            -- 离角色中心的横向距离
-    BackOffset = 25,            -- 往镜头方向退多少
-    HeightOffset = 85,          -- 相对角色中心（腰部）的高度
+    SideOffset = 110,           -- 离角色中心的横向距离（12-16 站长：在肩膀外侧，别在头顶晃，原来 70）
+    BackOffset = 15,            -- 往镜头方向退多少
+    HeightOffset = 60,          -- 相对角色中心（腰部）的高度（大约肩膀高，原来 85）
+    FlyZDeadband = 45,          -- 自己的飞行高度：角色上下在这个范围内（跳一下、石子路）她不跟着颠
+    FlyZFollow = 2.0,           -- 超出范围的部分每秒跟上的比例（台阶、坡）
+    FlyZCenter = 0.25,          -- 范围内慢慢回中的比例
+    AvoidObstacles = true,      -- 从角色到她的位置打射线，挡着竹子、墙就往角色这边收（每秒约 7 次）
     LeadSeconds = 0.20,         -- 跑动时往前领先多少秒的位移
     SmoothTime = 0.18,          -- 跟随平滑时间，越小越紧
     IdleSmoothTime = 0.65,      -- 巡游时的平滑时间
@@ -18,9 +22,6 @@ return {
     IdleOrbitRadius = 95,
     IdleOrbitPeriod = 9.0,
     IdleStyle = "float",        -- float（飘在你身边轻轻浮动，12-16 默认）/ perch（站久了落到你肩上歇着；人形宠物会和角色穿模）/ orbit（一直绕着你飞）
-    FloatSide = 50,             -- 飘在身边：离角色中心的横向距离（厘米）
-    FloatHeight = 70,           -- 飘在身边：相对角色中心的高度
-    FloatBack = 30,             -- 飘在身边：往镜头这边（角色身后）退多少
     PerchDelay = 7,             -- 站多久落肩（秒）
     -- 落地走路（只对导入的高清模型）：你在地上走或站着时，它落到你身边地上跟着走；一跑、一跳、一打架就起飞
     GroundWalk = false,         -- 12-14 实机：站在地形（草地）上时还看不见，先默认关（打开时日志有“落地走路检查”）
@@ -150,6 +151,10 @@ return {
     PoseBlend = 0.9,            -- 人形宠物（有 pose_<名字>.lua 关键姿势表）换姿势用几秒平滑过去（12-16 站长：0.45 太快像机器人）
     HumanSwayScale = 0.5,       -- 人形宠物整体摇摆是大肥鱼的几倍（12-16 站长：动作要轻、要柔）
     HumanHairSway = 8,          -- 人形宠物双马尾左右轻摆的角度（度）
+    HumanFlowPerFrame = 2,      -- 人形宠物头发、裙摆飘荡：每帧轮流设几根骨头（多了更顺，但每帧多调引擎）
+    HumanFlowAmp = 1.0,         -- 头发、裙摆飘荡幅度的倍数
+    HumanBobScale = 0.35,       -- 人形宠物整体上下飘的幅度比例（12-16 站长：停着时晃荡太大）
+    HumanLeanScale = 0.35,      -- 人形宠物飞行时整体前倾、侧倾按这个比例收小（快飞姿势本身已经前倾）
     PetAnimate = true,          -- false：只摆模型不放动作（排查用）。这两个也能在 settings.txt 里改
     HDModel = true,
     HDDoubleSided = true,       -- 正反两面都画（防止模型朝向约定不同时看起来是空的）

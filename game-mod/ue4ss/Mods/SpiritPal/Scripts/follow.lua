@@ -179,9 +179,12 @@ function Follow:anchor(input)
         side = side * 0.85
     end
     local p = input.player
+    -- 12-16 站长：角色一跳、走石子路高度一抖，她也跟着在空中一蹦一抖，像绑着的溜溜球。高度用自己的“飞行高度”
+    -- （zRef：角色高度的慢跟随，小起伏不理），只有角色真的上下了一段（台阶、坡、跳下去）才慢慢跟过去
+    local pz = self.zRef or p.Z
     local ax = p.X + rx * side - fx * back
     local ay = p.Y + ry * side - fy * back
-    local az = p.Z + up
+    local az = pz + up
 
     -- 移动时轻微领先，跟得更“灵”
     local v = input.playerVel or { X = 0, Y = 0, Z = 0 }
@@ -194,15 +197,9 @@ function Follow:anchor(input)
         local a = self.t * 2 * pi / (c.FloatPeriod or 11)
         local R = c.FloatRadius or 14
         local ib = self.idleBlend * (1 - self.walkBlend)
-        -- 12-16 实机：跟飞的位置（右前上方）停下来看着偏远，飘的时候收到身侧偏后一点
-        local fs, fu, fb = c.FloatSide or 50, c.FloatHeight or 70, c.FloatBack or 30
-        local sideSign = self.mode == "shoulder_left" and -1 or 1
-        ax = lerp(ax, p.X + rx * fs * sideSign - fx * fb, ib)
-        ay = lerp(ay, p.Y + ry * fs * sideSign - fy * fb, ib)
-        az = lerp(az, p.Z + fu, ib)
         ax = ax + (fx * R * sin(a) + rx * R * 0.7 * sin(a * 0.63 + 1.1)) * ib
         ay = ay + (fy * R * sin(a) + ry * R * 0.7 * sin(a * 0.63 + 1.1)) * ib
-        az = az + 8 * sin(a * 1.4 + 0.5) * ib
+        az = az + 8 * (input.bobScale or 1) * sin(a * 1.4 + 0.5) * ib
     elseif self.idleBlend > 0.001 then
         local w = 2 * pi / c.IdleOrbitPeriod
         local a = self.t * w
@@ -232,8 +229,8 @@ function Follow:anchor(input)
         if self.mode == "shoulder_left" then ps = -ps end
         local px = p.X + prx * ps - pfx * (c.PerchBack or 4)
         local py = p.Y + pry * ps - pfy * (c.PerchBack or 4)
-        local pz = p.Z + (c.PerchHeight or 62)
-        ax, ay, az = lerp(ax, px, pb), lerp(ay, py, pb), lerp(az, pz, pb)
+        local ppz = p.Z + (c.PerchHeight or 62)
+        ax, ay, az = lerp(ax, px, pb), lerp(ay, py, pb), lerp(az, ppz, pb)
     end
 
     -- 落地走路：站在镜头看得见的地上，跟着角色走（脚踩地面：地面高度 + 模型脚底到中心的距离）。
@@ -310,7 +307,25 @@ function Follow:step(dt, input)
     local crate = wantCombat > self.combatBlend and 5 or 0.8
     self.combatBlend = self.combatBlend + (wantCombat - self.combatBlend) * min(1, dt * crate)
 
+    -- 自己的飞行高度：死区内只慢慢回中（每秒 FlyZCenter），超出死区的部分按 FlyZFollow 跟
+    do
+        local pzNow = input.player.Z
+        if not self.zRef or self.teleported then self.zRef = pzNow end
+        local d = pzNow - self.zRef
+        local dead = c.FlyZDeadband or 45
+        local over = (d > dead and d - dead) or (d < -dead and d + dead) or 0
+        self.zRef = self.zRef + over * min(1, dt * (c.FlyZFollow or 2.0)) + (d - over) * min(1, dt * (c.FlyZCenter or 0.25))
+    end
+    -- 躲东西（竹子、墙）：main.lua 从角色到目标点打射线，挡住了就给 input.clear（0～1，能飞出去多远的比例）
+    local wantClear = input.clear or 1
+    self.clear = self.clear or 1
+    self.clear = self.clear + (wantClear - self.clear) * min(1, dt * (wantClear < self.clear and 6 or 1.2))
     local target = self:anchor(input)
+    self.wantTarget = target
+    if self.clear < 0.999 and self.perchBlend < 0.5 and self.walkBlend < 0.5 then
+        local p = input.player
+        target = { X = p.X + (target.X - p.X) * self.clear, Y = p.Y + (target.Y - p.Y) * self.clear, Z = target.Z }
+    end
 
     -- 防遮挡：精灵离镜头正前方太近（夹角小）就往侧面推开
     self.tooClose = false
@@ -371,6 +386,7 @@ function Follow:step(dt, input)
 
     -- 悬浮起伏 + 情绪跳跃
     local bob = sin(self.t * 2 * pi * c.BobHz) * c.BobAmplitude * (1 + self.excite * 0.5) * (1 - 0.85 * self.perchBlend)
+        * (input.bobScale or 1)   -- 人形宠物上下飘得小一点（12-16 站长：晃荡幅度太大）
         * (1 - self.walkBlend)
     local hopZ = 0
     if self.hop > 0 then

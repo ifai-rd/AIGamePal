@@ -432,6 +432,12 @@ function Body.partMotion(role, t, w, hs, cfg, act, wgt, walk)
     local p, y, r = 0, 0, 0
     if kind == "wing" then
         r = side * (w or 0) * (cfg.HDWingFlap or 0.9)            -- 和方块版翅膀一样扇
+    elseif kind == "arm" and cfg.HumanLimbs then
+        -- 人形宠物（12-16 站长）：手不要绕肩膀画圈，只是自己轻轻上下飘，像在水里
+        r = -side * (3 + 3.5 * math.sin(t * pi2 * 0.21 + (side > 0 and 0 or 1.9)))
+    elseif kind == "leg" and cfg.HumanLimbs then
+        -- 两条腿也一样，小幅度前后飘荡，左右错开
+        p = 3.5 * math.sin(t * pi2 * 0.17 + (side > 0 and 0.6 or 2.8))
     elseif kind == "arm" then
         local ph = side > 0 and 0 or math.pi                      -- 两只手一前一后
         p = math.sin(t * pi2 * 0.5 + ph) * (8 + 10 * flap)
@@ -443,6 +449,8 @@ function Body.partMotion(role, t, w, hs, cfg, act, wgt, walk)
         p = math.sin(t * pi2 * 0.25) * 3 - talk * 40              -- 说话时点头
         r = math.sin(t * pi2 * 0.18 + 0.8) * 5
         y = math.sin(t * pi2 * 0.11 + 2.1) * 6                    -- 偶尔左右看看
+    elseif kind == "skirt" and cfg.HumanFlow then
+        -- 人形宠物的裙摆每片自己飘（uepet.flowStep），总根不动
     elseif kind == "skirt" then
         r = math.sin(t * pi2 * 0.6 + 0.5) * 3
         p = math.sin(t * pi2 * 0.45) * 2 - 4 * flap               -- 飞快时裙摆往后飘
@@ -551,7 +559,12 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             cfgM = self.humanCfg
             -- 每帧重算（settings.txt 实时改了也跟得上）
             cfgM.HDSwayDeg = (self.cfg.HDSwayDeg or 8) * (self.cfg.HumanSwayScale or 0.5)
-            cfgM.HDHairSway = self.cfg.HumanHairSway or 8
+            -- 有飘荡骨头（双马尾每节、裙摆每片单独摆）时，总根就不再摆：子骨头是按绝对朝向设的，总根再转会一跳一跳
+            local flowing = P.flow and #P.flow > 0 and (self.cfg.HumanFlowPerFrame or 2) > 0
+            cfgM.HumanFlow = flowing
+            cfgM.HDHairSway = flowing and 0 or (self.cfg.HumanHairSway or 8)
+            cfgM.HumanLimbs = true
+            cfgM.HDBob = (self.cfg.HDBob or 4) * (self.cfg.HumanBobScale or 0.35)
         end
         require("uepet").pose(self.uePet, {
             body = (Body.hdMotion(t_, wingM, hsM, cfgM, actBody, actW, walk)),
@@ -559,6 +572,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             -- 12-16 实机：说话时头部挤压一跳一跳，拿它判断“在说话”会每 0.1 秒变一次，说话姿势一直摆不出来；用跟随状态里的说话标记
             frame = self.hdFrame, dt = dt, st = st, talking = (st and st.talking ~= nil) and st.talking or talking,
             act = actKey, blend = self.cfg.PoseBlend, force = self.cfg.PoseForce,
+            t = t_, flowPerFrame = self.cfg.HumanFlowPerFrame, flowAmp = self.cfg.HumanFlowAmp,
         })
     end
     for pi_, p in ipairs(self.parts) do

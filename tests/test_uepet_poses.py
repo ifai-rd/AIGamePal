@@ -112,6 +112,21 @@ def test_arm_sway_damped_in_pose():
     assert L.eval("P.poseSway({ to = false }, 'arm_l', D)").Pitch == 10, "不摆姿势时照旧"
 
 
+def test_flow_hair_and_skirt():
+    """头发、裙摆一直小幅度飘：每根角度小、发梢比发根摆得大、各片相位错开；每帧只设两根。"""
+    import math
+    L = new_lua()
+    L.execute("PET = P.build(BODY, CFG)")
+    assert int(L.eval("#PET.poses.flow")) == 14
+    ang = lambda f, t: 2 * math.degrees(math.acos(min(1, abs(L.eval(f"P.flowQuat(PET.poses.flow[{f}], {t}).W")))))  # noqa: E731
+    mx = {f: max(ang(f, t / 10) for t in range(60)) for f in range(1, 15)}
+    assert all(0.5 < a < 15 for a in mx.values()), mx
+    assert mx[5] > mx[1], "发梢比发根摆得大"
+    assert abs(ang(7, 1.0) - ang(8, 1.0)) > 0.1, "裙摆每片相位不同"
+    n = L.eval("P.flowStep(PET, PET.poses, { t = 1, flowPerFrame = 2 }, {})")
+    assert n == 2
+
+
 def test_talking_flag_from_follow():
     """说话时头部挤压一跳一跳，跟随状态里要有整句话期间都为真的 talking。"""
     src = (SCRIPTS / "follow.lua").read_text(encoding="utf-8")
@@ -122,6 +137,7 @@ def test_talking_flag_from_follow():
 
 if __name__ == "__main__":
     test_arm_sway_damped_in_pose()
+    test_flow_hair_and_skirt()
     test_talking_flag_from_follow()
     test_pose_table_loads_and_picks()
     test_engine_calls_only_while_switching()

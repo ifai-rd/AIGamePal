@@ -84,8 +84,8 @@ LEGACY_GAME_KEYS = {"ShowNameTag", "CombatBehavior"}
 GAME_DEFAULTS = {
     "Scale": 1.0,
     "Mode": "shoulder_right",
-    "SideOffset": 70,
-    "HeightOffset": 85,
+    "SideOffset": 110,
+    "HeightOffset": 60,
     "WingAmplitude": 1.0,
     "LightIntensity": 900,
     "CombatMode": "hide",       # 战斗时飞走（站长：进战斗一定要飞走）。老键 CombatBehavior=dodge 不再认，免得旧设置把她留在画面里

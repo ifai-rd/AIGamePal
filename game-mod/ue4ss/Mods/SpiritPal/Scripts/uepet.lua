@@ -342,10 +342,13 @@ function M.pose(pet, m)
     end
     local P = pet.poses
     local done = M.poseStep(pet, P, m)
+    local flowing = M.flowStep(pet, P, m, done) > 0 or (P and P.flow and #P.flow > 0 and (m.flowPerFrame or 2) > 0)
     local roles = pet.roles or {}
     local n = #roles
     for i, role in ipairs(roles) do
-        if not done[role] and (n <= 2 or ((m.frame or 0) % 2) == (i % 2)) then
+        -- 有飘荡骨头时双马尾、裙摆的总根不再设（它们不动了，省下的调用给飘荡）
+        local skip = flowing and (role == "hair" or role == "skirt")
+        if not skip and not done[role] and (n <= 2 or ((m.frame or 0) % 2) == (i % 2)) then
             local d = M.poseSway(P, role, m.part(role))
             local base = pet.bones[role]
             if P and P.cur[role] then base = M.qmul(P.cur[role], base) end
@@ -392,9 +395,27 @@ function M.loadPoses(comp, path)
     local names = {}
     for k in pairs(lib.poses) do names[#names + 1] = k end
     table.sort(names)
-    local note = table.concat(names, " ") .. "（" .. #bones .. " 根骨头"
+    -- 飘荡（12-16 站长：头发和裙摆像一块塑料片）：双马尾前三节 + 裙摆 8 片，每帧轮流设两三根，各自错开相位小幅摆
+    local flow = {}
+    for _, b in ipairs({ "twintail1.L", "twintail1.R", "twintail2.L", "twintail2.R", "twintail3.L", "twintail3.R" }) do
+        if rest[b] then
+            local k = tonumber(b:match("twintail(%d)"))
+            flow[#flow + 1] = { b = b, kind = "tail", k = k, side = b:sub(-1) == "L" and 1 or -1 }
+        end
+    end
+    for i = 0, 7 do
+        local b = "skirt" .. i
+        local idx = tonumber((U.call(comp, "GetBoneIndex", FName(b))))
+        local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(b), 1) or nil
+        if rot then
+            rest[b] = M.rotToQuat(rot)
+            fname[b] = FName(b)
+            flow[#flow + 1] = { b = b, kind = "skirt", a = 2 * math.pi * i / 8, i = i }
+        end
+    end
+    local note = table.concat(names, " ") .. "（" .. #bones .. " 根骨头，飘荡 " .. #flow .. " 根"
         .. (#missing > 0 and ("，找不到 " .. table.concat(missing, " ")) or "") .. "）"
-    return { lib = lib, bones = bones, rest = rest, fname = fname, cur = {}, from = {}, to = false, t = 1 }, note
+    return { lib = lib, bones = bones, rest = rest, fname = fname, flow = flow, flowAt = 0, cur = {}, from = {}, to = false, t = 1 }, note
 end
 
 -- 现在该摆哪个姿势（纯 Lua）。nil = 静止姿势
@@ -435,12 +456,50 @@ end
 -- 摆着姿势时手的轻摆收小：轻摆是按“手垂着”调的（往外张、一前一后），手举起来时同样的转角会让两只手往里收、一高一低
 -- （12-16 实机：伸懒腰左手只到头顶高度、两手不对称）
 M.POSE_ARM_SWAY = 0.2
+M.POSE_ARMS_UP = { wave = true, stretch = true, scratch = true, talk = true }   -- 手抬起来的姿势才收小（悬停时手照常轻轻飘）
 function M.poseSway(P, role, d)
-    if P and P.to and d and role:match("^arm_") then
+    if P and P.to and M.POSE_ARMS_UP[P.to] and d and role:match("^arm_") then
         local k = M.POSE_ARM_SWAY
         return { Pitch = (d.Pitch or 0) * k, Yaw = (d.Yaw or 0) * k, Roll = (d.Roll or 0) * k }
     end
     return d
+end
+
+-- 一根飘荡骨头现在的转角（组件空间四元数）。t：秒，amp：倍数
+function M.flowQuat(f, t, amp)
+    local pi2 = 2 * math.pi
+    amp = amp or 1
+    if f.kind == "tail" then
+        -- 双马尾：越往发梢摆得越大、越慢半拍，左右两束错开
+        local ph = t * pi2 * 0.32 - f.k * 0.9 + (f.side > 0 and 0 or 2.2)
+        local ax = math.rad(4 + 2 * f.k) * amp * math.sin(ph)                 -- 前后
+        local ay = math.rad(3 + 1.5 * f.k) * amp * math.sin(ph * 0.73 + 1.3)  -- 左右
+        local sx, sy = math.sin(ax / 2), math.sin(ay / 2)
+        return M.qmul({ X = sx, Y = 0, Z = 0, W = math.cos(ax / 2) }, { X = 0, Y = sy, Z = 0, W = math.cos(ay / 2) })
+    end
+    -- 裙摆：一圈波浪绕着转，每片往外、往里轻轻扇（绕这片的切线转；Blender 的切线轴 (cos a, sin a, 0) 换到虚幻是 (sin a, cos a, 0)）
+    local th = -math.rad(3.5) * amp * math.sin(t * pi2 * 0.45 - f.i * pi2 / 8 * 2)
+    local sn = math.sin(th / 2)
+    return { X = math.sin(f.a) * sn, Y = math.cos(f.a) * sn, Z = 0, W = math.cos(th / 2) }
+end
+
+-- 每帧轮流设 n 根飘荡骨头（切换姿势中设过的跳过）。返回设了几根
+function M.flowStep(pet, P, m, done)
+    if not P or not P.flow or #P.flow == 0 then return 0 end
+    local n = math.min(#P.flow, m.flowPerFrame or 2)
+    local cnt = 0
+    for _ = 1, n do
+        P.flowAt = P.flowAt % #P.flow + 1
+        local f = P.flow[P.flowAt]
+        if not done[f.b] then
+            local base = P.rest[f.b]
+            if P.cur[f.b] then base = M.qmul(P.cur[f.b], base) end
+            base = M.qmul(M.flowQuat(f, m.t or 0, m.flowAmp), base)
+            U.ok(pet.comp, "SetBoneRotationByName", P.fname[f.b] or FName(f.b), M.quatToRot(base), 1)
+            cnt = cnt + 1
+        end
+    end
+    return cnt
 end
 
 -- 每帧调用：选姿势、切换中就把表里的骨头设一遍。返回这一帧已经设过的骨头 { 名字 = true }
