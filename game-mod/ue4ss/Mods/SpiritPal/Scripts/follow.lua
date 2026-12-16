@@ -346,9 +346,15 @@ function Follow:step(dt, input)
     self.wantTarget = target
     if self.clear < 0.999 and self.perchBlend < 0.5 and self.walkBlend < 0.5 then
         local p = input.player
-        -- 挡住了还往上抬一点（12-16 实机：上台阶时被台阶挡住，收到角色腰边、和身体重叠）
-        target = { X = p.X + (target.X - p.X) * self.clear, Y = p.Y + (target.Y - p.Y) * self.clear,
-                   Z = target.Z + (1 - self.clear) * (c.AvoidLift or 60) }
+        -- 挡住了（12-16 实机：上台阶时右边是木栏，跟随点在栏杆外）：不沿射线往回收（会收到角色身后、另一边），
+        -- 而是往“右肩正上方”靠：横向缩到 AvoidSide、再抬高 AvoidLift。挡得越多靠得越多
+        local k = min(1, (1 - self.clear) / 0.7)
+        local yaw = rad(input.camYaw or 0)
+        local rx, ry = -sin(yaw), cos(yaw)
+        local sg = self.mode == "shoulder_left" and -1 or 1
+        local ox = p.X + rx * (c.AvoidSide or 25) * sg
+        local oy = p.Y + ry * (c.AvoidSide or 25) * sg
+        target = { X = lerp(target.X, ox, k), Y = lerp(target.Y, oy, k), Z = target.Z + k * (c.AvoidLift or 60) }
     end
 
     -- 防遮挡：精灵离镜头正前方太近（夹角小）就往侧面推开
