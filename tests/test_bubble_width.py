@@ -28,3 +28,20 @@ assert r is not None and r.X == 1920 and r.Y == 1080
 src = (SCRIPTS / "bubble.lua").read_text(encoding="utf-8")
 assert "U.vec(layout:GetViewportSize" not in src and "U.vec(U.call(self.border" not in src, "屏幕大小、气泡大小要用 U.vec2 读"
 print("PASS bubble vec2")
+
+# 12-17 第三十七轮：各种“屏幕大小”接口都报 3840，可投影坐标是 2560 那一套。自己按镜头算横向比例，屏幕宽 = sx ÷ f
+wf = B.widthFromFraction
+cam = L.table_from({"X": 0, "Y": 0, "Z": 0})
+import math
+# 镜头朝 +X，视野 90°，精灵在前方 100、右边 86（f = 0.5 + 0.5*0.86 = 0.93）
+wp = L.table_from({"X": 100, "Y": 86, "Z": 0})
+W, f = wf(0.93 * 1280, cam, 0, 0, 90, wp)
+print("自己算的屏幕宽", W, "比例", f)
+assert abs(f - 0.93) < 0.001 and abs(W - 1280) < 1
+# 镜头转 90°（朝 +Y），精灵在镜头左边
+wp2 = L.table_from({"X": 50, "Y": 100, "Z": 0})
+W2, f2 = wf(0.25 * 1280, cam, 90, 0, 90, wp2)
+assert abs(f2 - 0.25) < 0.001 and abs(W2 - 1280) < 1
+# 在镜头后面、离中线太近：不算
+assert wf(600, cam, 0, 0, 90, L.table_from({"X": -100, "Y": 0, "Z": 0})) is None
+print("PASS bubble self-calibrate")

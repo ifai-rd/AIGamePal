@@ -173,6 +173,32 @@ local function estimateWidth(wrapped, fontSize)
 end
 Bubble.estimateWidth = estimateWidth
 
+-- 自己算屏幕宽（摆放单位）：精灵在镜头里的横向比例 f（0 左 ~ 1 右），屏幕宽 = sx ÷ f。
+-- 精灵太靠中间（f 接近 0.5 也能算，但离 0 太近不行）或在镜头后面时返回 nil
+function Bubble.widthFromFraction(sx, camPos, camYaw, camPitch, fovDeg, wp)
+    if not (sx and camPos and wp and fovDeg and fovDeg > 1) then return nil end
+    local dx, dy, dz = wp.X - camPos.X, wp.Y - camPos.Y, wp.Z - camPos.Z
+    local cy, sy_ = math.cos(math.rad(camYaw)), math.sin(math.rad(camYaw))
+    local cp, sp = math.cos(math.rad(camPitch or 0)), math.sin(math.rad(camPitch or 0))
+    -- 镜头坐标：前、右（UE：X 前、Y 右、Z 上；pitch 抬头为正）
+    local fwd = (dx * cy + dy * sy_) * cp + dz * sp
+    local right = -dx * sy_ + dy * cy
+    if fwd < 10 then return nil end
+    local f = 0.5 + 0.5 * (right / fwd) / math.tan(math.rad(fovDeg) / 2)
+    if f < 0.2 or f > 1.05 then return nil end
+    return sx / f, f
+end
+
+function Bubble.calibrateWidth(pc, wp, sx)
+    local cam = U.field(pc, "PlayerCameraManager")
+    if not U.valid(cam) then return nil end
+    local loc = U.vec(U.call(cam, "GetCameraLocation"))
+    local rot = U.call(cam, "GetCameraRotation")
+    local fov = U.call(cam, "GetFOVAngle")
+    if not (loc and rot and U.num(rot.Yaw) and U.num(fov)) then return nil end
+    return Bubble.widthFromFraction(sx, loc, rot.Yaw, U.num(rot.Pitch) and rot.Pitch or 0, fov, wp)
+end
+
 -- 每帧调用。worldPos = 精灵头顶的世界坐标；hidden = 精灵是否隐藏
 function Bubble:update(pc, world, worldPos, hidden)
     if not self.cfg.ShowBubble and not self.cfg.ShowNameTag then return end
@@ -231,6 +257,19 @@ function Bubble:update(pc, world, worldPos, hidden)
                         if okR and res and res.X > 100 and res.Y > 100 then
                             self.viewW, self.viewH, self.viewSrc = res.X / scale, res.Y / scale, "分辨率"
                         end
+                    end
+                    -- 第三十七轮：控制器视口、分辨率都报 3840，可投影坐标和气泡摆放用的是约 2560 那一套（游戏开了渲染缩放/超分，
+                    -- 质量档 66.7%）。接口都不可靠，就自己算：用镜头位置、朝向、视野角算出精灵在屏幕上的横向比例 f，
+                    -- 那么屏幕宽 = 投影出来的 x ÷ f。和投影、摆放天然是同一套单位
+                    local okC, cw = pcall(Bubble.calibrateWidth, pc, worldPos, sx)
+                    if okC and cw and self.viewW and self.viewH and self.viewW > 0 then
+                        local aspect = self.viewH / self.viewW
+                        -- 平滑一下，避免每次量的小误差让气泡跳
+                        self.calW = self.calW and (self.calW * 0.7 + cw * 0.3) or cw
+                        self.viewW, self.viewH, self.viewSrc = self.calW, self.calW * aspect, "自己算"
+                    elseif self.calW and self.viewW and self.viewW > 0 then
+                        local aspect = self.viewH / self.viewW
+                        self.viewW, self.viewH, self.viewSrc = self.calW, self.calW * aspect, "自己算（上次）"
                     end
                     if (self.cfg.BubbleScreenW or 0) > 0 then
                         -- 实在量不准时手动填：真实屏幕宽（像素），按缩放换算
