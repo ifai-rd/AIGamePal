@@ -22,7 +22,9 @@
    Lua 在飞行姿势上叠小幅摆动。导出时缩到 --height 厘米（默认 43，游戏里 PetScale=1）、转 --turn 度（默认 90，实机测定；游戏里 PetYaw=0）。
    进虚幻打包时颜色用（12-16 实机三组对比选的 B 组）：
    build_pet_pak.ps1 ... -Name Aurelia -WithMaterial -ExtraArgs '--vec="Albedo_Controls=1.2,0.9,1.3,0"'
-8. 输出：<名字>.fbx（骨骼模型 + 14 段动作，直接给 build_pet_pak.ps1）、rigged.blend、<名字>_rigged.glb，
+8. 关键姿势表 pose_<名字>.lua（12-16：游戏放打包动作必崩）：从动作里挑几帧，写每根骨头相对静止姿势的转角，
+   拷到 game-mod/ue4ss/Mods/SpiritPal/Scripts/，游戏里 uepet.lua 按状态在这几个姿势之间平滑切换。
+9. 输出：<名字>.fbx（骨骼模型 + 14 段动作，直接给 build_pet_pak.ps1）、rigged.blend、<名字>_rigged.glb，
    --preview 时出 preview_rest.png、preview_fly.png（各四个角度）和 preview_actions.png（每段动作 4 帧）。
 """
 import math
@@ -579,6 +581,65 @@ def turn_around(obj, rig, back=False):
     rig.select_set(True)
 
 
+# ---------------- 给游戏 Lua 用的“关键姿势表”
+# 12-16 实机：游戏放打包动作必崩，只能 Lua 转骨头。所以从做好的动作里挑几帧当关键姿势，
+# 算出每根骨头相对静止姿势（飞行姿势）的转角，写成 Lua 表；游戏里 uepet.lua 按状态在这几个姿势之间平滑切换。
+# 姿势名: (取哪段动作, 取那段的第几成)
+POSE_FRAMES = {
+    "hover": ("hover", 0.0), "flyfast": ("flyfast", 0.0), "talk": ("talk", 0.25), "stand": ("idle", 0.0),
+    "wave": ("wave", 0.5), "stretch": ("stretch", 0.5), "scratch": ("scratch", 0.5), "doze": ("doze", 0.8),
+}
+# 裙摆 8 片、双马尾第 2 节以后、脚不写（太多根，游戏里由 skirt、hair 总根整体摆）
+POSE_SKIP = ("root", "skirt0", "skirt1", "skirt2", "skirt3", "skirt4", "skirt5", "skirt6", "skirt7",
+             "twintail2.L", "twintail2.R", "twintail3.L", "twintail3.R", "twintail4.L", "twintail4.R",
+             "twintail5.L", "twintail5.R", "foot.L", "foot.R")
+POSE_MIN_DEG = 6.0   # 所有姿势里相对父骨头都转不到这么多的骨头不写（省引擎调用）
+
+
+def export_pose_lib(rig, rec, path):
+    """转角换到虚幻组件空间：先按导出时转的 TURN_DEG 度转，再把 Blender 的 Y 翻过来（虚幻 = (X, -Y, Z)，
+    12-16 实机朝向测定和这个一致），四元数 (w,x,y,z) → (w,-x,y,-z)。游戏里：新朝向 = 转角 × 静止朝向（组件空间）。"""
+    t = Matrix.Rotation(math.radians(TURN_DEG), 3, "Z")
+    frames = {n: fr for n, _, fr in rec}
+    rest = {b.name: b.matrix_local.to_3x3() for b in rig.data.bones}
+    out, used = {}, set()
+    for pose, (act, u) in POSE_FRAMES.items():
+        fr = frames[act]
+        mats = fr[min(len(fr) - 1, round(u * (len(fr) - 1)))]
+        d = {}
+        for n, m in mats.items():
+            if n in POSE_SKIP:
+                continue
+            q = (t @ (m.to_3x3() @ rest[n].inverted()) @ t.inverted()).to_quaternion()
+            if q.w < 0:
+                q = -q
+            # 只写“相对父骨头”转了的骨头：游戏里骨头存的是相对父骨头的姿势，父骨头转了，子骨头自动跟着
+            par = rig.data.bones[n].parent
+            if par and par.name in mats:
+                lp = (mats[par.name].to_3x3().inverted() @ m.to_3x3())
+                lr = (rest[par.name].inverted() @ rest[n])
+                local = math.degrees((lp @ lr.inverted()).to_quaternion().angle)
+            else:
+                local = math.degrees(q.angle)
+            d[n] = (local, (-q.x, q.y, -q.z, q.w))   # 虚幻 FQuat 顺序 X Y Z W
+        out[pose] = d
+        used |= {n for n, (a, _) in d.items() if a >= POSE_MIN_DEG}
+    order = [b.name for b in sorted(rig.data.bones, key=lambda b: bone_depth(rig, b.name)) if b.name in used]
+    lines = ["-- 由 tools/ue_pet/rig_humanoid.py 生成，别手改。宠物 " + NAME + " 的关键姿势：",
+             "-- 每根骨头相对静止姿势的转角（虚幻组件空间四元数 X Y Z W）。bones 按父骨头在前排好。",
+             "return {", "    bones = { " + ", ".join(f'"{n}"' for n in order) + " },", "    poses = {"]
+    for pose in POSE_FRAMES:
+        lines.append(f"        {pose} = {{")
+        for n in order:
+            x, y, z, w = out[pose][n][1]
+            lines.append(f'            ["{n}"] = {{ {x:.4f}, {y:.4f}, {z:.4f}, {w:.4f} }},')
+        lines.append("        },")
+    lines += ["    },", "}", ""]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    print("关键姿势：", ", ".join(POSE_FRAMES), "；骨头：", " ".join(order))
+
+
 def make_fly_rest(obj, rig):
     """把飞行姿势变成静止姿势：模型按飞行姿势变形后固定下来（权重不变），骨架的静止姿势也换成飞行姿势。"""
     fly_pose(rig)
@@ -689,6 +750,7 @@ def main():
     if REST == "fly":
         make_fly_rest(obj, rig)
     made = bake_actions(rig, names, rec)
+    export_pose_lib(rig, rec, os.path.join(OUT, "pose_" + NAME.lower() + ".lua"))
     for tr in rig.animation_data.nla_tracks:
         tr.mute = False
     bpy.ops.object.select_all(action="DESELECT")
