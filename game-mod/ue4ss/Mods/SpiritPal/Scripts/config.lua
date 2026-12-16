@@ -18,6 +18,9 @@ return {
     IdleOrbitRadius = 95,
     IdleOrbitPeriod = 9.0,
     IdleStyle = "float",        -- float（飘在你身边轻轻浮动，12-16 默认）/ perch（站久了落到你肩上歇着；人形宠物会和角色穿模）/ orbit（一直绕着你飞）
+    FloatSide = 50,             -- 飘在身边：离角色中心的横向距离（厘米）
+    FloatHeight = 70,           -- 飘在身边：相对角色中心的高度
+    FloatBack = 30,             -- 飘在身边：往镜头这边（角色身后）退多少
     PerchDelay = 7,             -- 站多久落肩（秒）
     -- 落地走路（只对导入的高清模型）：你在地上走或站着时，它落到你身边地上跟着走；一跑、一跳、一打架就起飞
     GroundWalk = false,         -- 12-14 实机：站在地形（草地）上时还看不见，先默认关（打开时日志有“落地走路检查”）

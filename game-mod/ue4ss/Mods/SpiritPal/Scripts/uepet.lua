@@ -369,20 +369,32 @@ function M.loadPoses(comp, path)
     if not nm then return nil end
     local ok, lib = pcall(require, "pose_" .. nm:lower())
     if not ok or type(lib) ~= "table" or type(lib.bones) ~= "table" or type(lib.poses) ~= "table" then return nil end
-    local rest, bones = {}, {}
+    -- 12-16 实机：双马尾（twintail1.L …）摆了姿势也不动。骨头名里的点，虚幻导入时可能换成了下划线，两种都试；找不到的写进日志
+    local rest, bones, fname, missing = {}, {}, {}, {}
     for _, b in ipairs(lib.bones) do
-        local idx = tonumber((U.call(comp, "GetBoneIndex", FName(b))))
-        local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(b), 1) or nil
+        local rot
+        for _, nm in ipairs({ b, (b:gsub("%.", "_")) }) do
+            local idx = tonumber((U.call(comp, "GetBoneIndex", FName(nm))))
+            rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(nm), 1) or nil
+            if rot then
+                fname[b] = FName(nm)
+                break
+            end
+        end
         if rot then
             rest[b] = M.rotToQuat(rot)
             bones[#bones + 1] = b
+        else
+            missing[#missing + 1] = b
         end
     end
     if #bones == 0 then return nil end
     local names = {}
     for k in pairs(lib.poses) do names[#names + 1] = k end
     table.sort(names)
-    return { lib = lib, bones = bones, rest = rest, cur = {}, from = {}, to = false, t = 1 }, table.concat(names, " ")
+    local note = table.concat(names, " ") .. "（" .. #bones .. " 根骨头"
+        .. (#missing > 0 and ("，找不到 " .. table.concat(missing, " ")) or "") .. "）"
+    return { lib = lib, bones = bones, rest = rest, fname = fname, cur = {}, from = {}, to = false, t = 1 }, note
 end
 
 -- 现在该摆哪个姿势（纯 Lua）。nil = 静止姿势
@@ -454,7 +466,7 @@ function M.poseStep(pet, P, m)
         P.cur[b] = q
         local base = M.qmul(q, P.rest[b])
         if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(M.poseSway(P, b, m.part(b))), base) end
-        U.ok(pet.comp, "SetBoneRotationByName", FName(b), M.quatToRot(base), 1)
+        U.ok(pet.comp, "SetBoneRotationByName", P.fname[b] or FName(b), M.quatToRot(base), 1)
         done[b] = true
       end
     end

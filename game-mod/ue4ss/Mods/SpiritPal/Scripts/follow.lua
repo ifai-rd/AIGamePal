@@ -194,6 +194,12 @@ function Follow:anchor(input)
         local a = self.t * 2 * pi / (c.FloatPeriod or 11)
         local R = c.FloatRadius or 14
         local ib = self.idleBlend * (1 - self.walkBlend)
+        -- 12-16 实机：跟飞的位置（右前上方）停下来看着偏远，飘的时候收到身侧偏后一点
+        local fs, fu, fb = c.FloatSide or 50, c.FloatHeight or 70, c.FloatBack or 30
+        local sideSign = self.mode == "shoulder_left" and -1 or 1
+        ax = lerp(ax, p.X + rx * fs * sideSign - fx * fb, ib)
+        ay = lerp(ay, p.Y + ry * fs * sideSign - fy * fb, ib)
+        az = lerp(az, p.Z + fu, ib)
         ax = ax + (fx * R * sin(a) + rx * R * 0.7 * sin(a * 0.63 + 1.1)) * ib
         ay = ay + (fy * R * sin(a) + ry * R * 0.7 * sin(a * 0.63 + 1.1)) * ib
         az = az + 8 * sin(a * 1.4 + 0.5) * ib

@@ -28,7 +28,7 @@ def test_float_is_default_and_stays_near():
     style, perch, lo, hi = r
     assert style == "float"
     assert perch < 0.01, "默认不落肩"
-    assert 30 < lo and hi < 160, (lo, hi)
+    assert 30 < lo and hi < 120, (lo, hi)
     assert hi - lo < 50, ("只是轻轻浮动，不绕圈", lo, hi)
     print(f"站定 30 秒：离角色 {lo:.0f}～{hi:.0f}，不落肩")
 
