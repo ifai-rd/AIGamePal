@@ -40,7 +40,7 @@ function RUN(pet, n, st, talking, act, f0)
   local before = #SETS
   for i = 1, n do
     P.pose(pet, { part = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end, frame = (f0 or 0) + i,
-      dt = 1 / 60, st = st, talking = talking, act = act, blend = 0.45 })
+      dt = 1 / 60, st = st, talking = talking, act = act, blend = 0.45, hold = HOLD or 0 })
   end
   return #SETS - before
 end
@@ -112,6 +112,22 @@ def test_arm_sway_damped_in_pose():
     assert L.eval("P.poseSway({ to = false }, 'arm_l', D)").Pitch == 10, "不摆姿势时照旧"
 
 
+def test_pose_hold_no_flapping():
+    """飘着时自己的速度在 60 上下来回，姿势不能跟着来回切（12-16 实机：双马尾一甩一甩）。"""
+    L = new_lua()
+    L.execute("PET = P.build(BODY, CFG); HOLD = 0.6")
+    L.execute("RUN(PET, 60, { speed = 0 }, false, nil, 0)")
+    assert L.eval("PET.poses.to") == "hover"
+    for k in range(10):   # 0.25 秒快、0.25 秒慢，来回 10 次
+        L.execute(f"RUN(PET, 15, {{ speed = 90 }}, false, nil, {60 + k * 30})")
+        L.execute(f"RUN(PET, 15, {{ speed = 0 }}, false, nil, {75 + k * 30})")
+        assert L.eval("PET.poses.to") == "hover", k
+    L.execute("RUN(PET, 60, { speed = 200 }, false, nil, 500)")
+    assert L.eval("PET.poses.to") is False, "真的飞起来了就换"
+    L.execute("RUN(PET, 2, { speed = 200 }, false, 'wave', 600)")
+    assert L.eval("PET.poses.to") == "wave", "小动作马上换"
+
+
 def test_flow_hair_and_skirt():
     """头发、裙摆一直小幅度飘：每根角度小、发梢比发根摆得大、各片相位错开；每帧只设两根。"""
     import math
@@ -137,6 +153,7 @@ def test_talking_flag_from_follow():
 
 if __name__ == "__main__":
     test_arm_sway_damped_in_pose()
+    test_pose_hold_no_flapping()
     test_flow_hair_and_skirt()
     test_talking_flag_from_follow()
     test_pose_table_loads_and_picks()

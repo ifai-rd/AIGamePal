@@ -44,35 +44,47 @@ def _run_z(L, zfun, secs=6, clear=None):
     for i = 1, n do
       local t = i / 60
       local p = {X = 200 * t, Y = 0, Z = zfun(t)}
-      out = f:step(1/60, {player=p, playerVel={X=200,Y=0,Z=0}, camYaw=0, camPitch=-10,
+      local vz = (zfun(t) - zfun(t - 1/60)) * 60
+      out = f:step(1/60, {player=p, playerVel={X=200,Y=0,Z=vz}, camYaw=0, camPitch=-10,
                           camPos={X=p.X-300,Y=0,Z=60}, fps=60, clear=clear})
       if i > n / 2 then lo = math.min(lo, out.pos.Z); hi = math.max(hi, out.pos.Z) end
     end
     local dy = out.pos.Y
-    return hi - lo, dy
+    return hi - lo, dy, out.pos.Z - zfun(secs)
     ''', zfun, secs, clear)
 
 
 def test_height_does_not_follow_hops_and_bumps():
     """角色一跳一跳、走石子路高度抖，她在空中不跟着颠。"""
     L = new_lua()
-    flat, _ = _run_z(L, L.eval("function(t) return 0 end"))
-    bumps, _ = _run_z(L, L.eval("function(t) return 6 * math.sin(t * 25) + 4 * math.sin(t * 41) end"))
-    hops, _ = _run_z(L, L.eval("function(t) local k = (t % 1.2) / 0.6; return k < 1 and 60 * math.sin(k * math.pi) or 0 end"))
+    flat, _, _ = _run_z(L, L.eval("function(t) return 0 end"))
+    bumps, _, _ = _run_z(L, L.eval("function(t) return 6 * math.sin(t * 25) + 4 * math.sin(t * 41) end"))
+    hops, _, _ = _run_z(L, L.eval("function(t) local k = (t % 1.2) / 0.6; return k < 1 and 60 * math.sin(k * math.pi) or 0 end"))
     assert bumps - flat < 4, (flat, bumps)
     assert hops - flat < 25, (flat, hops)
     print(f"高度起伏：平地 {flat:.1f}，石子路 {bumps:.1f}，一直蹦 {hops:.1f}（厘米）")
 
 
+def test_follows_down_a_slope_and_up_stairs():
+    """冲下坡（12-16 实机：她停在高处两三米下不来）、上台阶都要跟过去。"""
+    L = new_lua()
+    _, _, base = _run_z(L, L.eval("function(t) return 0 end"), 8)
+    _, _, down = _run_z(L, L.eval("function(t) return t < 1 and -250 * t or -250 end"), 8)
+    _, _, up = _run_z(L, L.eval("function(t) return math.min(t, 3) * 60 end"), 8)
+    assert abs(down - base) < 20, (base, down)
+    assert abs(up - base) < 20, (base, up)
+
+
 def test_pulls_in_when_blocked():
     L = new_lua()
-    _, free = _run_z(L, L.eval("function(t) return 0 end"), 4)
-    _, blocked = _run_z(L, L.eval("function(t) return 0 end"), 4, 0.3)
+    _, free, _ = _run_z(L, L.eval("function(t) return 0 end"), 4)
+    _, blocked, _ = _run_z(L, L.eval("function(t) return 0 end"), 4, 0.3)
     assert abs(blocked) < abs(free) * 0.6, (free, blocked)
 
 
 if __name__ == "__main__":
     test_float_is_default_and_stays_near()
     test_height_does_not_follow_hops_and_bumps()
+    test_follows_down_a_slope_and_up_stairs()
     test_pulls_in_when_blocked()
     print("ok")

@@ -307,14 +307,25 @@ function Follow:step(dt, input)
     local crate = wantCombat > self.combatBlend and 5 or 0.8
     self.combatBlend = self.combatBlend + (wantCombat - self.combatBlend) * min(1, dt * crate)
 
-    -- 自己的飞行高度：死区内只慢慢回中（每秒 FlyZCenter），超出死区的部分按 FlyZFollow 跟
+    -- 自己的飞行高度（12-16 站长：角色一跳她也一蹦、走石子路她在空中抖）：
+    --   角色在空中（跳、落）的那一会儿不跟；落回起跳高度附近或者 1.2 秒后还没回来（跳上了台子、冲下了坡）再跟。
+    --   平时小起伏（石子路）在 FlyZDeadband 内不理，超出的部分按 FlyZFollow 跟上，死区内慢慢回中。
     do
         local pzNow = input.player.Z
+        local vz = (input.playerVel and input.playerVel.Z) or 0
         if not self.zRef or self.teleported then self.zRef = pzNow end
-        local d = pzNow - self.zRef
-        local dead = c.FlyZDeadband or 45
-        local over = (d > dead and d - dead) or (d < -dead and d + dead) or 0
-        self.zRef = self.zRef + over * min(1, dt * (c.FlyZFollow or 2.0)) + (d - over) * min(1, dt * (c.FlyZCenter or 0.25))
+        if self.airT then
+            self.airT = self.airT + dt
+            if self.airT > (c.FlyZAirHold or 1.2) or (abs(pzNow - self.airZ) < 20 and abs(vz) < 60) then self.airT = nil end
+        elseif abs(vz) > (c.FlyZAirSpeed or 150) then
+            self.airT, self.airZ = 0, pzNow - vz * dt
+        end
+        if not self.airT then
+            local d = pzNow - self.zRef
+            local dead = c.FlyZDeadband or 15
+            local over = (d > dead and d - dead) or (d < -dead and d + dead) or 0
+            self.zRef = self.zRef + over * min(1, dt * (c.FlyZFollow or 3.0)) + (d - over) * min(1, dt * (c.FlyZCenter or 0.5))
+        end
     end
     -- 躲东西（竹子、墙）：main.lua 从角色到目标点打射线，挡住了就给 input.clear（0～1，能飞出去多远的比例）
     local wantClear = input.clear or 1

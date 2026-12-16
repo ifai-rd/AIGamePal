@@ -508,8 +508,17 @@ function M.poseStep(pet, P, m)
     if not P then return done end
     local want = M.posePick(P, m.st, m.talking, m.act, m.force) or false
     if want ~= P.to then
-        for _, b in ipairs(P.bones) do P.from[b] = P.cur[b] or M.ID end
-        P.to, P.t = want, 0
+        -- 12-16 实机：飘着时自己的速度一会儿过 60 一会儿不过，悬停和飞行姿势来回切，双马尾一甩一甩、腿一会儿弯一会儿直。
+        -- 按状态选出来的姿势要稳定 PoseHold 秒才换；小动作、说话、排查开关马上换
+        if want ~= P.pend then P.pend, P.pendT = want, 0 end
+        P.pendT = P.pendT + (m.dt or 1 / 60)
+        local now = (m.force and m.force ~= "") or want == "talk" or (m.act and want == m.act)
+        if now or P.pendT >= (m.hold or 0.6) then
+            for _, b in ipairs(P.bones) do P.from[b] = P.cur[b] or M.ID end
+            P.to, P.t, P.pend = want, 0, nil
+        end
+    else
+        P.pend = nil
     end
     if P.t >= 1 then return done end
     P.t = math.min(1, P.t + (m.dt or 1 / 60) / math.max(0.05, m.blend or 0.45))
