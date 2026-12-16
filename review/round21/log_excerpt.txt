@@ -1,0 +1,46 @@
+[2026-12-16 22:29:00.8913199] [Lua] [SpiritPal] 实时设置已更新（24 项）
+[2026-12-16 22:29:47.8454536] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:30:05.8627320] [Lua] [SpiritPal] 实时设置已更新（24 项）
+[2026-12-16 22:30:05.8674149] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:30:17.8863525] [Lua] [SpiritPal] 实时设置已更新（24 项）
+[2026-12-16 22:30:17.8908025] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:30:29.9178976] [Lua] [SpiritPal] 实时设置已更新（24 项）
+[2026-12-16 22:30:29.9230408] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:30:41.9361122] [Lua] [SpiritPal] 实时设置已更新（24 项）
+[2026-12-16 22:30:41.9413433] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:31:38.0491032] [Lua] [SpiritPal] 小动作：蹦一下
+[2026-12-16 22:32:12.8121496] [Lua] [SpiritPal] 小动作：东张西望
+[2026-12-16 22:32:38.2132015] [Lua] [SpiritPal] 实时设置已更新（24 项）
+[2026-12-16 22:32:38.2173145] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:32:54.1047619] [Lua] [SpiritPal] 小动作：伸懒腰
+[2026-12-16 22:33:28.1875792] [Lua] [SpiritPal] 小动作：挠头
+[2026-12-16 22:33:28.3801481] [Lua] [SpiritPal] 实时设置已更新（24 项）
+[2026-12-16 22:33:28.3842754] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:33:40.4118757] [Lua] [SpiritPal] 实时设置已更新（24 项）
+[2026-12-16 22:33:40.4166300] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:33:52.4369935] [Lua] [SpiritPal] 实时设置已更新（24 项）
+[2026-12-16 22:33:52.4407746] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:34:04.4690261] [Lua] [SpiritPal] 实时设置已更新（24 项）
+[2026-12-16 22:34:04.4734782] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:34:28.8895375] [Lua] [SpiritPal] 小动作：伸懒腰
+[2026-12-16 22:34:55.8072406] [Lua] [SpiritPal] 小动作：东张西望
+[2026-12-16 22:35:23.5723951] [Lua] [SpiritPal] 小动作：打瞌睡
+[2026-12-16 22:35:55.9120140] [Lua] [SpiritPal] 小动作：转个圈
+[2026-12-16 22:36:13.3446799] [Lua] [SpiritPal] 小动作：挥手
+[2026-12-16 22:36:16.8053115] [Lua] [SpiritPal] 实时设置已更新（25 项）
+[2026-12-16 22:36:16.8090670] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:36:35.0183704] [Lua] [SpiritPal] 小动作：打瞌睡
+[2026-12-16 22:36:55.0558818] [Lua] [SpiritPal] 小动作：伸懒腰
+[2026-12-16 22:36:58.9039779] [Lua] [SpiritPal] 实时设置已更新（25 项）
+[2026-12-16 22:37:18.9519267] [Lua] [SpiritPal] 实时设置已更新（25 项）
+[2026-12-16 22:37:18.9550446] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:37:30.9999578] [Lua] [SpiritPal] 实时设置已更新（25 项）
+[2026-12-16 22:37:31.0037529] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:37:45.0366297] [Lua] [SpiritPal] 实时设置已更新（25 项）
+[2026-12-16 22:37:45.0407501] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:37:57.0486403] [Lua] [SpiritPal] 实时设置已更新（25 项）
+[2026-12-16 22:37:57.0515888] [Lua] [SpiritPal] 虚幻模型 Aurelia：包里自带材质（槽：MI_Aurelia）；模型大小(厘米) 28.4×25.6×37.6；动作 无；转骨头动（head arm_l arm_r leg_l leg_r skirt hair）；关键姿势 doze flyfast hover scratch stand stretch talk wave（19 根骨头，飘荡 14 根）；场景里没有别的同模型组件
+[2026-12-16 22:38:22.0590278] [Lua] [SpiritPal] 小动作：打瞌睡
+[2026-12-16 22:38:38.1469111] [Lua] [SpiritPal] 小动作：伸懒腰
+[2026-12-16 22:38:54.8644913] [Lua] [SpiritPal] 小动作：转个圈
+[2026-12-16 22:39:27.0278637] [Lua] [SpiritPal] 小动作：挠头
