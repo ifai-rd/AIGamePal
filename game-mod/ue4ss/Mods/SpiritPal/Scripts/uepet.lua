@@ -395,6 +395,8 @@ function M.posePick(P, st, talking, act, force)
     end
     if act and poses[act] then return act end
     local s = M.stateOf(st, talking)
+    -- 12-16 实机：说话时多半在跟着主角飞，按状态是 fly（静止姿势），说话姿势一直看不到。所以只要不是快飞、不是在走，说话就摆说话姿势
+    if talking and (s == "fly" or s == "perch" or s == "hover") then s = "talk" end
     if s == "walk" or s == "idle" then s = "stand" elseif s == "perch" then s = "hover" end
     if poses[s] then return s end
     return nil

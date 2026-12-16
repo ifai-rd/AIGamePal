@@ -724,6 +724,34 @@ def action_sheet(cam, rig, path, cols=4):
     sc.render.resolution_x = sc.render.resolution_y = SIZE
 
 
+def pose_sheet(cam, rig, path, views=(0, 90)):
+    """关键姿势表对照图：静止姿势 + 每个关键姿势，一列一个，上排正面、下排侧面。和游戏截图对着看手脚方向。"""
+    from PIL import Image, ImageDraw
+    cell = SIZE
+    sc = bpy.context.scene
+    cols = [("rest", None, 0.0)] + [(k, a, u) for k, (a, u) in POSE_FRAMES.items()]
+    sheet = Image.new("RGB", (cell * len(cols), cell * len(views) + 24), "white")
+    dr = ImageDraw.Draw(sheet)
+    for c, (name, act, u) in enumerate(cols):
+        dr.text((c * cell + 8, 6), name, fill=(0, 0, 0))
+        if act:
+            n = dict((a, f) for a, f, _ in ACTIONS)[act]
+            rig.animation_data.action = bpy.data.actions[act]
+            sc.frame_set(1 + round(u * (n - 1)))
+        else:
+            rig.animation_data.action = None
+            apply_pose(rig, [])
+        for r, yaw in enumerate(views):
+            a = math.radians(yaw)
+            cam.location = (math.sin(a) * 4, -math.cos(a) * 4, 0.82)
+            cam.rotation_euler = (math.radians(90), 0, a)
+            sc.render.filepath = path + "_tmp.png"
+            bpy.ops.render.render(write_still=True)
+            sheet.paste(Image.open(path + "_tmp.png").convert("RGB"), (c * cell, 24 + r * cell))
+    os.remove(path + "_tmp.png")
+    sheet.save(path)
+
+
 def main():
     obj = load()
     parts = loose_parts(obj)
@@ -774,6 +802,7 @@ def main():
     if PREVIEW:
         cam = setup_render()
         action_sheet(cam, rig, os.path.join(OUT, "preview_actions.png"))
+        pose_sheet(cam, rig, os.path.join(OUT, "preview_poses.png"))
         rig.animation_data.action = None
         apply_pose(rig, [])
         views = [0, 90, 180, 35]
