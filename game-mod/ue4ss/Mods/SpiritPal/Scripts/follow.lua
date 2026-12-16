@@ -189,7 +189,7 @@ function Follow:anchor(input)
     -- （zRef：角色高度的慢跟随，小起伏不理），只有角色真的上下了一段（台阶、坡、跳下去）才慢慢跟过去
     local pz = self.zRef or p.Z
     -- 第十九轮实机：爬台阶时飞行高度落后约 20、她追目标又落后 20～30，加起来在腰的高度。爬的时候按爬升速度往前多算一点
-    if self.vzS and not self.airT then
+    if self.vzS and not self.airT and (self.zNoLead or 0) <= 0 then
         local zl = c.FlyZLead or 0.3
         pz = pz + clamp(self.vzS * zl, -(c.FlyZLeadMax or 70), c.FlyZLeadMax or 70) * min(1, abs(self.vzS) / 120)
     end
@@ -340,15 +340,18 @@ function Follow:step(dt, input)
         --   所以：落地（竖直速度小了一小会儿）就不算在空中；竖直速度一直差不多（跑楼梯、冲坡，不是抛物线）也不算；
         --   超时放开以后冷却一会儿不再算跳。
         self.zCool = max(0, (self.zCool or 0) - dt)
+        self.zNoLead = max(0, (self.zNoLead or 0) - dt)
         self.zLow = (abs(vz) < 60) and (self.zLow or 0) + dt or 0
         if self.airT then
             self.airT = self.airT + dt
             if self.airT > (c.FlyZAirHold or 1.2) then
                 self.airT, self.zCool = nil, 0.8
-            elseif (abs(pzNow - self.airZ) < 20 and abs(vz) < 60) or (self.airT > 0.2 and self.zLow > 0.12)
-                or (self.airT < 0.2 and self.zLow > 0.03) then
-                -- 最后一条：一下子升上去又马上停住（不到 0.2 秒就不动了）是迈上一级台阶，不是跳（跳要往上冲 0.3 秒左右）
+            elseif self.airT < 0.2 and self.zLow > 0.03 then
+                -- 一下子升上去又马上停住（不到 0.2 秒就不动了）是迈上一级台阶，不是跳（跳要往上冲 0.3 秒左右）
                 self.airT = nil
+            elseif (abs(pzNow - self.airZ) < 20 and abs(vz) < 60) or (self.airT > 0.2 and self.zLow > 0.12) then
+                -- 跳完落地：第二十轮实机，落地时平滑的爬升速度还是很大的负数，高度预判把她往下拉了半个头。清零，一会儿内不预判
+                self.airT, self.vzS, self.zNoLead = nil, 0, 0.5
             elseif self.airT > 0.25 and abs(vz - self.airV) < 150 then
                 self.airT, self.zCool = nil, 0.8
             end

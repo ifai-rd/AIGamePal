@@ -152,6 +152,25 @@ def test_stairs_when_game_reports_no_vertical_speed():
     print(f"游戏不给竖直速度时爬台阶：飞行高度最多落后 {lag:.0f}，她平均比平时低 {below:.0f} 厘米")
 
 
+def test_no_sinking_after_repeated_jumps():
+    """第二十轮实机：原地连跳，每次落地后她往下沉半个头，一两秒才回来（落地时还在按“往下走”预判高度）。"""
+    L = new_lua()
+    f = L.eval(r'''function(jump)
+      local cfg = require("config"); local f = require("follow").new(cfg)
+      local function z(t) local k = t % 1.5; if k < 0.8 then return math.max(0, 490 * k - 0.5 * 1225 * k * k) end; return 0 end
+      local lo = 1e9
+      for i = 1, 60 * 10 do
+        local t = i / 60
+        local p = {X = 0, Y = 0, Z = jump and z(t) or 0}
+        local o = f:step(1/60, {player=p, playerVel={X=0,Y=0,Z=0}, camYaw=0, camPitch=-10, camPos={X=-300,Y=0,Z=60}, fps=60})
+        if t > 4 then lo = math.min(lo, o.pos.Z) end
+      end
+      return lo
+    end''')
+    flat, jumping = f(False), f(True)
+    assert flat - jumping < 6, ("连跳后往下沉", flat, jumping)
+
+
 def test_camera_push_never_crosses_to_left():
     """第十八轮实机：爬台阶时镜头仰着、在角色右后方，目标点在画面中心线偏左一点，让镜头时被推到角色左边约 1 米。"""
     L = new_lua()
@@ -184,6 +203,7 @@ if __name__ == "__main__":
     test_keeps_up_on_real_stairs()
     test_keeps_up_running_up_long_stairs()
     test_stairs_when_game_reports_no_vertical_speed()
+    test_no_sinking_after_repeated_jumps()
     test_camera_push_never_crosses_to_left()
     test_pulls_in_when_blocked()
     print("ok")
