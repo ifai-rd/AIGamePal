@@ -373,16 +373,15 @@ function Follow:step(dt, input)
             if lateral < need then
                 -- 沿“离开画面中心”的方向推开；正好在中心线上就按跟随模式往右（或左）推
                 local ux, uy, uz
-                if (self.clear or 1) < 0.9 then
-                    -- 被墙、台阶挡着收到角色身边时只往上让：往旁边推会推到角色另一边去（12-16 实机：上台阶时跑到左边）
-                    ux, uy, uz = 0, 0, 1
-                elseif lateral > 1 then
+                if lateral > 1 then
                     ux, uy, uz = px / lateral, py / lateral, pz / lateral
                 else
                     local sgn = (self.mode == "shoulder_left") and -1 or 1
                     ux, uy, uz = rx * sgn, ry * sgn, 0
                 end
                 local push = (need - lateral) * (1 - self.perchBlend) -- 落在肩上时和玩家重叠，不另外让开
+                -- 被墙、台阶挡着、已经靠到右肩上方时不再让镜头（12-16 实机：往旁边推会推到角色另一边，往上推又窜到很高很远）
+                push = push * max(0, ((self.clear or 1) - 0.6) / 0.4)
                 -- 在地上时只往旁边让，不往上下推（推下去就钻进地里了）
                 target = { X = target.X + ux * push, Y = target.Y + uy * push, Z = target.Z + uz * push * (1 - self.walkBlend) }
             end
