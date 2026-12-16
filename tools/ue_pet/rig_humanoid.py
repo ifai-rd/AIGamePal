@@ -15,8 +15,10 @@
 4. 算权重：每个顶点只在“它那类部件允许的骨头”里，按到骨头线段的距离分权重（距离 4 次方反比，最多 3 根）。
    裙摆按高度从髋部渐变到裙摆骨头。
 5. 摆飞行姿势（参考站长给的 blonde_princess_fly_pose.png）：身体前倾、双臂往后张开、一条腿往后弯、双马尾往后飘。
-6. 输出：rigged.blend（绑好骨的工程）、<名字>_rigged.glb（静止姿势 + 骨骼）、
-   --preview 时出 preview_rest.png（绑骨后静止）和 preview_fly.png（飞行姿势）各四个角度。
+6. 做 14 段动作（名字和 rig_pet.py 一样：idle walk hover fly flyfast talk stretch look spin hop wag wave scratch doze），
+   飞行类动作都在第 5 步的姿势上加起伏；双马尾和裙摆带波浪，越往梢越慢半拍。
+7. 输出：<名字>.fbx（骨骼模型 + 14 段动作，直接给 build_pet_pak.ps1）、rigged.blend、<名字>_rigged.glb，
+   --preview 时出 preview_rest.png、preview_fly.png（各四个角度）和 preview_actions.png（每段动作 4 帧）。
 """
 import math
 import os
@@ -269,42 +271,235 @@ def rotate_bone(rig, name, axis, deg):
     bpy.context.view_layer.update()
 
 
-def fly_pose(rig):
-    """参考图：身体前倾往前飞，双臂往后张开，左腿屈膝往后，双马尾往后飘。
+X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+DEPTH = {}
 
-    角度都绕世界轴（右手定则）：绕 X 转正角度 = 朝下的骨头往后（+Y）摆、朝上的骨头往前（-Y）倒。
-    """
+
+def bone_depth(rig, name):
+    if name not in DEPTH:
+        b, d = rig.data.bones[name], 0
+        while b.parent:
+            b, d = b.parent, d + 1
+        DEPTH[name] = d
+    return DEPTH[name]
+
+
+def apply_pose(rig, ops, lift=0.0, turn=0.0):
+    """ops：[(骨头, 世界轴, 角度), ...]。先清空，再按“父在前”的顺序绕关节转；lift 整体抬高（米），turn 绕竖轴转（度）。"""
     for pb in rig.pose.bones:
         pb.matrix_basis = Matrix.Identity(4)
-    X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
-    rotate_bone(rig, "pelvis", X, 24)         # 整个人前倾
-    rotate_bone(rig, "chest", X, -8)          # 胸口挺起一点
-    rotate_bone(rig, "head", X, -18)          # 抬头看前方
-    rotate_bone(rig, "head", Z, -8)
-    for s, sg in (("L", 1), ("R", -1)):
-        rotate_bone(rig, f"upperarm.{s}", Y, -12 * sg)   # 往外张开一点
-        rotate_bone(rig, f"upperarm.{s}", X, 40)         # 往后摆
-        rotate_bone(rig, f"forearm.{s}", X, 12)
-    rotate_bone(rig, "upperarm.R", Y, 14)                # 一只手张得更开（参考图前面那只手）
-    rotate_bone(rig, "thigh.L", X, 30)                   # 左腿往后
-    rotate_bone(rig, "shin.L", X, 70)                    # 屈膝，小腿往后上
-    rotate_bone(rig, "foot.L", X, 25)
-    rotate_bone(rig, "thigh.R", X, 6)
-    rotate_bone(rig, "shin.R", X, 22)
-    rotate_bone(rig, "foot.R", X, 30)
+    bpy.context.view_layer.update()
+    root = rig.pose.bones["root"]
+    root.matrix = Matrix.Translation((0, 0, lift)) @ Matrix.Rotation(math.radians(turn), 4, "Z") @ root.matrix
+    order = sorted(range(len(ops)), key=lambda i: (bone_depth(rig, ops[i][0]), i))
+    for i in order:
+        name, axis, deg = ops[i]
+        if abs(deg) > 1e-4:
+            rotate_bone(rig, name, axis, deg)
+
+
+def sides(fn):
+    return [op for s, sg in (("L", 1), ("R", -1)) for op in fn(s, sg)]
+
+
+def tails_ops(back, sway=0.0, wave=0.0, phase=0.0):
+    """双马尾：back 往后飘的程度（度/节），sway 左右甩，wave 沿发束传的波（越往梢越慢半拍）。"""
+    ops = []
     for s, sg in (("L", 1), ("R", -1)):
         for i in range(1, len(TAIL_PTS)):
-            rotate_bone(rig, f"twintail{i}.{s}", X, 10 + 5 * i)   # 往后飘、越往梢越平
-            rotate_bone(rig, f"twintail{i}.{s}", Y, -3 * sg)
+            w = wave * math.sin(phase - i * 0.7)
+            ops.append((f"twintail{i}.{s}", X, back * (0.5 + 0.1 * i) + w))
+            ops.append((f"twintail{i}.{s}", Y, -3 * sg + sway))
+    return ops
+
+
+def skirt_ops(back_flare, front_flare=-3.0, extra_left_back=0.0, ripple=0.0, phase=0.0):
+    ops = []
     for i in range(SKIRT_N):
         a = 2 * math.pi * i / SKIRT_N
-        back = -math.cos(a)  # 前方 -1，后方 +1
-        # 往前飞，风把裙摆往后吹：前面贴身、后面稍微扬起；不扬太高，免得走光
-        flare = -3 - 4 * back
-        # 给往后弯的左腿让位：左后方那几片多扬一点
+        back = -math.cos(a)
+        flare = front_flare * (1 - back) / 2 + back_flare * (1 + back) / 2
         if math.sin(a) > 0.3 and back > 0.3:
-            flare -= 6
-        rotate_bone(rig, f"skirt{i}", (math.cos(a), math.sin(a), 0), flare)
+            flare += extra_left_back
+        flare += ripple * math.sin(phase + i * 2 * math.pi / SKIRT_N * 2)
+        ops.append((f"skirt{i}", (math.cos(a), math.sin(a), 0), -flare))
+    return ops
+
+
+def fly_ops(lean=24.0, arms_back=40.0, arms_out=12.0, knee=70.0, thigh=30.0, other_knee=22.0, tail_back=15.0,
+            skirt_back=7.0, head_up=None):
+    """飞行姿势（参考站长给的图）：身体前倾、双臂往后张开、左腿屈膝往后、双马尾往后飘。
+    角度都绕世界轴（右手定则）：绕 X 转正角度 = 朝下的骨头往后（+Y）摆、朝上的骨头往前（-Y）倒。"""
+    head_up = lean * 0.75 if head_up is None else head_up
+    ops = [("pelvis", X, lean), ("chest", X, -lean / 3), ("head", X, -head_up), ("head", Z, -8)]
+    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -arms_out * sg), (f"upperarm.{s}", X, arms_back),
+                                (f"forearm.{s}", X, arms_back * 0.3)])
+    ops += [("upperarm.R", Y, 14),
+            ("thigh.L", X, thigh), ("shin.L", X, knee), ("foot.L", X, 25),
+            ("thigh.R", X, thigh * 0.2), ("shin.R", X, other_knee), ("foot.R", X, 30)]
+    ops += tails_ops(tail_back)
+    ops += skirt_ops(skirt_back, 3.0, 6.0)
+    return ops
+
+
+def fly_pose(rig):
+    apply_pose(rig, fly_ops())
+
+
+# ---------------- 动作（30 帧/秒，原地，名字和 rig_pet.py 一样，游戏里 config 的 PetAnims 直接对得上）
+FPS = 30
+s_, pi2 = math.sin, 2 * math.pi
+
+
+def bell(u, edge=0.2):
+    if u <= 0 or u >= 1:
+        return 0.0
+    a = min(1.0, u / edge, (1 - u) / edge)
+    return a * a * (3 - 2 * a)
+
+
+def stand_ops(breath=0.0, sway=0.0):
+    """站着：手臂比 A 字站姿收一点，自然下垂。"""
+    ops = [("pelvis", Y, sway), ("chest", X, -breath), ("head", X, breath * 0.5)]
+    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, 14 * sg), (f"forearm.{s}", X, -8)])
+    ops += tails_ops(0, sway * 0.5)
+    return ops
+
+
+def a_idle(u):
+    p = u * pi2
+    ops = stand_ops(1.5 * s_(p), 1.2 * s_(p + 1.3))
+    ops += [("head", Z, 6 * s_(p + 2.1)), ("head", Y, 3 * s_(p + 0.8))]
+    return ops, 0.0, 0.0
+
+
+def a_walk(u):
+    p = u * pi2
+    st = s_(p)
+    ops = [("pelvis", Z, st * 5), ("pelvis", X, 3), ("chest", Z, -st * 7)]
+    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, 12 * sg), (f"upperarm.{s}", X, -st * 22 * sg),
+                                (f"forearm.{s}", X, -12)])
+    ops += [("thigh.L", X, st * 26), ("thigh.R", X, -st * 26),
+            ("shin.L", X, max(0.0, -s_(p + 1.2)) * 40), ("shin.R", X, max(0.0, s_(p + 1.2)) * 40)]
+    ops += tails_ops(4, 0, 6, p * 2) + skirt_ops(2, 2, 0, 3, p * 2)
+    return ops, abs(st) * 0.012, 0.0
+
+
+def make_fly(lean, flutter, bob, tail, skirt, arms_back, knee):
+    def f(u):
+        p = u * pi2
+        ops = fly_ops(lean + 2 * s_(p), arms_back + 6 * s_(p + 0.5), 12, knee + flutter * s_(p * 2),
+                      28 + flutter * 0.4 * s_(p * 2 + 1), 22 + flutter * 0.5 * s_(p * 2 + 2.5),
+                      tail, skirt)
+        ops += tails_ops(0, 0, 4 + tail * 0.3, p * 2) + skirt_ops(0, 0, 0, 2 + skirt * 0.3, p * 2)
+        ops += [("head", Z, 4 * s_(p))]
+        return ops, bob * s_(p - 0.8), 0.0
+    return f
+
+
+def a_talk(u):
+    p = u * pi2
+    ops = fly_ops(10, 20, 10, 40, 14, 14, 6, 4)
+    ops += [("head", X, 6 * s_(p * 3)), ("head", Y, 4 * s_(p)),
+            ("upperarm.R", X, -50 - 10 * s_(p * 2)), ("forearm.R", X, -50)]   # 右手抬起来比划
+    return ops, 0.01 * s_(p), 0.0
+
+
+def a_stretch(u):
+    up = bell(u, 0.3)
+    ops = stand_ops() + [("chest", X, 10 * up), ("head", X, 18 * up)]
+    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -150 * up * sg)])
+    return ops, 0.02 * up, 0.0
+
+
+def a_look(u):
+    y = s_(u * pi2) * 40 * bell(u, 0.15)
+    return fly_ops(8, 15, 10, 35, 12, 10, 5, 3) + [("chest", Z, y * 0.3), ("head", Z, y)], 0.0, 0.0
+
+
+def a_spin(u):
+    sm = u * u * (3 - 2 * u)
+    hop = s_(u * math.pi)
+    ops = fly_ops(4, 10, 40 * hop + 10, 30, 10, 10, 30 * hop, 25 * hop)
+    return ops, 0.08 * hop, 360 * sm
+
+
+def a_hop(u):
+    k = (u * 2) % 1
+    up = max(0.0, s_(k * math.pi))
+    ops = stand_ops() + sides(lambda s, sg: [(f"upperarm.{s}", Y, -40 * up * sg)])
+    ops += [("thigh.L", X, -25 * up), ("thigh.R", X, -25 * up), ("shin.L", X, 50 * up), ("shin.R", X, 50 * up)]
+    ops += tails_ops(-15 * up) + skirt_ops(-6 * up, -6 * up)
+    return ops, 0.12 * up, 0.0
+
+
+def a_wag(u):
+    """没有尾巴：甩双马尾 + 裙摆转一圈。"""
+    b = bell(u, 0.15)
+    p = u * pi2 * 4
+    ops = fly_ops(8, 15, 10, 35, 12, 10, 5, 3) + [("pelvis", Z, 12 * s_(p) * b), ("head", Y, 8 * s_(p) * b)]
+    ops += tails_ops(0, 18 * s_(p - 0.6) * b, 10 * b, p) + skirt_ops(0, 0, 0, 8 * b, p)
+    return ops, 0.0, 0.0
+
+
+def a_wave(u):
+    b = bell(u, 0.2)
+    ops = fly_ops(8, 15, 10, 35, 12, 10, 5, 3)
+    ops += [("upperarm.R", Y, 130 * b), ("forearm.R", Y, (30 + 25 * s_(u * pi2 * 3)) * b), ("head", Y, -8 * b)]
+    return ops, 0.0, 0.0
+
+
+def a_scratch(u):
+    b = bell(u, 0.25)
+    ops = fly_ops(8, 15, 10, 35, 12, 10, 5, 3)
+    ops += [("upperarm.L", Y, -150 * b), ("forearm.L", Y, -(100 + 10 * s_(u * pi2 * 6)) * b), ("head", Y, 10 * b)]
+    return ops, 0.0, 0.0
+
+
+def a_doze(u):
+    sink = (u / 0.85) ** 2 if u < 0.85 else max(0.0, 1 - (u - 0.85) / 0.05)
+    jolt = s_((u - 0.85) / 0.12 * math.pi) if 0.85 < u < 0.97 else 0
+    ops = fly_ops(6, 10, 10, 30, 10, 10, 2, 2) + [("head", X, 28 * sink - 10 * jolt), ("head", Y, 6 * sink),
+                                                  ("chest", X, 6 * sink)]
+    return ops, -0.03 * sink + 0.03 * jolt, 0.0
+
+
+ACTIONS = [
+    ("idle", 60, a_idle), ("walk", 24, a_walk),
+    ("hover", 48, make_fly(10, 8, 0.02, 5, 3, 22, 40)),
+    ("fly", 36, make_fly(24, 12, 0.015, 15, 7, 40, 70)),
+    ("flyfast", 24, make_fly(36, 18, 0.01, 20, 12, 60, 85)),
+    ("talk", 30, a_talk),
+    ("stretch", 78, a_stretch), ("look", 90, a_look), ("spin", 48, a_spin), ("hop", 42, a_hop), ("wag", 66, a_wag),
+    ("wave", 72, a_wave), ("scratch", 66, a_scratch), ("doze", 120, a_doze),
+]
+
+
+def bake_actions(rig):
+    rig.animation_data_create()
+    for pb in rig.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+    made = []
+    for name, frames, fn in ACTIONS:
+        act = bpy.data.actions.new(name)
+        act.use_fake_user = True
+        rig.animation_data.action = act
+        for f in range(frames + 1):
+            ops, lift, turn = fn(f / frames)
+            apply_pose(rig, ops, lift, turn)
+            for pb in rig.pose.bones:
+                pb.keyframe_insert("rotation_quaternion", frame=f + 1)
+                pb.keyframe_insert("location", frame=f + 1)
+        made.append((name, frames))
+        tr = rig.animation_data.nla_tracks.new()
+        tr.name = name
+        tr.strips.new(name, 1, act)
+        tr.mute = True
+    rig.animation_data.action = None
+    sc = bpy.context.scene
+    sc.render.fps = FPS
+    sc.frame_start, sc.frame_end = 1, max(fr for _, fr in made) + 1
+    return made
 
 
 # ---------------- 渲染预览
@@ -351,6 +546,30 @@ def shoot(cam, path, views):
     sheet.save(path + ".png")
 
 
+def action_sheet(cam, rig, path, cols=4):
+    """每个动作截 cols 帧（斜前方 30 度），一行一个动作，左边写名字。"""
+    from PIL import Image, ImageDraw
+    cell = SIZE
+    sc = bpy.context.scene
+    sc.render.resolution_x = sc.render.resolution_y = cell
+    a = math.radians(-30)
+    cam.location = (math.sin(a) * 4, -math.cos(a) * 4, 0.85)
+    cam.rotation_euler = (math.radians(90), 0, a)
+    sheet = Image.new("RGB", (cell * cols + 90, cell * len(ACTIONS)), "white")
+    dr = ImageDraw.Draw(sheet)
+    for r, (name, frames, _) in enumerate(ACTIONS):
+        rig.animation_data.action = bpy.data.actions[name]
+        dr.text((8, r * cell + cell // 2), name, fill=(0, 0, 0))
+        for c in range(cols):
+            sc.frame_set(1 + round(frames * c / cols))
+            sc.render.filepath = path + "_tmp.png"
+            bpy.ops.render.render(write_still=True)
+            sheet.paste(Image.open(path + "_tmp.png").convert("RGB"), (90 + c * cell, r * cell))
+    os.remove(path + "_tmp.png")
+    sheet.save(path)
+    sc.render.resolution_x = sc.render.resolution_y = SIZE
+
+
 def main():
     obj = load()
     parts = loose_parts(obj)
@@ -373,8 +592,29 @@ def main():
     rig.select_set(True)
     bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, NAME + "_rigged.glb"), use_selection=True,
                               export_animations=False)
+    made = bake_actions(rig)
+    for tr in rig.animation_data.nla_tracks:
+        tr.mute = False
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    rig.select_set(True)
+    fbx = os.path.join(OUT, NAME + ".fbx")
+    bpy.ops.export_scene.fbx(
+        filepath=fbx, use_selection=True, object_types={"ARMATURE", "MESH"},
+        apply_unit_scale=True, apply_scale_options="FBX_SCALE_UNITS", add_leaf_bones=False,
+        bake_anim=True, bake_anim_use_all_actions=True, bake_anim_use_nla_strips=False,
+        bake_anim_force_startend_keying=True, bake_anim_simplify_factor=0.0,
+        path_mode="COPY", embed_textures=True, mesh_smooth_type="FACE",
+    )
+    for tr in rig.animation_data.nla_tracks:
+        tr.mute = True
+    print("动作：", ", ".join(f"{n}({f}帧)" for n, f in made))
+    print("导出：", fbx)
     if PREVIEW:
         cam = setup_render()
+        action_sheet(cam, rig, os.path.join(OUT, "preview_actions.png"))
+        rig.animation_data.action = None
+        apply_pose(rig, [])
         views = [0, 90, 180, 35]
         shoot(cam, os.path.join(OUT, "preview_rest"), views)
         fly_pose(rig)
