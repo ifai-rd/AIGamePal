@@ -1166,7 +1166,8 @@ class Brain:
     def _speak_stream(self, chunks, cancel_id: int, mode: str = "chat", keep: list | None = None) -> str:
         """边生成边按句子送去说，超过句数上限就截断。返回实际说出的文本。keep：一定放行的固定台词。"""
         state = {"count": 0, "limit": MAX_SENTENCES.get(mode, 2), "said": [], "slack": 0 if mode == "nofound" else 2,
-                 "nofound": mode == "nofound", "dedupe": mode in ("chat", "guide", "look", "look_fight")}
+                 "nofound": mode == "nofound", "dedupe": mode in ("chat", "guide", "look", "look_fight"),
+                 "keep": list(keep or [])}
         buf, full, emote, first = "", "", None, True
         in_think = False
         for c in chunks:
