@@ -20,6 +20,8 @@
 7. 导出前（12-16 实机第一轮后改）：默认把飞行姿势做成静止姿势（--rest fly），因为游戏只能用 Lua 每帧转几根骨头，
    放打包动作会崩；上臂、大腿、头、裙摆总根、双马尾总根用游戏认的名字（arm_l arm_r leg_l leg_r head skirt hair），
    Lua 在飞行姿势上叠小幅摆动。导出时缩到 --height 厘米（默认 43，游戏里 PetScale=1）、转 180 度（游戏里 PetYaw=0）。
+   进虚幻打包时颜色用（12-16 实机三组对比选的 B 组）：
+   build_pet_pak.ps1 ... -Name Aurelia -WithMaterial -ExtraArgs '--vec="Albedo_Controls=1.2,0.9,1.3,0"'
 8. 输出：<名字>.fbx（骨骼模型 + 14 段动作，直接给 build_pet_pak.ps1）、rigged.blend、<名字>_rigged.glb，
    --preview 时出 preview_rest.png、preview_fly.png（各四个角度）和 preview_actions.png（每段动作 4 帧）。
 """
@@ -83,6 +85,28 @@ def N(name):
     return GAME_NAMES.get(name, name)
 
 
+# 贴图修补（12-16 检查：后脑发片贴图上画了一道锯齿分缝，近看像头裂开）。
+# 每项 (上, 下, 左, 右)，像素坐标（2048 贴图、左上角为原点）：这几行用上下两行的颜色渐变盖掉。换模型要重新找
+TEXTURE_FIXES = [(1044, 1078, 440, 735)]
+
+
+def fix_texture():
+    for im in bpy.data.images:
+        w, h = im.size
+        if w == 0 or not TEXTURE_FIXES:
+            continue
+        px = np.array(im.pixels[:], dtype=np.float32).reshape(h, w, 4)[::-1]   # 翻成左上角原点
+        k = w / 2048.0
+        for y0, y1, x0, x1 in TEXTURE_FIXES:
+            y0, y1, x0, x1 = int(y0 * k), int(y1 * k), int(x0 * k), int(x1 * k)
+            top, bot = px[y0 - 1, x0:x1].copy(), px[y1, x0:x1].copy()
+            for y in range(y0, y1):
+                t = (y - y0 + 1) / (y1 - y0 + 1)
+                px[y, x0:x1] = top * (1 - t) + bot * t
+        im.pixels[:] = px[::-1].ravel()
+        im.pack()
+
+
 def mirror(p):
     return (-p[0], p[1], p[2])
 
@@ -95,6 +119,7 @@ def load():
     bpy.context.view_layer.objects.active = obj
     obj.select_set(True)
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    fix_texture()
     return obj
 
 
