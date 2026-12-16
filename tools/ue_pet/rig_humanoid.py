@@ -439,18 +439,25 @@ def a_idle(u):
     return ops, 0.0, 0.0
 
 
-def float_ops():
-    """原地漂浮的底子（腿垂着、双马尾垂着），说话和闲着的小动作都在这上面做。"""
-    return fly_ops(2, 4, 12, 16, 4, 10, 1, 1, head_up=-2) + [("thigh.R", X, -4)]
+def float_ops(bob=0.0, arm=0.0, leg=0.0):
+    """待机漂浮（12-16 站长：停下来还像在飞、手张着；要一个正常的待机漂浮）。
+    飞行小伙伴常见的漂浮待机：身子直、略往后靠；两腿并拢、膝盖弯、小腿往后收、脚尖朝下（像跪坐在空中）；
+    两手放松垂在身侧、手肘微弯、手在身前一点；头微微低着看前方。说话和闲着的小动作都在这上面做。
+    bob/arm/leg：随时间的小幅变化（呼吸、手和腿轻轻上下），由 a_float 给。"""
+    ops = [("pelvis", X, -5 + bob), ("chest", X, 3 - bob * 0.5), ("head", X, 4), ("head", Z, -4)]
+    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, (20 + arm) * sg), (f"upperarm.{s}", X, -8 - arm * 0.5),
+                                (f"forearm.{s}", X, -28 - arm)])
+    ops += [("thigh.L", X, -14 - leg), ("shin.L", X, 62 + leg * 1.5), ("foot.L", X, 35),
+            ("thigh.R", X, -6 + leg * 0.6), ("shin.R", X, 48 - leg), ("foot.R", X, 30),
+            ("thigh.L", Y, -3), ("thigh.R", Y, 3)]
+    return ops
 
 
 def a_float(u):
-    """原地漂浮（12-16 站长：站定时腿还往后伸像在往前飞，不对）：身子直、两腿并拢自然垂着、膝盖微弯、脚尖朝下，
-    两手放松垂在身侧，双马尾自然垂下来。"""
+    """原地漂浮：在 float_ops 上加很小的呼吸、手和腿的上下，双马尾、裙摆自然垂着轻轻飘。"""
     p = u * pi2
-    ops = fly_ops(2 + 1.5 * s_(p), 4, 12 + 2 * s_(p + 1), 16 + 4 * s_(p + 0.5), 4, 10 + 3 * s_(p + 2), 1, 1,
-                  head_up=-2)
-    ops += [("thigh.R", X, -4), ("head", Z, 4 * s_(p + 0.7)), ("head", Y, 2 * s_(p + 1.9))]
+    ops = float_ops(1.5 * s_(p), 3 * s_(p + 0.6), 3 * s_(p + 1.4))
+    ops += [("head", Z, 3 * s_(p + 0.7)), ("head", Y, 2 * s_(p + 1.9))]
     ops += tails_ops(0, 2 * s_(p + 0.4), 3, p) + skirt_ops(0, 0, 0, 1.5, p)
     return ops, 0.015 * s_(p - 0.8), 0.0
 
@@ -619,12 +626,13 @@ def turn_around(obj, rig, back=False):
 # 算出每根骨头相对静止姿势（飞行姿势）的转角，写成 Lua 表；游戏里 uepet.lua 按状态在这几个姿势之间平滑切换。
 # 姿势名: (取哪段动作, 取那段的第几成)
 POSE_FRAMES = {
-    "hover": ("float", 0.0), "flyfast": ("flyfast", 0.0), "talk": ("talk", 0.25), "stand": ("idle", 0.0),
+    "hover": ("float", 0.0), "flyfast": ("flyfast", 0.0), "talk": ("talk", 0.25),
+    "stand": ("float", 0.0),   # 12-16 站长：停着就用待机漂浮姿势（游戏里停着都摆 stand）
     "wave": ("wave", 0.5), "stretch": ("stretch", 0.5), "scratch": ("scratch", 0.5), "doze": ("doze", 0.8),
 }
 # 裙摆 8 片、双马尾第 4 节以后、脚不写（太多根，游戏里由 skirt、hair 总根整体摆）
 POSE_SKIP = ("root", "skirt0", "skirt1", "skirt2", "skirt3", "skirt4", "skirt5", "skirt6", "skirt7",
-             "twintail4.L", "twintail4.R", "twintail5.L", "twintail5.R", "foot.L", "foot.R")
+             "twintail4.L", "twintail4.R", "twintail5.L", "twintail5.R")   # 脚要写：漂浮时脚尖朝下
 # 双马尾写到第 3 节：静止姿势（飞行）里双马尾往后飘，停下来时要垂下来，不然像钢针一样立在半空（12-16 站长）
 POSE_MIN_DEG = 6.0   # 所有姿势里相对父骨头都转不到这么多的骨头不写（省引擎调用）
 

@@ -422,18 +422,23 @@ function M.loadPoses(comp, path)
 end
 
 -- 现在该摆哪个姿势（纯 Lua）。nil = 静止姿势
-function M.posePick(P, st, talking, act, force)
+-- opts：{ talkPose = 说话时摆说话姿势（默认不摆）, actPoses = 小动作摆姿势表里的抬手姿势（默认不摆） }
+function M.posePick(P, st, talking, act, force, opts)
     local poses = P.lib.poses
+    opts = opts or {}
     -- 排查用：settings.txt 里写 PoseForce<Tab>wave 就一直摆这个姿势（rest = 静止姿势），空着就按状态选
     if force and force ~= "" then
         if force == "rest" then return nil end
         if poses[force] then return force end
     end
-    if act and poses[act] then return act end
-    local s = M.stateOf(st, talking)
-    -- 12-16 实机：说话时多半在跟着主角飞，按状态是 fly（静止姿势），说话姿势一直看不到。所以只要不是快飞、不是在走，说话就摆说话姿势
-    if talking and (s == "fly" or s == "perch" or s == "hover") then s = "talk" end
-    if s == "walk" or s == "idle" then s = "stand" elseif s == "perch" then s = "hover" end
+    -- 12-16 站长：手抬起来就不放下，说话时不需要抬手，保持漂浮就好。挥手、伸懒腰这些抬手姿势默认也不摆
+    if opts.actPoses and act and poses[act] then return act end
+    local s = M.stateOf(st, opts.talkPose and talking)
+    if opts.talkPose and talking and (s == "fly" or s == "perch" or s == "hover") then s = "talk" end
+    if s == "walk" or s == "idle" or s == "perch" then s = "hover" end
+    -- 12-16 站长：停下后她一直用像在飞的姿势（两手张开）停在旁边。停着就用一个待机漂浮姿势：
+    -- 身子直、腿自然垂下、手放松垂在身侧（姿势表里的 stand），手、头发、裙摆的轻摆另外叠
+    if s == "hover" and poses.stand then s = "stand" end
     if poses[s] then return s end
     return nil
 end
@@ -527,7 +532,7 @@ end
 function M.poseStep(pet, P, m)
     local done = {}
     if not P then return done end
-    local want = M.posePick(P, m.st, m.talking, m.act, m.force) or false
+    local want = M.posePick(P, m.st, m.talking, m.act, m.force, { talkPose = m.talkPose, actPoses = m.actPoses }) or false
     if want ~= P.to then
         -- 12-16 实机：飘着时自己的速度一会儿过 60 一会儿不过，悬停和飞行姿势来回切，双马尾一甩一甩、腿一会儿弯一会儿直。
         -- 按状态选出来的姿势要稳定 PoseHold 秒才换；小动作、说话、排查开关马上换

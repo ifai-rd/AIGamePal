@@ -40,7 +40,7 @@ function RUN(pet, n, st, talking, act, f0)
   local before = #SETS
   for i = 1, n do
     P.pose(pet, { part = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end, frame = (f0 or 0) + i,
-      dt = 1 / 60, st = st, talking = talking, act = act, blend = 0.45, hold = HOLD or 0 })
+      dt = 1 / 60, st = st, talking = talking, act = act, blend = 0.45, hold = HOLD or 0, talkPose = TP, actPoses = AP })
   end
   return #SETS - before
 end
@@ -55,19 +55,24 @@ def test_pose_table_loads_and_picks():
     assert "关键姿势" in note and "hover" in note and "wave" in note
     Pz = pet.poses
     assert Pz is not None
-    pick = lambda st, talking=False, act=None: L.globals().P.posePick(Pz, L.eval(st), talking, act)  # noqa: E731
-    assert pick("{ speed = 0 }") == "hover"
+    pick = lambda st, talking=False, act=None, opts=None: L.globals().P.posePick(Pz, L.eval(st), talking, act, None, L.eval(opts or "{}"))  # noqa: E731
+    # 12-16 站长：停着就是一个待机漂浮姿势（直立、手垂着），说话不抬手，抬手的小动作默认不摆
+    assert pick("{ speed = 0 }") == "stand"
     assert pick("{ speed = 600 }") == "flyfast"
     assert pick("{ speed = 200 }") is None, "正常跟飞就是静止姿势（飞行姿势）"
-    assert pick("{ speed = 0 }", True) == "talk"
-    assert pick("{ speed = 200 }", True) == "talk", "跟着飞的时候说话也要摆说话姿势"
-    assert pick("{ speed = 600 }", True) == "flyfast"
-    assert pick("{ perch = 1 }", True) == "talk"
+    assert pick("{ speed = 0 }", True) == "stand", "说话时保持漂浮"
+    assert pick("{ speed = 200 }", True) is None, "跟着飞时说话也不抬手"
+    assert pick("{ perch = 1 }", True) == "stand"
     assert pick("{ walk = 1, speed = 50 }") == "stand"
-    assert pick("{ speed = 0 }", False, "wave") == "wave"
-    assert pick("{ speed = 0 }", False, "spin") == "hover", "姿势表里没有的小动作照旧"
+    assert pick("{ speed = 0 }", False, "wave") == "stand", "挥手不抬手"
+    # 打开开关时还能用原来的说话、小动作姿势
+    on = "{ talkPose = true, actPoses = true }"
+    assert pick("{ speed = 200 }", True, None, on) == "talk"
+    assert pick("{ speed = 600 }", True, None, on) == "flyfast"
+    assert pick("{ speed = 0 }", False, "wave", on) == "wave"
+    assert pick("{ speed = 0 }", False, "spin", on) == "stand", "姿势表里没有的小动作照旧"
     force = lambda f: L.globals().P.posePick(Pz, L.eval("{ speed = 0 }"), False, None, f)  # noqa: E731
-    assert force("wave") == "wave" and force("rest") is None and force("") == "hover"
+    assert force("wave") == "wave" and force("rest") is None and force("") == "stand"
 
 
 def test_engine_calls_only_while_switching():
@@ -82,7 +87,7 @@ def test_engine_calls_only_while_switching():
     # 停下来悬停：0.45 秒内切过去，隔一帧设一遍姿势表的骨头
     switch = L.eval("RUN(PET, 30, { speed = 0 }, false, nil, 60)")
     assert switch > steady / 2, (switch, steady)
-    assert L.eval("PET.poses.t") == 1 and L.eval("PET.poses.to") == "hover"
+    assert L.eval("PET.poses.t") == 1 and L.eval("PET.poses.to") == "stand"
     # 切完以后又回到平时的调用量
     after = L.eval("RUN(PET, 60, { speed = 0 }, false, nil, 90)")
     assert after <= 60 * (nroles // 2 + 1), after
@@ -115,13 +120,13 @@ def test_arm_sway_damped_in_pose():
 def test_pose_hold_no_flapping():
     """飘着时自己的速度在 60 上下来回，姿势不能跟着来回切（12-16 实机：双马尾一甩一甩）。"""
     L = new_lua()
-    L.execute("PET = P.build(BODY, CFG); HOLD = 0.6")
+    L.execute("PET = P.build(BODY, CFG); HOLD = 0.6; AP = true")
     L.execute("RUN(PET, 60, { speed = 0 }, false, nil, 0)")
-    assert L.eval("PET.poses.to") == "hover"
+    assert L.eval("PET.poses.to") == "stand"
     for k in range(10):   # 0.25 秒快、0.25 秒慢，来回 10 次
         L.execute(f"RUN(PET, 15, {{ speed = 90 }}, false, nil, {60 + k * 30})")
         L.execute(f"RUN(PET, 15, {{ speed = 0 }}, false, nil, {75 + k * 30})")
-        assert L.eval("PET.poses.to") == "hover", k
+        assert L.eval("PET.poses.to") == "stand", k
     L.execute("RUN(PET, 60, { speed = 200 }, false, nil, 500)")
     assert L.eval("PET.poses.to") is False, "真的飞起来了就换"
     L.execute("RUN(PET, 2, { speed = 200 }, false, 'wave', 600)")
@@ -131,7 +136,7 @@ def test_pose_hold_no_flapping():
 def test_talk_pose_does_not_pop_in_and_out():
     """12-16 站长：手抬起来嗖一下又收回去。边说话边飞、速度在快飞线上下，说话姿势不能一进一出。"""
     L = new_lua()
-    L.execute("PET = P.build(BODY, CFG); HOLD = 0.6")
+    L.execute("PET = P.build(BODY, CFG); HOLD = 0.6; TP = true")
     L.execute("RUN(PET, 60, { speed = 200 }, true, nil, 0)")
     assert L.eval("PET.poses.to") == "talk"
     changes, last = 0, "talk"
@@ -145,7 +150,7 @@ def test_talk_pose_does_not_pop_in_and_out():
     L.execute("RUN(PET, 20, { speed = 0 }, false, nil, 800)")
     assert L.eval("PET.poses.to") == "talk", "话说完了也不马上收手"
     L.execute("RUN(PET, 120, { speed = 0 }, false, nil, 820)")
-    assert L.eval("PET.poses.to") == "hover"
+    assert L.eval("PET.poses.to") == "stand"
 
 
 def test_flow_hair_and_skirt():

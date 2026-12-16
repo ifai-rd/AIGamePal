@@ -434,10 +434,13 @@ function Body.partMotion(role, t, w, hs, cfg, act, wgt, walk)
         r = side * (w or 0) * (cfg.HDWingFlap or 0.9)            -- 和方块版翅膀一样扇
     elseif kind == "arm" and cfg.HumanLimbs then
         -- 人形宠物（12-16 站长）：手不要绕肩膀画圈，只是自己轻轻上下飘，像在水里
-        r = -side * (3 + 3.5 * math.sin(t * pi2 * 0.21 + (side > 0 and 0 or 1.9)))
+        -- 12-16 晚：跟着整体上下浮动的节奏（BobHz）轻轻上下，比身体慢四分之一拍，两手稍微错开一点，不机械
+        local hz = cfg.BobHz or 0.55
+        r = -side * (3 + 3 * math.sin(t * pi2 * hz - 1.57 + (side > 0 and 0 or 0.5)) + 0.8 * math.sin(t * pi2 * 0.13 + side))
     elseif kind == "leg" and cfg.HumanLimbs then
-        -- 两条腿也一样，小幅度前后飘荡，左右错开
-        p = 3.5 * math.sin(t * pi2 * 0.17 + (side > 0 and 0.6 or 2.8))
+        -- 小腿也跟着浮动轻轻前后荡，再晚一点，左右错开
+        local hz = cfg.BobHz or 0.55
+        p = 2.5 * math.sin(t * pi2 * hz - 2.2 + (side > 0 and 0 or 0.6))
     elseif kind == "arm" then
         local ph = side > 0 and 0 or math.pi                      -- 两只手一前一后
         p = math.sin(t * pi2 * 0.5 + ph) * (8 + 10 * flap)
@@ -572,7 +575,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             -- 12-16 实机：说话时头部挤压一跳一跳，拿它判断“在说话”会每 0.1 秒变一次，说话姿势一直摆不出来；用跟随状态里的说话标记
             frame = self.hdFrame, dt = dt, st = st, talking = (st and st.talking ~= nil) and st.talking or talking,
             act = actKey, blend = self.cfg.PoseBlend, force = self.cfg.PoseForce,
-            hold = self.cfg.PoseHold, t = t_, flowPerFrame = self.cfg.HumanFlowPerFrame, flowAmp = self.cfg.HumanFlowAmp, flowDebug = (self.cfg.HumanFlowDebug or 0) > 0,
+            hold = self.cfg.PoseHold, t = t_, flowPerFrame = self.cfg.HumanFlowPerFrame, flowAmp = self.cfg.HumanFlowAmp, talkPose = (self.cfg.HumanTalkPose or 0) > 0, actPoses = (self.cfg.HumanActPoses or 0) > 0, flowDebug = (self.cfg.HumanFlowDebug or 0) > 0,
         })
     end
     for pi_, p in ipairs(self.parts) do
