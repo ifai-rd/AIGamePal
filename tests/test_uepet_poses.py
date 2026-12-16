@@ -205,6 +205,23 @@ def test_tails_do_not_jitter_while_switching():
     print(f"发梢每帧最多变 {worst:.1f} 度")
 
 
+def test_material_scalars_at_spawn():
+    """第二十五轮：PetMatScalars 在生成宠物时给材质设标量参数（下划线当空格）。"""
+    L = new_lua()
+    L.execute(r'''
+    SETP = {}
+    local mid = { IsValid = function() return true end,
+      SetScalarParameterValue = function(self, n, v) SETP[n] = v end,
+      K2_GetScalarParameterValue = function(self, n) return SETP[n] end }
+    COMP.CreateDynamicMaterialInstance = function() return mid end
+    local c = setmetatable({ PetMatScalars = "Roughness_Min=0.7; Wetness Specular=0", PetMatFade = 1 }, { __index = CFG })
+    PET = P.build(BODY, c)
+    ''')
+    assert L.eval('SETP["Roughness Min"]') == 0.7
+    assert L.eval('SETP["Wetness Specular"]') == 0
+    assert L.eval('SETP["Fade"]') == 1
+
+
 def test_talking_flag_from_follow():
     """说话时头部挤压一跳一跳，跟随状态里要有整句话期间都为真的 talking。"""
     src = (SCRIPTS / "follow.lua").read_text(encoding="utf-8")
@@ -222,5 +239,6 @@ if __name__ == "__main__":
     test_engine_calls_only_while_switching()
     test_tails_do_not_jitter_while_switching()
     test_talk_pose_does_not_pop_in_and_out()
+    test_material_scalars_at_spawn()
     test_slerp_ends()
     print("ok")

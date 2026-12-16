@@ -136,18 +136,25 @@ function M.build(body, cfg)
     U.ok(comp, "SetCastShadow", cfg.PetCastShadow ~= false)
     local matNote = "包里自带材质"
     if (cfg.PetMatProbe or 0) > 0 then pcall(M.probeMaterial, comp) end
-    -- 排查材质发虚（第二十三轮：母材质是 Masked，有 Fade 参数，她静止时也像网点半透明）：
-    -- PetMatFade 写了数就给槽 0 做一个动态材质实例，把 Fade 设成这个数（只在生成时做一次）
-    if tonumber(cfg.PetMatFade) then
+    -- 运行时改材质标量参数（只在生成宠物时做一次，给槽 0 做一个动态材质实例）：
+    --   PetMatScalars = "Roughness_Min=0.7;Roughness_Max=1"（下划线当空格）。第二十五轮：她被竹林染绿，试着提高粗糙度下限压环境反光
+    --   PetMatFade = 数：旧的排查开关，等于 "Fade=数"（第二十四轮查过，对显示没影响）
+    local scal = cfg.PetMatScalars
+    if type(scal) ~= "string" or scal == "" then scal = nil end
+    if tonumber(cfg.PetMatFade) then scal = (scal and scal .. ";" or "") .. "Fade=" .. tostring(cfg.PetMatFade) end
+    if scal then
         pcall(function()
             local m0 = U.call(comp, "GetMaterial", 0)
             local mid = U.valid(m0) and U.call(comp, "CreateDynamicMaterialInstance", 0, m0, FName("None"))
-            if U.valid(mid) then
-                local ok = U.ok(mid, "SetScalarParameterValue", FName("Fade"), tonumber(cfg.PetMatFade))
-                local back = U.call(mid, "K2_GetScalarParameterValue", FName("Fade"))
-                U.log(string.format("材质排查：Fade 设成 %s（%s），读回 %s", tostring(cfg.PetMatFade), ok and "成功" or "失败", tostring(back)))
-            else
-                U.log("材质排查：做不出动态材质实例")
+            if not U.valid(mid) then U.log("材质参数：做不出动态材质实例"); return end
+            for item in scal:gmatch("[^;]+") do
+                local k, v = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*$")
+                if k and tonumber(v) then
+                    k = k:gsub("_", " "):gsub("%s+$", "")
+                    local ok = U.ok(mid, "SetScalarParameterValue", FName(k), tonumber(v))
+                    local back = U.call(mid, "K2_GetScalarParameterValue", FName(k))
+                    U.log(string.format("材质参数：%s 设成 %s（%s），读回 %s", k, v, ok and "成功" or "失败", tostring(back)))
+                end
             end
         end)
     end
