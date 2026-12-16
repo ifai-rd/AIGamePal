@@ -399,9 +399,9 @@ local function frame()
         local yr = math.rad(yaw or 0)
         local function side(q) return q.X and ((q.X - ploc.X) * -math.sin(yr) + (q.Y - ploc.Y) * math.cos(yr)) or 0 end
         local function fwd(q) return q.X and ((q.X - ploc.X) * math.cos(yr) + (q.Y - ploc.Y) * math.sin(yr)) or 0 end
-        U.log(string.format("跟随排查 角色Z %.0f 竖直速度 %.0f 镜头yaw %.0f 飞行高度 %.0f 空中 %s 挡住 %.2f(射线 %.2f) "
+        U.log(string.format("跟随排查 角色Z %.0f 爬升速度 %.0f 镜头yaw %.0f 飞行高度 %.0f 空中 %s 挡住 %.2f(射线 %.2f) "
             .. "锚点 右%.0f 前%.0f 高%.0f 目标 右%.0f 前%.0f 高%.0f 她 右%.0f 前%.0f 高%.0f 走路 %.2f 站定 %.2f 落肩 %.2f 推开 %s",
-            ploc.Z, pvel and pvel.Z or 0, yaw or 0, F.zRef or 0, F.airT and string.format("%.2f", F.airT) or "否",
+            ploc.Z, S.follow.vzS or 0, yaw or 0, F.zRef or 0, F.airT and string.format("%.2f", F.airT) or "否",
             F.clear or 1, S.clear or 1, side(wt), fwd(wt), (wt.Z or 0) - ploc.Z, side(tg), fwd(tg), (tg.Z or 0) - ploc.Z,
             side(pp), fwd(pp), (pp.Z or 0) - ploc.Z, F.walkBlend or 0, F.idleBlend or 0, F.perchBlend or 0, tostring(F.tooClose))
             .. (function()

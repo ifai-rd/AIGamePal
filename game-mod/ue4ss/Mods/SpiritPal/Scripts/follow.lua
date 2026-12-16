@@ -188,6 +188,11 @@ function Follow:anchor(input)
     -- 12-16 站长：角色一跳、走石子路高度一抖，她也跟着在空中一蹦一抖，像绑着的溜溜球。高度用自己的“飞行高度”
     -- （zRef：角色高度的慢跟随，小起伏不理），只有角色真的上下了一段（台阶、坡、跳下去）才慢慢跟过去
     local pz = self.zRef or p.Z
+    -- 第十九轮实机：爬台阶时飞行高度落后约 20、她追目标又落后 20～30，加起来在腰的高度。爬的时候按爬升速度往前多算一点
+    if self.vzS and not self.airT then
+        local zl = c.FlyZLead or 0.3
+        pz = pz + clamp(self.vzS * zl, -(c.FlyZLeadMax or 70), c.FlyZLeadMax or 70) * min(1, abs(self.vzS) / 120)
+    end
     local ax = p.X + rx * side - fx * back
     local ay = p.Y + ry * side - fy * back
     local az = pz + up

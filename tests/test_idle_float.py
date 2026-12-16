@@ -132,18 +132,24 @@ def test_stairs_when_game_reports_no_vertical_speed():
       local k = math.floor(t / 0.1); local r = (t % 0.1) / 0.03
       return (k + math.min(r, 1)) * 25          -- 每 0.1 秒一级 25 厘米：爬得很快（日志里每 0.2 秒涨 40～130）
     end
-    local worst = 0
+    local worst, sum, n = 0, 0, 0
     for i = 1, 60 * 4 do
       local t = i / 60; local z = stairs(math.min(t, 3))
       local p = {X = 150 * t, Y = 0, Z = z}
-      f:step(1/60, {player=p, playerVel={X=150,Y=0,Z=0}, camYaw=0, camPitch=-10,
-                    camPos={X=p.X-300,Y=0,Z=z+60}, fps=60})
-      if t > 1 and t < 3 then worst = math.max(worst, z - f.zRef) end
+      local o = f:step(1/60, {player=p, playerVel={X=150,Y=0,Z=0}, camYaw=0, camPitch=-10,
+                              camPos={X=p.X-300,Y=0,Z=z+60}, fps=60})
+      if t > 1 and t < 3 then
+        worst = math.max(worst, z - f.zRef)
+        sum = sum + (z + 60) - o.pos.Z; n = n + 1
+      end
     end
-    return worst
+    return worst, sum / n
     ''')
+    lag, below = lag
     assert lag < 40, ("爬台阶时飞行高度落后太多", lag)
-    print(f"游戏不给竖直速度时爬台阶：飞行高度最多落后 {lag:.0f} 厘米")
+    # 第十九轮实机：她本人追目标又落后 20～30，加起来在腰的高度。要平均在平时高度上下 30 厘米以内
+    assert abs(below) < 30, ("爬台阶时她比平时高度低太多", below)
+    print(f"游戏不给竖直速度时爬台阶：飞行高度最多落后 {lag:.0f}，她平均比平时低 {below:.0f} 厘米")
 
 
 def test_camera_push_never_crosses_to_left():
