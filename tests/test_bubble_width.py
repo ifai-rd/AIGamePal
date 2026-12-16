@@ -18,3 +18,13 @@ assert est("abc", 20) < est("中文字", 20)
 x, _ = clamp(1900, 500, w, 60, 1920, 1080)
 assert x + w / 2 <= 1920 - 12 + 0.01
 print("PASS bubble width")
+
+# 12-17 第三十三轮：靠边还是被切。原因：屏幕大小、气泡大小是二维向量（没有 Z），用 U.vec 读永远是 nil，夹边从来没生效
+U = L.execute('return (require("util"))')
+v2 = L.table_from({"X": 1920, "Y": 1080})
+assert U.vec(v2) is None, "U.vec 要求有 Z，读不了二维向量"
+r = U.vec2(v2)
+assert r is not None and r.X == 1920 and r.Y == 1080
+src = (SCRIPTS / "bubble.lua").read_text(encoding="utf-8")
+assert "U.vec(layout:GetViewportSize" not in src and "U.vec(U.call(self.border" not in src, "屏幕大小、气泡大小要用 U.vec2 读"
+print("PASS bubble vec2")

@@ -195,7 +195,7 @@ function Bubble:update(pc, world, worldPos, hidden)
                 -- 屏幕大小每 2 秒读一次就够（窗口很少变）
                 if showMsg and (not self.viewW or now >= (self.nextViewAt or 0)) then
                     self.nextViewAt = now + 2
-                    local vs = layout and U.vec(layout:GetViewportSize(world))
+                    local vs = layout and U.vec2(layout:GetViewportSize(world))
                     if vs and vs.X > 0 then self.viewW, self.viewH = vs.X / scale, vs.Y / scale end
                 end
             end
@@ -216,13 +216,20 @@ function Bubble:update(pc, world, worldPos, hidden)
             -- 实玩反馈：精灵飞高了气泡会出画。按气泡实际大小把它推回屏幕里（大小每 0.5 秒量一次）
             if now >= (self.nextSizeAt or 0) then
                 self.nextSizeAt = now + 0.5
-                local ds = U.vec(U.call(self.border, "GetDesiredSize"))
+                local ds = U.vec2(U.call(self.border, "GetDesiredSize"))
                 if ds and ds.X > 0 then self.bw, self.bh = ds.X, ds.Y end
             end
             local okW, estW = pcall(estimateWidth, wrapped, self.cfg.BubbleFontSize)
             local bw = math.max(self.bw or 0, okW and estW or 0)
             local bx, by = clampBubble(sx, offscreen and sy or sy - 18, bw, self.bh, self.viewW, self.viewH)
             self.slot:SetPosition({ X = bx, Y = by })
+            if self.loggedMsg ~= self.message then
+                -- 每句话记一行（12-17 实机第三十三轮：靠边被切，要看屏幕大小、气泡大小量到没有）
+                self.loggedMsg = self.message
+                U.log(string.format("气泡位置：屏幕 %s×%s，气泡宽 %s（估 %.0f），精灵 x=%.0f → 气泡 x=%.0f",
+                    tostring(self.viewW and math.floor(self.viewW)), tostring(self.viewH and math.floor(self.viewH)),
+                    tostring(self.bw and math.floor(self.bw)), okW and estW or -1, sx or -1, bx or -1))
+            end
             self.border:SetVisibility(VIS_HIT_TEST_INVISIBLE)
         else
             self.border:SetVisibility(VIS_COLLAPSED)

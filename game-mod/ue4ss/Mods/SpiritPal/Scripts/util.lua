@@ -70,6 +70,14 @@ function U.vec(v)
     return nil
 end
 
+-- 二维向量（FVector2D，比如屏幕大小、控件大小）：没有 Z，不能用 U.vec（它要求 Z 也是数，会一直返回 nil）
+function U.vec2(v)
+    if v == nil then return nil end
+    local ok, r = pcall(function() return { X = v.X, Y = v.Y } end)
+    if ok and U.num(r.X) and U.num(r.Y) then return r end
+    return nil
+end
+
 function U.str(v)
     if type(v) == "string" then return v end
     if v == nil then return nil end
