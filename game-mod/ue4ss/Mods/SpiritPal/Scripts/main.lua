@@ -392,7 +392,8 @@ local function frame()
         end)() or nil,
         -- 人形宠物“看一眼”角色或镜头：上身最多转 HumanGlanceBody 度，头再转最多 HumanGlanceHead 度（不再整个人转过去露后背）
         glanceLimit = (S.body.uePet and S.body.uePet.poses) and
-            { body = cfg.HumanGlanceBody or 15, head = cfg.HumanGlanceHead or 30 } or nil,
+            { body = cfg.HumanGlanceBody or 15, head = cfg.HumanGlanceHead or 30,
+              toCam = cfg.HumanIdleTurnToCamera or 120, talkBody = cfg.HumanTalkTurn or 20 } or nil,
         fps = S.gameFps,
         player = ploc, playerVel = pvel, camYaw = yaw, camPitch = camPitch, camPos = camPos,
         combat = inCombat(), talking = talkingNow, emoteExcite = excite,

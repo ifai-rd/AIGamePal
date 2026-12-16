@@ -122,19 +122,28 @@ function Follow:_rand()
     return self.seed / 2147483648
 end
 
+-- 平时的朝向（不含“看一眼”）：和角色同向，往镜头那边侧过来最多 lim 度
+function Follow:idleBase(camYaw, gl, tdx, tdy)
+    local toCam = camYaw + 180
+    local base = self.faceYaw or camYaw              -- 角色朝向；不知道就当和镜头同向
+    -- 人形宠物（12-17 实机第三十轮）：侧 50° 时镜头里还是一直看到后背，要侧到能看见侧脸
+    local lim = (gl and gl.toCam) or self.cfg.IdleTurnToCamera or 50
+    local d = angleDelta(base, toCam)
+    if gl and tdx and tdx * tdx + tdy * tdy > 100 and math.abs(d) > 150 then
+        -- 镜头在角色正后方时左转右转都行：往角色那一侧转，脸朝着角色，不扭开
+        local dp = angleDelta(base, math.deg(math.atan(tdy, tdx)))
+        if dp * d < 0 then d = -d end
+    end
+    return base + math.max(-lim, math.min(lim, d))
+end
+
 function Follow:idleYaw(dt, camYaw, tdx, tdy, fixed, gl)
     local c = self.cfg
     self.glanceHeadWant = 0
     local toCam = camYaw + 180
     if c.IdleFace == "camera" then return fixed or toCam end   -- 旧行为：一直面朝镜头
     self.seed = self.seed or 20261212
-    local want = fixed
-    if not want then
-        local base = self.faceYaw or camYaw              -- 角色朝向；不知道就当和镜头同向
-        local lim = c.IdleTurnToCamera or 50
-        local d = angleDelta(base, toCam)
-        want = base + math.max(-lim, math.min(lim, d))
-    end
+    local want = fixed or self:idleBase(camYaw, gl, tdx, tdy)
     -- 看一眼
     self.glanceLeft = (self.glanceLeft or 0) - dt
     if self.glanceLeft <= 0 and self.glance then self.glance = nil end
@@ -496,15 +505,25 @@ function Follow:step(dt, input)
     local pl = input.player
     local tdx, tdy = pl and (pl.X - p.X) or 0, pl and (pl.Y - p.Y) or 0
     self.glanceHeadWant = 0
+    local gl = input.glanceLimit
     if input.talking and (c.TalkFacePlayer ~= false) and tdx * tdx + tdy * tdy > 100 then
         wantYaw = math.deg(math.atan(tdy, tdx))
+        if gl and gl.talkBody and c.IdleFace ~= "camera" then
+            -- 人形宠物说话（12-17 实机第三十轮）：整个人转 90° 朝角色，侧面对镜头 5~6 秒。
+            -- 改成身体从平时朝向往角色转最多 talkBody 度，头再补最多 head 度
+            local base = self:idleBase(camYaw, gl, tdx, tdy)
+            local d = angleDelta(base, wantYaw)
+            local b = math.max(-gl.talkBody, math.min(gl.talkBody, d))
+            self.glanceHeadWant = math.max(-gl.head, math.min(gl.head, d - b))
+            wantYaw = base + b
+        end
     elseif myspeed > 80 and not input.talking then
         wantYaw = math.deg(math.atan(vel.Y, vel.X))
     elseif self.perchBlend > 0.5 and self.faceYaw then
         -- 落肩时和玩家看同一个方向，稍微侧过来一点；也会偶尔看一眼
-        wantYaw = self:idleYaw(dt, camYaw, tdx, tdy, self.faceYaw + 35, input.glanceLimit)
+        wantYaw = self:idleYaw(dt, camYaw, tdx, tdy, self.faceYaw + 35, gl)
     else
-        wantYaw = self:idleYaw(dt, camYaw, tdx, tdy, nil, input.glanceLimit)
+        wantYaw = self:idleYaw(dt, camYaw, tdx, tdy, nil, gl)
     end
     -- 头慢慢转过去、转回来（约 0.3 秒），不一下跳到
     self.glanceHead = (self.glanceHead or 0) + ((self.glanceHeadWant or 0) - (self.glanceHead or 0)) * min(1, dt * 4)
