@@ -442,14 +442,16 @@ def a_idle(u):
 
 def float_ops(bob=0.0, arm=0.0, leg=0.0):
     """待机漂浮（12-16 站长：停下来还像在飞、手张着；要一个正常的待机漂浮）。
-    飞行小伙伴常见的漂浮待机：身子直、略往后靠；两腿并拢、膝盖弯、小腿往后收、脚尖朝下（像跪坐在空中）；
-    两手放松垂在身侧、手肘微弯、手在身前一点；头微微低着看前方。说话和闲着的小动作都在这上面做。
-    bob/arm/leg：随时间的小幅变化（呼吸、手和腿轻轻上下），由 a_float 给。"""
-    ops = [("pelvis", X, -5 + bob), ("chest", X, 3 - bob * 0.5), ("head", X, 4), ("head", Z, -4)]
-    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, (20 + arm) * sg), (f"upperarm.{s}", X, -8 - arm * 0.5),
-                                (f"forearm.{s}", X, -28 - arm)])
-    ops += [("thigh.L", X, -14 - leg), ("shin.L", X, 62 + leg * 1.5), ("foot.L", X, 35),
-            ("thigh.R", X, -6 + leg * 0.6), ("shin.R", X, 48 - leg), ("foot.R", X, 30),
+    12-16 晚按开源“数字生命”工程量的漂浮小伙伴待机姿态调过（只参考数字，没用它的资源）：
+    躯干略前倾 5°、头相对后仰 4°；两手往外张 30° 左右自然下垂、肘几乎直；大腿近乎竖直，
+    两条小腿往后收、一条弯得少（约 40°）一条弯得多（约 75°），不对称更自然；脚尖绷直。
+    说话和闲着的小动作都在这上面做。bob/arm/leg：随时间的小幅变化，由 a_float 给（游戏里另有 Lua 叠加）。"""
+    ops = [("pelvis", X, 5 + bob), ("chest", X, -1 - bob * 0.5), ("head", X, -4), ("head", Y, 2)]
+    # 第二十九轮实机：手贴着身体被双马尾挡住、正面看不见。改成离身体约 45°（Y 取负是往外张），前臂再往外、往前一点，手离开身体和头发
+    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -(14 + arm) * sg), (f"upperarm.{s}", X, 4 - arm * 0.3),
+                                (f"forearm.{s}", Y, -10 * sg), (f"forearm.{s}", X, -12 - arm)])
+    ops += [("thigh.L", X, -10 - leg), ("shin.L", X, 42 + leg * 1.5), ("foot.L", X, 38),
+            ("thigh.R", X, -4 + leg * 0.6), ("shin.R", X, 75 - leg), ("foot.R", X, 32),
             ("thigh.L", Y, -3), ("thigh.R", Y, 3)]
     return ops
 
