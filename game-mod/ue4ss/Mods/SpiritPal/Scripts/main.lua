@@ -392,6 +392,20 @@ local function frame()
         footOffset = (cfg.GroundFootOffset or S.body.hdFoot or 21) * (S.curScale or cfg.Scale or 1),
     })
 
+    -- 跟随排查（FollowDebug=1，默认关）：每 0.2 秒记一行跟随的数字，查上台阶时她为什么在左边、偏低
+    if (cfg.FollowDebug or 0) > 0 and now >= (S.nextFollowLog or 0) then
+        S.nextFollowLog = now + 0.2
+        local F, tg, pp, wt = S.follow, out.target or {}, out.pos or {}, S.follow.wantTarget or {}
+        local yr = math.rad(yaw or 0)
+        local function side(q) return q.X and ((q.X - ploc.X) * -math.sin(yr) + (q.Y - ploc.Y) * math.cos(yr)) or 0 end
+        local function fwd(q) return q.X and ((q.X - ploc.X) * math.cos(yr) + (q.Y - ploc.Y) * math.sin(yr)) or 0 end
+        U.log(string.format("跟随排查 角色Z %.0f 竖直速度 %.0f 镜头yaw %.0f 飞行高度 %.0f 空中 %s 挡住 %.2f(射线 %.2f) "
+            .. "锚点 右%.0f 前%.0f 高%.0f 目标 右%.0f 前%.0f 高%.0f 她 右%.0f 前%.0f 高%.0f 走路 %.2f 站定 %.2f 落肩 %.2f 推开 %s",
+            ploc.Z, pvel and pvel.Z or 0, yaw or 0, F.zRef or 0, F.airT and string.format("%.2f", F.airT) or "否",
+            F.clear or 1, S.clear or 1, side(wt), fwd(wt), (wt.Z or 0) - ploc.Z, side(tg), fwd(tg), (tg.Z or 0) - ploc.Z,
+            side(pp), fwd(pp), (pp.Z or 0) - ploc.Z, F.walkBlend or 0, F.idleBlend or 0, F.perchBlend or 0, tostring(F.tooClose)))
+    end
+
     -- 落地走路的实机检查：前 20 次每 3 秒记一行数字（12-14 实机落到地面以下看不见，要知道是哪个数不对）
     if canWalk and (S.groundLogs or 0) < 20 and now >= (S.nextGroundLog or 0) then
         S.groundLogs = (S.groundLogs or 0) + 1

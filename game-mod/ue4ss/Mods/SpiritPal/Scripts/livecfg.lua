@@ -10,7 +10,7 @@ local NUM = {
     LightIntensity = { 0, 5000 }, LightRadius = { 50, 800 }, BubbleFontSize = { 12, 40 },
     WingAmplitude = { 0.3, 1.8 }, IdleOrbitRadius = { 40, 250 },
     PerchDelay = { 2, 60 }, PerchSide = { 0, 80 }, PerchHeight = { 20, 140 },
-    FlyZDeadband = { 0, 200 }, FlyZFollow = { 0.1, 10 }, FlyZCenter = { 0, 5 }, FlyZAirSpeed = { 50, 1000 }, FlyZAirHold = { 0, 5 }, HumanLeanScale = { 0, 1 }, HumanBobScale = { 0, 2 }, HumanFlowPerFrame = { 0, 6 }, HumanFlowAmp = { 0, 3 }, HumanFlowDebug = { 0, 1 }, PoseHold = { 0, 3 },
+    FlyZDeadband = { 0, 200 }, FlyZFollow = { 0.1, 10 }, FlyZCenter = { 0, 5 }, FlyZAirSpeed = { 50, 1000 }, FlyZAirHold = { 0, 5 }, HumanLeanScale = { 0, 1 }, HumanBobScale = { 0, 2 }, HumanFlowPerFrame = { 0, 6 }, HumanFlowAmp = { 0, 3 }, HumanFlowDebug = { 0, 1 }, FollowDebug = { 0, 1 }, PoseHold = { 0, 3 },
     PoseBlend = { 0.1, 3 }, HumanSwayScale = { 0, 2 }, HumanHairSway = { 0, 30 },
     PetScale = { 0.01, 200 }, PetCharMaterialSkip = { 0, 20 }, PetYaw = { -180, 180 }, PetFootOffset = { -100, 200 },
 }
