@@ -469,7 +469,7 @@ local function frame()
     end
 
     -- 人形宠物（12-17 实机第三十一轮）：她比小精灵高，气泡正好盖在脸和胸口上，往上抬 HumanBubbleUp 倍身高
-    local bubbleUp = (S.body.uePet and S.body.uePet.poses) and 43 * (cfg.PetScale or 1) * (cfg.HumanBubbleUp or 0.6) or 0
+    local bubbleUp = (S.body.uePet and S.body.uePet.poses) and 43 * (cfg.PetScale or 1) * (cfg.HumanBubbleUp or 0.2) or 0
     S.bubble:update(ctx.pc, ctx.world, { X = out.pos.X, Y = out.pos.Y, Z = out.pos.Z + 32 * cfg.Scale + bubbleUp }, reason ~= nil)
 
     if S.bridge and now >= S.nextState then

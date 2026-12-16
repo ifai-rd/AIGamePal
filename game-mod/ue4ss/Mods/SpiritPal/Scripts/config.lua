@@ -173,7 +173,7 @@ return {
     HumanGlanceBody = 15,       -- 人形宠物“看一眼”角色或镜头时，上身最多转几度
     HumanGlanceHead = 30,       -- 剩下的由头转，最多几度（再多就不看了）
     HumanIdleTurnToCamera = 120, -- 人形宠物平时从角色朝向往镜头侧过来几度（50 时镜头里一直是后背；180 = 正对镜头）
-    HumanBubbleUp = 0.6,        -- 人形宠物说话气泡往上抬几倍身高（太低会盖住脸）
+    HumanBubbleUp = 0.2,        -- 人形宠物说话气泡往上抬几倍身高（太低会盖住脸）
     HumanTalkTurn = 20,         -- 人形宠物说话时身体往角色转几度（剩下的由头补），不再整个人侧过去
     HumanYawDrift = 4,          -- 慢慢左右转身的角度
     HumanLayerSwayScale = 0.25, -- 分层漂浮时整体左右摇摆再收小

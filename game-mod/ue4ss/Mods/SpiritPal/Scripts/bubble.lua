@@ -160,6 +160,19 @@ local function clampBubble(x, y, w, h, vw, vh, margin)
 end
 Bubble.clampBubble = clampBubble
 
+-- 按文字估一个气泡宽度（像素）：最长一行的字数 × 字号（磅换成像素 ×4/3）+ 左右内边距。
+-- 12-17 实机第三十二轮：她在画面右边时气泡右半边被切掉，量到的大小有时是旧的或量不到，就用这个兜底
+local function estimateWidth(wrapped, fontSize)
+    local longest = 0
+    for line in tostring(wrapped or ""):gmatch("[^\n]+") do
+        local n = 0
+        for _, cp in utf8.codes(line) do n = n + (cp < 128 and 0.55 or 1) end
+        longest = math.max(longest, n)
+    end
+    return longest * (fontSize or 20) * 4 / 3 + 32
+end
+Bubble.estimateWidth = estimateWidth
+
 -- 每帧调用。worldPos = 精灵头顶的世界坐标；hidden = 精灵是否隐藏
 function Bubble:update(pc, world, worldPos, hidden)
     if not self.cfg.ShowBubble and not self.cfg.ShowNameTag then return end
@@ -206,7 +219,9 @@ function Bubble:update(pc, world, worldPos, hidden)
                 local ds = U.vec(U.call(self.border, "GetDesiredSize"))
                 if ds and ds.X > 0 then self.bw, self.bh = ds.X, ds.Y end
             end
-            local bx, by = clampBubble(sx, offscreen and sy or sy - 18, self.bw, self.bh, self.viewW, self.viewH)
+            local okW, estW = pcall(estimateWidth, wrapped, self.cfg.BubbleFontSize)
+            local bw = math.max(self.bw or 0, okW and estW or 0)
+            local bx, by = clampBubble(sx, offscreen and sy or sy - 18, bw, self.bh, self.viewW, self.viewH)
             self.slot:SetPosition({ X = bx, Y = by })
             self.border:SetVisibility(VIS_HIT_TEST_INVISIBLE)
         else
