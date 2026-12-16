@@ -325,6 +325,12 @@ function Follow:step(dt, input)
         local pzNow = input.player.Z
         local vz = (input.playerVel and input.playerVel.Z) or 0
         if not self.zRef or self.teleported then self.zRef = pzNow end
+        -- 第十八轮实机日志：游戏给的角色速度竖直分量一直是 0（爬台阶时也是），所以按位置变化自己算
+        local vzPos = (self.pzLast and not self.teleported) and (pzNow - self.pzLast) / max(dt, 1e-3) or 0
+        self.pzLast = pzNow
+        local climbing = abs(self.vzS or 0) > 100   -- 这一帧之前就已经在一直往上爬 / 往下走（台阶、坡）
+        self.vzS = (self.vzS or 0) + (vzPos - (self.vzS or 0)) * min(1, dt / 0.2)   -- 平滑后的爬升速度
+        if abs(vz) < 1 then vz = vzPos end
         -- 第十五轮实机：上台阶时每一级都被当成一次跳，高度一直冻着，她总比肩膀低。
         --   所以：落地（竖直速度小了一小会儿）就不算在空中；竖直速度一直差不多（跑楼梯、冲坡，不是抛物线）也不算；
         --   超时放开以后冷却一会儿不再算跳。
@@ -334,12 +340,14 @@ function Follow:step(dt, input)
             self.airT = self.airT + dt
             if self.airT > (c.FlyZAirHold or 1.2) then
                 self.airT, self.zCool = nil, 0.8
-            elseif (abs(pzNow - self.airZ) < 20 and abs(vz) < 60) or (self.airT > 0.2 and self.zLow > 0.12) then
+            elseif (abs(pzNow - self.airZ) < 20 and abs(vz) < 60) or (self.airT > 0.2 and self.zLow > 0.12)
+                or (self.airT < 0.2 and self.zLow > 0.03) then
+                -- 最后一条：一下子升上去又马上停住（不到 0.2 秒就不动了）是迈上一级台阶，不是跳（跳要往上冲 0.3 秒左右）
                 self.airT = nil
             elseif self.airT > 0.25 and abs(vz - self.airV) < 150 then
                 self.airT, self.zCool = nil, 0.8
             end
-        elseif self.zCool <= 0 and abs(vz) > (c.FlyZAirSpeed or 280) and abs(vz - (self.zPrevV or 0)) > 150 then
+        elseif self.zCool <= 0 and not climbing and abs(vz) > (c.FlyZAirSpeed or 280) and abs(vz - (self.zPrevV or 0)) > 150 then
             -- 起跳是竖直速度一下子变大；一直这么快（长楼梯）不算
             self.airT, self.airZ, self.airV = 0, pzNow - vz * dt, vz
         end
@@ -349,6 +357,10 @@ function Follow:step(dt, input)
             local dead = c.FlyZDeadband or 15
             local over = (d > dead and d - dead) or (d < -dead and d + dead) or 0
             self.zRef = self.zRef + over * min(1, dt * (c.FlyZFollow or 6.0)) + (d - over) * min(1, dt * (c.FlyZCenter or 0.5))
+            -- 一直在往上爬（往下走）就按爬升速度一起走，不是等落后了才追（第十八轮：爬台阶时她落后 30～50 厘米）
+            if over ~= 0 and (over > 0) == (self.vzS > 0) and abs(self.vzS) > 40 then
+                self.zRef = self.zRef + self.vzS * dt * min(1, abs(over) / 10)
+            end
         end
     end
     -- 躲东西（竹子、墙）：main.lua 从角色到目标点打射线，挡住了就给 input.clear（0～1，能飞出去多远的比例）
@@ -385,14 +397,19 @@ function Follow:step(dt, input)
             local need = along * math.tan(rad(c.AvoidCenterDeg or 14))
             if lateral < need then
                 -- 沿“离开画面中心”的方向推开；正好在中心线上就按跟随模式往右（或左）推
-                local ux, uy, uz
-                if lateral > 1 then
-                    ux, uy, uz = px / lateral, py / lateral, pz / lateral
+                -- 第十八轮实机：爬台阶时镜头仰着，目标点在画面中心线偏左一点，“离开中心”就把她推到了角色左边约 1 米。
+                -- 现在横向只往跟随这一侧（右肩模式往右）推，上下按离开中心的方向；推开的距离最多 AvoidCenterMaxPush
+                local sgn = (self.mode == "shoulder_left") and -1 or 1
+                local ux, uy, uz = rx * sgn, ry * sgn, 0
+                local sideNow = (dx * rx + dy * ry) * sgn   -- 目标点在镜头中心线哪一侧（正 = 跟随这一侧）
+                local push
+                if sideNow > 0 and lateral > 1 then
+                    ux, uy, uz = px / lateral, py / lateral, pz / lateral   -- 已经在这一侧：照旧沿离开中心的方向推
+                    push = need - lateral
                 else
-                    local sgn = (self.mode == "shoulder_left") and -1 or 1
-                    ux, uy, uz = rx * sgn, ry * sgn, 0
+                    push = need - sideNow                                  -- 在另一侧或正中：横着推回这一侧
                 end
-                local push = (need - lateral) * (1 - self.perchBlend) -- 落在肩上时和玩家重叠，不另外让开
+                push = min(c.AvoidCenterMaxPush or 90, max(0, push)) * (1 - self.perchBlend) -- 落在肩上时和玩家重叠，不另外让开
                 -- 被墙、台阶挡着、已经靠到右肩上方时不再让镜头（12-16 实机：往旁边推会推到角色另一边，往上推又窜到很高很远）
                 push = push * max(0, ((self.clear or 1) - 0.6) / 0.4)
                 -- 在地上时只往旁边让，不往上下推（推下去就钻进地里了）

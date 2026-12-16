@@ -33,9 +33,9 @@ def test_float_is_default_and_stays_near():
     print(f"站定 30 秒：离角色 {lo:.0f}～{hi:.0f}，不落肩")
 
 
-def _run_z(L, zfun, secs=6, clear=None):
+def _run_z(L, zfun, secs=6, clear=None, no_vz=False):
     return L.execute(r'''
-    local zfun, secs, clear = ...
+    local zfun, secs, clear, noVz = ...
     local cfg = require("config")
     local F = require("follow")
     local f = F.new(cfg)
@@ -44,14 +44,14 @@ def _run_z(L, zfun, secs=6, clear=None):
     for i = 1, n do
       local t = i / 60
       local p = {X = 200 * t, Y = 0, Z = zfun(t)}
-      local vz = (zfun(t) - zfun(t - 1/60)) * 60
+      local vz = noVz and 0 or (zfun(t) - zfun(t - 1/60)) * 60
       out = f:step(1/60, {player=p, playerVel={X=200,Y=0,Z=vz}, camYaw=0, camPitch=-10,
                           camPos={X=p.X-300,Y=0,Z=60}, fps=60, clear=clear})
       if i > n / 2 then lo = math.min(lo, out.pos.Z); hi = math.max(hi, out.pos.Z) end
     end
     local dy = out.pos.Y
     return hi - lo, dy, out.pos.Z - zfun(secs)
-    ''', zfun, secs, clear)
+    ''', zfun, secs, clear, no_vz)
 
 
 def test_height_does_not_follow_hops_and_bumps():
@@ -62,6 +62,10 @@ def test_height_does_not_follow_hops_and_bumps():
     hops, _, _ = _run_z(L, L.eval("function(t) local k = (t % 1.2) / 0.6; return k < 1 and 60 * math.sin(k * math.pi) or 0 end"))
     assert bumps - flat < 4, (flat, bumps)
     assert hops - flat < 25, (flat, hops)
+    # 第十八轮：游戏给的竖直速度是 0，要靠位置变化自己认出跳
+    hops0, _, _ = _run_z(L, L.eval("function(t) local k = (t % 1.2) / 0.6; return k < 1 and 60 * math.sin(k * math.pi) or 0 end"), no_vz=True)
+    bumps0, _, _ = _run_z(L, L.eval("function(t) return 6 * math.sin(t * 25) + 4 * math.sin(t * 41) end"), no_vz=True)
+    assert hops0 - flat < 25 and bumps0 - flat < 4, (flat, hops0, bumps0)
     print(f"高度起伏：平地 {flat:.1f}，石子路 {bumps:.1f}，一直蹦 {hops:.1f}（厘米）")
 
 
@@ -119,6 +123,47 @@ def test_keeps_up_running_up_long_stairs():
     assert lag < 80, ("一直往上跑时高度冻住了", lag)
 
 
+def test_stairs_when_game_reports_no_vertical_speed():
+    """第十八轮实机日志：游戏给的角色速度竖直分量一直是 0。爬台阶时要按位置变化自己算，飞行高度不能落后太多。"""
+    L = new_lua()
+    lag = L.execute(r'''
+    local cfg = require("config"); local f = require("follow").new(cfg)
+    local function stairs(t)
+      local k = math.floor(t / 0.1); local r = (t % 0.1) / 0.03
+      return (k + math.min(r, 1)) * 25          -- 每 0.1 秒一级 25 厘米：爬得很快（日志里每 0.2 秒涨 40～130）
+    end
+    local worst = 0
+    for i = 1, 60 * 4 do
+      local t = i / 60; local z = stairs(math.min(t, 3))
+      local p = {X = 150 * t, Y = 0, Z = z}
+      f:step(1/60, {player=p, playerVel={X=150,Y=0,Z=0}, camYaw=0, camPitch=-10,
+                    camPos={X=p.X-300,Y=0,Z=z+60}, fps=60})
+      if t > 1 and t < 3 then worst = math.max(worst, z - f.zRef) end
+    end
+    return worst
+    ''')
+    assert lag < 40, ("爬台阶时飞行高度落后太多", lag)
+    print(f"游戏不给竖直速度时爬台阶：飞行高度最多落后 {lag:.0f} 厘米")
+
+
+def test_camera_push_never_crosses_to_left():
+    """第十八轮实机：爬台阶时镜头仰着、在角色右后方，目标点在画面中心线偏左一点，让镜头时被推到角色左边约 1 米。"""
+    L = new_lua()
+    worst = L.execute(r'''
+    local cfg = require("config"); local f = require("follow").new(cfg)
+    local p = {X = 0, Y = 0, Z = 0}
+    local worst = 1e9
+    for i = 1, 60 * 3 do
+      -- 镜头在角色右后方 90、偏低，仰着往上看：中心线正好穿过跟随点附近
+      local o = f:step(1/60, {player=p, playerVel={X=0,Y=0,Z=0}, camYaw=0, camPitch=15,
+                              camPos={X=-300,Y=120,Z=0}, fps=60})
+      if i > 60 then worst = math.min(worst, o.target.Y) end
+    end
+    return worst
+    ''')
+    assert worst > 30, ("让镜头时目标点被推到了角色左边", worst)
+
+
 def test_pulls_in_when_blocked():
     L = new_lua()
     _, free, _ = _run_z(L, L.eval("function(t) return 0 end"), 4)
@@ -132,5 +177,7 @@ if __name__ == "__main__":
     test_follows_down_a_slope_and_up_stairs()
     test_keeps_up_on_real_stairs()
     test_keeps_up_running_up_long_stairs()
+    test_stairs_when_game_reports_no_vertical_speed()
+    test_camera_push_never_crosses_to_left()
     test_pulls_in_when_blocked()
     print("ok")

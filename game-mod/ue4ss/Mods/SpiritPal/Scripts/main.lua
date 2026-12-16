@@ -403,7 +403,13 @@ local function frame()
             .. "锚点 右%.0f 前%.0f 高%.0f 目标 右%.0f 前%.0f 高%.0f 她 右%.0f 前%.0f 高%.0f 走路 %.2f 站定 %.2f 落肩 %.2f 推开 %s",
             ploc.Z, pvel and pvel.Z or 0, yaw or 0, F.zRef or 0, F.airT and string.format("%.2f", F.airT) or "否",
             F.clear or 1, S.clear or 1, side(wt), fwd(wt), (wt.Z or 0) - ploc.Z, side(tg), fwd(tg), (tg.Z or 0) - ploc.Z,
-            side(pp), fwd(pp), (pp.Z or 0) - ploc.Z, F.walkBlend or 0, F.idleBlend or 0, F.perchBlend or 0, tostring(F.tooClose)))
+            side(pp), fwd(pp), (pp.Z or 0) - ploc.Z, F.walkBlend or 0, F.idleBlend or 0, F.perchBlend or 0, tostring(F.tooClose))
+            .. (function()
+                -- 第十八轮：日志说她在身后、截图里她在前面。再记一下她在游戏里的实际位置（只在排查时多一次引擎调用）
+                local a = S.body.actor and U.valid(S.body.actor) and U.vec(U.call(S.body.actor, "K2_GetActorLocation"))
+                if not a then return " 实际 读不到" end
+                return string.format(" 实际 右%.0f 前%.0f 高%.0f", side(a), fwd(a), a.Z - ploc.Z)
+            end)())
     end
 
     -- 落地走路的实机检查：前 20 次每 3 秒记一行数字（12-14 实机落到地面以下看不见，要知道是哪个数不对）

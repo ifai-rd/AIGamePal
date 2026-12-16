@@ -72,6 +72,7 @@ return {
     CombatKeys = { "LEFT_MOUSE_BUTTON", "RIGHT_MOUSE_BUTTON" }, -- 按这些键就算进入战斗
     -- 任何时候：精灵离画面正中心太近（夹角小于这个度数）就往旁边让；离镜头太近就先隐身
     AvoidCenterDeg = 14,
+    AvoidCenterMaxPush = 90,    -- 让开镜头中心最多推多远（厘米），只往跟随这一侧推（第十八轮：曾被推到角色左边）
     HideNearCameraCm = 55,
     HideInCombat = false,       -- 旧配置兼容：true 等同 CombatBehavior = "hide"
     HideWhenPaused = true,
@@ -160,7 +161,7 @@ return {
     PoseHold = 0.6,             -- 按状态选的姿势要稳定这么多秒才换（不来回切）
     HumanFlowPerFrame = 2,      -- 人形宠物头发、裙摆飘荡：每帧轮流设几根骨头（多了更顺，但每帧多调引擎）
     HumanFlowAmp = 1.0,         -- 头发、裙摆飘荡幅度的倍数
-    FollowDebug = 0,            -- 排查跟随位置：1 = 每 0.2 秒把角色、目标点、她的相对位置写进日志（纯计算，不多调引擎）
+    FollowDebug = 0,            -- 排查跟随位置：1 = 每 0.2 秒把角色、目标点、她的相对位置写进日志（多一次引擎调用，平时别开）
     HumanFlowDebug = 0,         -- 排查双马尾抖动：1 = 每 5 秒连着 30 帧把左发梢的位置和朝向写进日志（多几次引擎调用，平时别开）
     HumanBobScale = 0.35,       -- 人形宠物整体上下飘的幅度比例（12-16 站长：停着时晃荡太大）
     HumanLeanScale = 0.35,      -- 人形宠物飞行时整体前倾、侧倾按这个比例收小（快飞姿势本身已经前倾）
