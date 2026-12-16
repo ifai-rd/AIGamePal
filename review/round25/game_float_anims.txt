@@ -1,0 +1,72 @@
+# 游戏里名字带 飞/浮/悬停 的动画（UE4SS 运行时查 AssetRegistry，只读，2026-12-16 23:35）
+# 资源总数：AnimSequence 24451、AnimMontage 8778。关键词 fly/float/hover/levitat/flight/glide/suspend（去掉 butterfly/firefly），共 53 条，全部列出。
+# 骨架：只有已加载的动画能读 Skeleton；以下多数未加载，骨架按目录推断为各角色自己的骨架（如 /HuaShira/Characters/EliteMonster/GuWanYue/...）。已加载的 4 条带 Air 的是主角 Hun（Hun_Skin_Skeleton）。
+
+AnimSequence /Game/PBZContent/Sequencer/GenerateSequencer/Seq008/cam04/Anim/Seq008_cam04_Dragonfly
+AnimSequence /Game/Test/Animalia/Egret/Animations/In-place/Anim_Egret_Fly
+AnimSequence /HuaShira/Characters/EliteMonster/CanQu_BiHai/Anim/CanQu_BiHai_Fly_SpecialSkill_02_Loop
+AnimSequence /HuaShira/Characters/EliteMonster/CanQu_BiHai/Anim/CanQu_BiHai_Fly_SpecialSkill_02_Start
+AnimSequence /HuaShira/Characters/EliteMonster/CanQu_BiHai/Anim/CanQu_BiHai_Fly_SpecialSkill_02_Stop
+AnimSequence /HuaShira/Characters/EliteMonster/GuWanYue/Anim/GuWanYue_Battle_Float_Bwd_01
+AnimSequence /HuaShira/Characters/EliteMonster/GuWanYue/Anim/GuWanYue_Battle_Float_Bwd_02
+AnimSequence /HuaShira/Characters/EliteMonster/GuWanYue/Anim/GuWanYue_Battle_Float_Bwd_03
+AnimSequence /HuaShira/Characters/EliteMonster/GuWanYue/Anim/GuWanYue_Battle_Float_Fwd_01
+AnimSequence /HuaShira/Characters/EliteMonster/GuWanYue/Anim/GuWanYue_Battle_Float_Fwd_03
+AnimSequence /HuaShira/Characters/EliteMonster/GuWanYue/Anim/GuWanYue_Battle_Float_Left_02
+AnimSequence /HuaShira/Characters/EliteMonster/GuWanYue/Anim/GuWanYue_Battle_Float_Left_03
+AnimSequence /HuaShira/Characters/EliteMonster/GuWanYue/Anim/GuWanYue_Battle_Float_Right_01
+AnimSequence /HuaShira/Characters/EliteMonster/GuWanYue/Anim/GuWanYue_Battle_Float_Right_03
+AnimSequence /HuaShira/Characters/EliteMonster/YanQianSui/Anim/YanQianSui_Fly_Skill_01_B
+AnimSequence /HuaShira/Characters/EliteMonster/YanQianSui/Anim/YanQianSui_Fly_Skill_02_R
+AnimSequence /HuaShira/Characters/EliteMonster/YanQianSui/Anim/YanQianSui_Fly_Skill_03_L
+AnimSequence /HuaShira/Characters/EliteMonster/YanQianSui/Anim/YanQianSui_Fly_Skill_04_F
+AnimSequence /HuaShira/Characters/EliteMonster/YanQianSui/Anim/YanQianSui_Fly_Skill_05
+AnimSequence /HuaShira/Characters/Hero/Hero_Hun/Animation/ShaChi_Weapon/Hook/Hun_ShaChi_Hook_Flying_End_01
+AnimSequence /HuaShira/Characters/Hero/Hero_Hun/Animation/ShaChi_Weapon/Hook/Hun_ShaChi_Hook_Flying_Flying
+AnimSequence /HuaShira/Characters/Hero/Hero_Hun/Animation/ShaChi_Weapon/Hook/Hun_ShaChi_Hook_Flying_Flying_Loop
+AnimSequence /HuaShira/Characters/Hero/Hero_Hun/Animation/ShaChi_Weapon/Hook/Hun_ShaChi_Hook_Flying_Start
+AnimSequence /HuaShira/Characters/Hero/Hero_Hun/Animation/ShaChi_Weapon/Hook/Hun_ShaChi_Hook_Flying_Start_Air
+AnimMontage /HuaShira/Characters/Hero/Hero_Hun/Animation/ShaChi_Weapon/Hook/Hun_ShaChi_Hook_Flying_Flying_Hanging_Montage
+AnimMontage /HuaShira/Characters/Hero/Hero_Hun/Animation/ShaChi_Weapon/Hook/Hun_ShaChi_Hook_Flying_Flying_Montage
+AnimMontage /HuaShira/Characters/Hero/Hero_Hun/Animation/ShaChi_Weapon/Hook/Hun_ShaChi_Hook_Flying_Flying_Shot_Montage
+AnimMontage /HuaShira/Characters/Hero/Hero_Hun/Animation/ShaChi_Weapon/Hook/Hun_ShaChi_Hook_Flying_Start_Air_Montage
+AnimMontage /HuaShira/Characters/Hero/Hero_Hun/Animation/ShaChi_Weapon/Hook/Hun_ShaChi_Hook_Flying_Start_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/005_ModDog/Montage/HitReaction_ModDog/Sick_Dog_Hit_Fly_Fall_Getup_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/006_GoldMaskMan/Montage/HitReaction/MaskAssassin_Ground_Fly_End_B_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/006_GoldMaskMan/Montage/HitReaction/MaskAssassin_Ground_Fly_End_F_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/006_GoldMaskMan/Montage/HitReaction/MaskAssassin_Ground_Fly_Loop_B_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/006_GoldMaskMan/Montage/HitReaction/MaskAssassin_Ground_Fly_Loop_F_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/006_GoldMaskMan/Montage/HitReaction/MaskAssassin_Ground_Fly_Start_B_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/006_GoldMaskMan/Montage/HitReaction/MaskAssassin_Ground_Fly_Start_F_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/061_GuWanYue/Ability/Montage/GuWanYue_Battle_Float_Bwd_01_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/061_GuWanYue/Ability/Montage/GuWanYue_Battle_Float_Bwd_02_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/061_GuWanYue/Ability/Montage/GuWanYue_Battle_Float_Bwd_03_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/061_GuWanYue/Ability/Montage/GuWanYue_Battle_Float_Fwd_01_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/061_GuWanYue/Ability/Montage/GuWanYue_Battle_Float_Fwd_02_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/061_GuWanYue/Ability/Montage/GuWanYue_Battle_Float_Left_01_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/061_GuWanYue/Ability/Montage/GuWanYue_Battle_Float_Left_02_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/061_GuWanYue/Ability/Montage/GuWanYue_Battle_Float_Right_01_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/061_GuWanYue/Ability/Montage/GuWanYue_Battle_Float_Right_02_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/073_YanQianSui/Montage/YanQianSui_Fly_Skill_01_B_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/073_YanQianSui/Montage/YanQianSui_Fly_Skill_02_R_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/073_YanQianSui/Montage/YanQianSui_Fly_Skill_03_L_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/073_YanQianSui/Montage/YanQianSui_Fly_Skill_04_F_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/073_YanQianSui/Montage/YanQianSui_Fly_Skill_05_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/CanQu_BiHai/Ability/Montage/CanQu_BiHai_Fly_SpecialSkill_02_Loop_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/CanQu_BiHai/Ability/Montage/CanQu_BiHai_Fly_SpecialSkill_02_Start_Montage
+AnimMontage /PBZCombatAsset/ActorData/Mobs/CanQu_BiHai/Ability/Montage/CanQu_BiHai_Fly_SpecialSkill_02_Stop_Montage
+
+# 已加载、带 Air 的（含骨架）
+loaded AnimSequence /HuaShira/Characters/Hero/Hero_Hun/Animation/ExE/Hun_Knife_ExE_U_Air_01_NoRoot.Hun_Knife_ExE_U_Air_01_NoRoot skel=Skeleton /HuaShira/Characters/Hero/Hero_Hun/Hun_Skin_Skeleton.Hun_Skin_Skeleton
+loaded AnimSequence /HuaShira/Animation/Hero/Hun/SH_Sources/TangBlade/Hun_TangBlade_Air_Light_B01_WithRoot.Hun_TangBlade_Air_Light_B01_WithRoot skel=Skeleton /HuaShira/Characters/Hero/Hero_Hun/Hun_Skin_Skeleton.Hun_Skin_Skeleton
+loaded AnimSequence /HuaShira/Animation/Hero/Hun/SH_Sources/TangBlade/Hun_TangBlade_Air_Light_B01_Loop.Hun_TangBlade_Air_Light_B01_Loop skel=Skeleton /HuaShira/Characters/Hero/Hero_Hun/Hun_Skin_Skeleton.Hun_Skin_Skeleton
+loaded AnimSequence /HuaShira/Animation/Hero/Hun/SH_Sources/TangBlade/Hun_TangBlade_Air_Light_B01.Hun_TangBlade_Air_Light_B01 skel=Skeleton /HuaShira/Characters/Hero/Hero_Hun/Hun_Skin_Skeleton.Hun_Skin_Skeleton
+
+# 附：名字带 air 的目录（计数）
+   9 /HuaShira/Characters/EliteMonster/QiShu_Lei/Anim
+   4 /PBZCombatAsset/ActorData/Players/Hun/Montage/TangBlade/Default
+   4 /PBZCombatAsset/ActorData/Players/Hun/Montage/DoubleBlade/Default
+   3 /HuaShira/Animation/Hero/Hun/SH_Sources/TangBlade
+   3 /HuaShira/Animation/Hero/Hun/SH_Sources/DoubleBlade
+   2 /HuaShira/Characters/Hero/Hero_Hun/Animation/ShaChi_Weapon/Hook
+   1 /HuaShira/Characters/Hero/Hero_Hun/Animation/ExE
