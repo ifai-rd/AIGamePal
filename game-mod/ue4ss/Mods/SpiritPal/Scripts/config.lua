@@ -14,6 +14,8 @@ return {
     FlyZAirSpeed = 150,         -- 角色上下速度超过这个（厘米/秒）算在空中（跳），这时她不跟
     FlyZAirHold = 1.2,          -- 在空中最多不跟几秒（跳上台子、冲下坡以后就跟过去）
     AvoidObstacles = true,      -- 从角色到她的位置打射线，挡着竹子、墙就往角色这边收（每秒约 7 次）
+    AvoidLift = 60,             -- 挡住时还往上抬多少（厘米，台阶）
+    RunSideScale = 0.65,        -- 跑起来时横向距离收到多少（离远了冲刺时容易出画面）
     LeadSeconds = 0.20,         -- 跑动时往前领先多少秒的位移
     SmoothTime = 0.18,          -- 跟随平滑时间，越小越紧
     IdleSmoothTime = 0.65,      -- 巡游时的平滑时间

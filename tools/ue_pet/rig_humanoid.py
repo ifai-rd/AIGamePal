@@ -50,6 +50,9 @@ REST = argv[argv.index("--rest") + 1] if "--rest" in argv else "fly"
 # 导出前绕竖轴转几度（Blender 里逆时针为正；虚幻里相当于 PetYaw 取反）。
 # 12-16 实机第三轮：转 180 度导出后要 PetYaw=90 才对（跑远看到后脑勺、朝镜头跑看到脸），所以默认转 90 度，游戏里 PetYaw=0
 TURN_DEG = float(argv[argv.index("--turn") + 1]) if "--turn" in argv else 90.0
+# 白色部分（裙子、丝袜、袖子）往暖白、米白靠，再压暗一点：12-16 实机游戏的光把白裙子、白丝袜照得发蓝发白，
+# 像灯笼一样亮；打包调色参数和混合图都试过，几乎没用。--warm-whites 0 关掉
+WARM_WHITES = float(argv[argv.index("--warm-whites") + 1]) if "--warm-whites" in argv else 1.0
 NAME = os.path.splitext(os.path.basename(SRC))[0]
 os.makedirs(OUT, exist_ok=True)
 
@@ -95,12 +98,25 @@ def N(name):
 TEXTURE_FIXES = [(1044, 1078, 440, 735)]
 
 
+def warm_whites(px, amount):
+    """亮而不饱和的像素（白布）乘上暖白：R 0.94 G 0.90 B 0.80（amount=1），越白乘得越多，彩色部分不动。"""
+    rgb = px[..., :3]
+    mx, mn = rgb.max(-1), rgb.min(-1)
+    sat = (mx - mn) / np.maximum(mx, 1e-4)
+    w = np.clip((mx - 0.55) / 0.3, 0, 1) * np.clip((0.25 - sat) / 0.15, 0, 1) * amount
+    tint = np.array([0.94, 0.90, 0.80], dtype=np.float32)
+    px[..., :3] = rgb * (1 - w[..., None] + w[..., None] * tint)
+    return float(w.mean())
+
+
 def fix_texture():
     for im in bpy.data.images:
         w, h = im.size
-        if w == 0 or not TEXTURE_FIXES:
+        if w == 0 or (not TEXTURE_FIXES and WARM_WHITES <= 0):
             continue
         px = np.array(im.pixels[:], dtype=np.float32).reshape(h, w, 4)[::-1]   # 翻成左上角原点
+        if WARM_WHITES > 0:
+            print(f"白色部分调成暖白：{im.name} 平均改动 {warm_whites(px, WARM_WHITES):.3f}")
         k = w / 2048.0
         for y0, y1, x0, x1 in TEXTURE_FIXES:
             y0, y1, x0, x1 = int(y0 * k), int(y1 * k), int(x0 * k), int(x1 * k)

@@ -163,6 +163,12 @@ function Follow:anchor(input)
     local fx, fy = cos(yaw), sin(yaw)          -- 镜头前方（水平）
     local rx, ry = -sin(yaw), cos(yaw)         -- 镜头右方
     local side, back, up = c.SideOffset, c.BackOffset, c.HeightOffset
+    -- 跑起来时往里收一点（12-16 实机：离远了以后，冲刺时她常在画面外）
+    do
+        local pv = input.playerVel or { X = 0, Y = 0 }
+        local run = math.min(1, math.max(0, (len3(pv.X or 0, pv.Y or 0, 0) - 250) / 400))
+        side = side * (1 - (1 - (c.RunSideScale or 0.65)) * run)
+    end
     if self.mode == "shoulder_left" then side = -side
     elseif self.mode == "above" then side, back, up = 0, c.BackOffset * 0.3, c.HeightOffset + 70 end
     local cb = self.combatBlend
@@ -335,7 +341,9 @@ function Follow:step(dt, input)
     self.wantTarget = target
     if self.clear < 0.999 and self.perchBlend < 0.5 and self.walkBlend < 0.5 then
         local p = input.player
-        target = { X = p.X + (target.X - p.X) * self.clear, Y = p.Y + (target.Y - p.Y) * self.clear, Z = target.Z }
+        -- 挡住了还往上抬一点（12-16 实机：上台阶时被台阶挡住，收到角色腰边、和身体重叠）
+        target = { X = p.X + (target.X - p.X) * self.clear, Y = p.Y + (target.Y - p.Y) * self.clear,
+                   Z = target.Z + (1 - self.clear) * (c.AvoidLift or 60) }
     end
 
     -- 防遮挡：精灵离镜头正前方太近（夹角小）就往侧面推开

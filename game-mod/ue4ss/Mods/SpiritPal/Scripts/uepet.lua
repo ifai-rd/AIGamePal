@@ -471,9 +471,10 @@ function M.flowQuat(f, t, amp)
     amp = amp or 1
     if f.kind == "tail" then
         -- 双马尾：越往发梢摆得越大、越慢半拍，左右两束错开
-        local ph = t * pi2 * 0.32 - f.k * 0.9 + (f.side > 0 and 0 or 2.2)
-        local ax = math.rad(4 + 2 * f.k) * amp * math.sin(ph)                 -- 前后
-        local ay = math.rad(3 + 1.5 * f.k) * amp * math.sin(ph * 0.73 + 1.3)  -- 左右
+        -- 12-16 实机第十一轮：发尾摆得偏快（连拍有运动模糊），频率和幅度都降一点
+        local ph = t * pi2 * 0.2 - f.k * 0.9 + (f.side > 0 and 0 or 2.2)
+        local ax = math.rad(3 + 1.5 * f.k) * amp * math.sin(ph)                 -- 前后
+        local ay = math.rad(2.5 + 1 * f.k) * amp * math.sin(ph * 0.73 + 1.3)  -- 左右
         local sx, sy = math.sin(ax / 2), math.sin(ay / 2)
         return M.qmul({ X = sx, Y = 0, Z = 0, W = math.cos(ax / 2) }, { X = 0, Y = sy, Z = 0, W = math.cos(ay / 2) })
     end
