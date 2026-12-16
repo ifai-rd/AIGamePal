@@ -145,6 +145,8 @@ function Body:spawn(world, player)
     local actor, err = U.call(statics, "BeginDeferredActorSpawnFromClass", world, cls, t, 1, nil, 1)
     if not U.valid(actor) then return false, "生成失败: " .. tostring(err) end
     self.actor = actor
+    self.world = world
+    self.player = player     -- 虚幻宠物借玩家角色身上的材质用（uepet.lua）
     U.ok(actor, "SetMobility", 2)              -- Movable，必须在完成生成前设置
     U.call(statics, "FinishSpawningActor", actor, t, 1)
     U.ok(actor, "SetActorEnableCollision", false)
@@ -160,10 +162,34 @@ function Body:spawn(world, player)
 end
 
 function Body:_build()
+    self.lightScale = nil
+    self.hdPartCount = nil
+    self.hasHD = nil
+    self.hdFoot = nil
+    self.report.ue = nil
     local material = firstMaterial()
     self.report.material = material and "ok" or "missing"
+    -- 虚幻打包的骨骼模型（PetAsset）：有就优先用，带自己的材质和动作（uepet.lua）
+    self.uePet = nil
+    if type(self.cfg.PetAsset) == "string" and self.cfg.PetAsset ~= "" and self.cfg.PetAsset ~= "none" then
+        local okp, pet, pnote = pcall(function() return require("uepet").build(self, self.cfg) end)
+        if okp and pet then
+            self.uePet = pet
+            self.parts[#self.parts + 1] = { def = { name = "uepet", loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { 1, 1, 1 } }, comp = pet.comp, ue = true }
+            self.report.override = "ok"
+            self.report.ue = "ok"
+            self.hasHD = true            -- 和高清模型一样：能落地走路、做小动作
+            self.hdFoot = pet.foot
+            self.acts = nil
+            self.lightScale = self.cfg.PetLightScale or 0   -- 自己的受光照材质，不要自带小灯
+            U.log("虚幻模型 " .. self.cfg.PetAsset .. "：" .. tostring(pnote))
+        else
+            self.report.ue = tostring(okp and pnote or pet)
+            U.log("虚幻模型用不了，改用导入的模型：" .. self.report.ue)
+        end
+    end
     local override = self.cfg.BodyMeshOverride
-    if type(override) == "string" and override ~= "" then
+    if self.report.ue ~= "ok" and type(override) == "string" and override ~= "" then
         local mesh = U.load(override)
         local comp = mesh and self:_addComponent("/Script/Engine.StaticMeshComponent")
         if comp and U.call(comp, "SetStaticMesh", mesh) ~= false then
@@ -177,9 +203,32 @@ function Body:_build()
             U.log("BodyMeshOverride 加载失败，改用默认外观: " .. override)
         end
     end
-    if not self.report.override or self.report.override ~= "ok" then
+    if self.report.override ~= "ok" and self.skin and self.skin.hd and self.cfg.HDModel ~= false then
+        local okh, comp, note, textured, hdParts, hdLit = pcall(function() return require("hdmesh").build(self, self.skin, self.world, self.cfg) end)
+        if okh and comp then
+            self.parts[#self.parts + 1] = { def = { name = "hd", loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { 1, 1, 1 } }, comp = comp, hd = true }
+            for _, pt in ipairs(hdParts or {}) do
+                self.parts[#self.parts + 1] = { def = { name = "hd_" .. pt.role, loc = { 0, 0, 0 }, rot = { 0, 0, 0 }, scale = { 1, 1, 1 } },
+                    comp = pt.comp, hdPart = pt.role, pivot = pt.pivot }
+            end
+            self.report.hd = "ok"
+            self.hasHD = true
+            local mz = require("hdmesh").lastMinZ
+            self.hdFoot = mz and math.max(0, -mz) or nil
+            self.acts = nil
+            -- 高清模型离自带的点光太近容易照白、染色，调弱；用上受光照材质时整个关掉，让场景自己的光照它
+            self.lightScale = hdLit and (self.cfg.HDLightScaleLit or 0) or (self.cfg.HDLightScale or 0.15)
+            self.report.skin = self.skin.id
+            U.log("高清模型 " .. tostring(self.skin.id) .. "：" .. tostring(note))
+        else
+            self.report.hd = tostring(okh and note or comp)
+            U.log("高清模型 " .. tostring(self.skin.id) .. " 画不出来，改用小方块：" .. self.report.hd)
+        end
+    end
+    if self.report.override ~= "ok" and self.report.hd ~= "ok" then
         local okParts, failed = 0, {}
         local defs = self:partDefs()
+        if self.skin and #defs == 0 and not self.skin.voxel then defs = PARTS end   -- 只有高清版却画不出来：用阿萤顶上
         for _, def in ipairs(defs) do
             local mesh = firstMesh(def.mesh)
             local comp = mesh and self:_addComponent("/Script/Engine.StaticMeshComponent")
@@ -202,12 +251,13 @@ function Body:_build()
         self.report.skin = self.skin and self.skin.id or "ayin"
     end
 
-    if (self.cfg.LightIntensity or 0) > 0 then
+    if (self.cfg.LightIntensity or 0) > 0 and (self.lightScale or 1) > 0 then
         local light = self:_addComponent("/Script/Engine.PointLightComponent")
         if light then
             U.ok(light, "SetMobility", 2)
-            U.ok(light, "SetIntensity", self.cfg.LightIntensity)
+            U.ok(light, "SetIntensity", self.cfg.LightIntensity * (self.lightScale or 1))
             local c = self.cfg.LightColor
+            if self.lightScale then c = self.cfg.HDLightColor or { R = 255, G = 250, B = 240 } end   -- 高清模型用白光，不把颜色染橙
             U.ok(light, "SetLightColor", { R = c.R / 255, G = c.G / 255, B = c.B / 255, A = 1 }, true)
             U.ok(light, "SetAttenuationRadius", self.cfg.LightRadius)
             U.ok(light, "SetCastShadows", false)
@@ -316,11 +366,200 @@ local function hingeCenter(d, pitch, yaw, roll)
 end
 Body.hingeCenter = hingeCenter
 
+-- 高清模型整体的动作（站长 12-12：像木头一样杵着）。它是一整块，没有能单独扇的翅膀，所以整体动：
+--   自己的节奏（和扇翅无关，落肩、悬停时也一直在动）：呼吸缩放 ±HDBreath、上下浮动 ±HDBob cm、左右摇摆 ±HDSwayDeg 度、
+--   前后点头一点点；扇翅越用力（飞得快）摇得越多一点；说话时的挤压叠在上面。t：秒，w：扇翅角度，hs：说话挤压
+-- act：待机小动作的整体偏移（idleacts.lua），wgt 0~1 是它的权重
+-- walk：落地走路 { w = 0~1 在地上的程度, step = 步子相位, mv = 0~1 走得多快 }
+function Body.hdMotion(t, w, hs, cfg, act, wgt, walk)
+    cfg = cfg or {}
+    local breath = cfg.HDBreath or 0.03
+    local bob = cfg.HDBob or 4
+    local swayDeg = cfg.HDSwayDeg or 8
+    local pi2 = 2 * math.pi
+    local flap = math.min(1, math.abs(w or 0) / 40)          -- 0（落肩）~ 1（使劲扇）
+    local b = math.sin(t * pi2 * 0.32)                        -- 呼吸：约 3 秒一次
+    local roll = math.sin(t * pi2 * 0.23 + 1.3) * swayDeg * (0.75 + 0.5 * flap)
+    local pitch = math.sin(t * pi2 * 0.17 + 0.4) * swayDeg * 0.35
+    local z = math.sin(t * pi2 * 0.45 + 0.7) * bob * (0.8 + 0.4 * flap)
+    local yaw, dsx, dsz = 0, 0, 0
+    if walk and walk.w > 0 then
+        -- 在地上：不再上下飘（脚要踩地），走起来一颠一颠、左右晃
+        local mv = (walk.mv or 0) * walk.w
+        z = z * (1 - walk.w) + math.abs(math.sin(walk.step or 0)) * (cfg.GroundBounce or 2.5) * mv
+        roll = roll * (1 - 0.6 * walk.w) + math.sin(walk.step or 0) * (cfg.GroundWaddle or 6) * mv
+        pitch = pitch * (1 - 0.6 * walk.w)
+    end
+    if act then
+        wgt = wgt or 1
+        pitch = pitch + (act.pitch or 0) * wgt
+        roll = roll + (act.roll or 0) * wgt
+        yaw = (act.yaw or 0) * wgt
+        z = z + (act.z or 0) * wgt
+        dsx, dsz = (act.sx or 0) * wgt, (act.sz or 0) * wgt
+    end
+    -- 欧拉角（俯仰 pitch 绕 Y，侧滚 roll 绕 X）→ 四元数，再在外面套一层转身（yaw 绕 Z）
+    local hr, hp = math.rad(roll) / 2, math.rad(pitch) / 2
+    local cr, sr, cp, sp = math.cos(hr), math.sin(hr), math.cos(hp), math.sin(hp)
+    local q = { X = sr * cp, Y = cr * sp, Z = -sr * sp, W = cr * cp }
+    if yaw ~= 0 then
+        local hy = math.rad(yaw) / 2
+        local zs, zw = math.sin(hy), math.cos(hy)
+        q = { X = zw * q.X - zs * q.Y, Y = zw * q.Y + zs * q.X, Z = zw * q.Z + zs * q.W, W = zw * q.W - zs * q.Z }
+    end
+    hs = hs or { X = 1, Y = 1, Z = 1 }
+    local function talk(v) return 1 + ((v or 1) - 1) * 0.6 end
+    local k = 1 + b * breath
+    return {
+        Translation = { X = 0, Y = 0, Z = z },
+        Rotation = q,
+        Scale3D = { X = (k + dsx) * talk(hs.X), Y = (k + dsx) * talk(hs.Y), Z = (1 + b * breath * 1.3 + dsz) * talk(hs.Z) },
+    }, roll, pitch
+end
+
+-- 拆块动：每个部件绕自己的关节转（角度，度）。t：秒，w：扇翅角度，hs：说话挤压，flap 0~1：飞得多快
+-- 虚幻的转角：Pitch 绕左右轴（抬头为正）、Yaw 绕竖轴、Roll 绕前后轴（正值让右边 +Y 一侧往下）
+-- act：待机小动作的部件偏移表（按 arm_l 或 arm 这样的名字），wgt 是权重
+function Body.partMotion(role, t, w, hs, cfg, act, wgt, walk)
+    cfg = cfg or {}
+    local amp = cfg.HDPartAmp or 1
+    local pi2 = 2 * math.pi
+    local flap = math.min(1, math.abs(w or 0) / 40)
+    local talk = hs and ((hs.Z or 1) - 1) or 0                  -- 说话挤压时为负
+    local kind, sideCh = role:match("^(%a+)_([lr])$")
+    kind = kind or role
+    local side = sideCh == "l" and -1 or 1                       -- 左边 -1，右边 +1
+    local p, y, r = 0, 0, 0
+    if kind == "wing" then
+        r = side * (w or 0) * (cfg.HDWingFlap or 0.9)            -- 和方块版翅膀一样扇
+    elseif kind == "arm" then
+        local ph = side > 0 and 0 or math.pi                      -- 两只手一前一后
+        p = math.sin(t * pi2 * 0.5 + ph) * (8 + 10 * flap)
+        r = -side * (4 + 3 * math.sin(t * pi2 * 0.31) + 10 * flap)   -- 微微张开，飞得快张得多
+    elseif kind == "leg" then
+        local ph = side > 0 and 0 or math.pi
+        p = math.sin(t * pi2 * 0.4 + ph) * (5 + 6 * flap)
+    elseif kind == "head" then
+        p = math.sin(t * pi2 * 0.25) * 3 - talk * 40              -- 说话时点头
+        r = math.sin(t * pi2 * 0.18 + 0.8) * 5
+        y = math.sin(t * pi2 * 0.11 + 2.1) * 6                    -- 偶尔左右看看
+    elseif kind == "skirt" then
+        r = math.sin(t * pi2 * 0.6 + 0.5) * 3
+        p = math.sin(t * pi2 * 0.45) * 2 - 4 * flap               -- 飞快时裙摆往后飘
+    elseif kind == "tail" then
+        y = math.sin(t * pi2 * 0.7) * 14
+        p = math.sin(t * pi2 * 0.35 + 1) * 4
+    elseif kind == "ear" then
+        r = side * (math.sin(t * pi2 * 0.3 + (side > 0 and 0 or 1.7)) * 5)
+    elseif kind == "hair" then
+        r = math.sin(t * pi2 * 0.4 + 1.2) * 3
+        p = -3 * flap
+    end
+    if walk and walk.w > 0 then
+        -- 走路：两条腿一前一后迈，手反着摆，尾巴跟着甩
+        local mv = (walk.mv or 0) * walk.w
+        local st = math.sin((walk.step or 0) + (side > 0 and 0 or math.pi))
+        if kind == "leg" then
+            p = p * (1 - walk.w) + st * 28 * mv
+        elseif kind == "arm" then
+            p = p - st * 18 * mv
+        elseif kind == "tail" then
+            y = y + math.sin(walk.step or 0) * 12 * mv
+        elseif kind == "wing" then
+            r = r * (1 - 0.7 * walk.w)
+        end
+    end
+    local a = act and (act[role] or act[kind])
+    if a then
+        wgt = wgt or 1
+        p, y, r = p + (a.Pitch or 0) * wgt, y + (a.Yaw or 0) * wgt, r + (a.Roll or 0) * wgt
+    end
+    return { Pitch = p * amp, Yaw = y * amp, Roll = r * amp }
+end
+
 -- 每帧调用：翅膀角度、头部挤压
-function Body:applyTransforms(wing, headScale, glow)
-    for _, p in ipairs(self.parts) do
+-- st：跟随的状态（站着不动多久、落肩、战斗），决定什么时候适合做小动作
+function Body:applyTransforms(wing, headScale, glow, dt, st)
+    self.hdTime = (self.hdTime or 0) + (dt or 1 / 60)
+    self.hdFrame = (self.hdFrame or 0) + 1
+    if self.hdPartCount == nil then
+        local n = 0
+        for _, p in ipairs(self.parts) do if p.hdPart then n = n + 1 end end
+        self.hdPartCount = n
+    end
+    local walk = nil
+    if st and (st.walk or 0) > 0 then
+        walk = { w = st.walk, step = st.step or 0, mv = math.min(1, (st.speed or 0) / 90) }
+    end
+    -- 待机小动作：平静时（没在使劲扇翅飞、没在说话）隔一阵做一个；纯 Lua 计算，不多调引擎
+    local actBody, actParts, actW
+    if self.hdPartCount > 0 or self.hasHD then
+        if self.acts == nil then
+            local roles = {}
+            for _, p in ipairs(self.parts) do if p.hdPart then roles[#roles + 1] = p.hdPart end end
+            if self.uePet and self.uePet.roles then
+                for _, r in ipairs(self.uePet.roles) do roles[#roles + 1] = r end
+            end
+            local IA = require("idleacts")
+            local acfg = self.cfg
+            if self.uePet and self.uePet.mode == "anim" then
+                -- 虚幻模型放动作资源时：只做有对应动作的小动作（伸懒腰、挥手……要在虚幻里做好）
+                local only = {}
+                for _, k in ipairs(IA.ORDER) do if self.uePet.anims[k] then only[#only + 1] = k end end
+                acfg = setmetatable({ HDActs = only }, { __index = self.cfg })
+            end
+            self.acts = IA.new(acfg, IA.hasFrom(roles))
+        end
+        local talking = headScale and math.abs((headScale.Z or 1) - 1) > 0.02
+        -- 站着不动或落在肩上、不在战斗、不在说话时才做
+        local calm = not talking
+        if st then
+            calm = calm and ((st.idle or 0) > 0.6 or (st.perch or 0) > 0.5) and (st.combat or 0) < 0.2
+                and (st.speed or 0) < 40
+        end
+        local key
+        actBody, actParts, key, actW = self.acts:update(dt or 1 / 60, calm)
+        if key and key ~= self.actLogged then
+            self.actLogged = key
+            U.log("小动作：" .. tostring(require("idleacts").CLIPS[key].name))
+        elseif not key then
+            self.actLogged = nil
+        end
+        if self.uePet then
+            -- 放动作资源时：状态变了才换动作，平时不调引擎
+            require("uepet").update(self.uePet, st, talking, self.hdTime, key)
+        end
+    end
+    if self.uePet and self.uePet.mode == "bones" and self.cfg.HDAnimate ~= false then
+        -- 转骨头：和导入模型的部件一样的算法，每帧整体 1 次 + 骨头轮流
+        local t_ = self.hdTime or 0
+        require("uepet").pose(self.uePet, {
+            body = (Body.hdMotion(t_, wing, headScale, self.cfg, actBody, actW, walk)),
+            part = function(role) return Body.partMotion(role, t_, wing, headScale, self.cfg, actParts, actW, walk) end,
+            frame = self.hdFrame,
+        })
+    end
+    for pi_, p in ipairs(self.parts) do
         local d = p.def
-        if p.voxel then goto continue end
+        if p.hd then
+            if U.valid(p.comp) and self.cfg.HDAnimate ~= false then
+                local h = Body.hdMotion(self.hdTime or 0, wing, headScale, self.cfg, actBody, actW, walk)
+                U.ok(p.comp, "K2_SetRelativeTransform", h, false, {}, true)   -- 每帧 1 次引擎调用
+            end
+            goto continue
+        end
+        if p.hdPart then
+            -- 部件多的时候隔一帧动一半（摆动很慢，看不出来），每帧引擎调用不会翻倍
+            if U.valid(p.comp) and self.cfg.HDAnimate ~= false then
+                p.slot = p.slot or (pi_ % 2)
+                if self.hdPartCount <= 2 or (self.hdFrame % 2) == p.slot then
+                    local rot = Body.partMotion(p.hdPart, self.hdTime or 0, wing, headScale, self.cfg, actParts, actW, walk)
+                    U.ok(p.comp, "K2_SetRelativeLocationAndRotation", p.pivot, rot, false, {}, true)
+                end
+            end
+            goto continue
+        end
+        if p.voxel or p.ue then goto continue end
         -- 静态部件（眼睛、触角等）只摆一次，省掉每帧的引擎调用
         local squash = d.squash or d.name == "head" or d.name == "dress" or d.name == "hair"
         local animated = d.wing or d.lamp or squash
@@ -359,8 +598,40 @@ function Body:applyTransforms(wing, headScale, glow)
         ::continue::
     end
     if glow and U.valid(self.light) then
-        U.ok(self.light, "SetIntensity", (self.cfg.LightIntensity or 0) * (0.55 + glow * 0.6))
+        U.ok(self.light, "SetIntensity", (self.cfg.LightIntensity or 0) * (self.lightScale or 1) * (0.55 + glow * 0.6))
     end
+end
+
+-- 给“落地走路检查”日志看：高清模型画没画出来（只在写日志时调，平时不调）
+function Body:renderNote()
+    if not self:alive() then return "精灵不在" end
+    local out = {}
+    local rr = U.call(self.actor, "WasRecentlyRendered", 0.2)
+    out[#out + 1] = "最近画出来了 " .. tostring(rr)
+    local sc = U.vec(U.call(self.actor, "GetActorScale3D"))
+    if sc then out[#out + 1] = string.format("精灵缩放 %.2f", sc.X) end
+    for _, p in ipairs(self.parts) do
+        if p.hd and U.valid(p.comp) then
+            local loc = U.vec(U.call(p.comp, "K2_GetComponentLocation"))
+            local b = U.field(p.comp, "Bounds")
+            local o = b and U.vec(U.field(b, "Origin"))
+            local e = b and U.vec(U.field(b, "BoxExtent"))
+            if not (o and e) then
+                -- Bounds 读不出来时用 GetActorBounds（出参用表接）
+                local oo, ee = {}, {}
+                pcall(function() self.actor:GetActorBounds(false, oo, ee, false) end)
+                o, e = U.vec(oo), U.vec(ee)
+            end
+            out[#out + 1] = string.format("模型位置 %s，包围盒中心 %s 半边长 %s，可见 %s，游戏里隐藏 %s，组件缩放 %s",
+                loc and string.format("(%.0f, %.0f, %.0f)", loc.X, loc.Y, loc.Z) or "?",
+                o and string.format("(%.0f, %.0f, %.0f)", o.X, o.Y, o.Z) or "?",
+                e and string.format("(%.0f, %.0f, %.0f)", e.X, e.Y, e.Z) or "?",
+                tostring(U.call(p.comp, "IsVisible")), tostring(U.field(p.comp, "bHiddenInGame")),
+                tostring(U.vec(U.call(p.comp, "GetComponentScale")) and string.format("%.2f", U.vec(U.call(p.comp, "GetComponentScale")).Z) or "?"))
+            break
+        end
+    end
+    return table.concat(out, "，")
 end
 
 function Body:place(pos, yaw, pitch, roll, scale, teleport)
@@ -376,7 +647,10 @@ function Body:setHidden(h)
 end
 
 function Body:destroy()
-    if self:alive() then U.ok(self.actor, "K2_DestroyActor") end
+    if self:alive() and not U.ok(self.actor, "K2_DestroyActor") then
+        U.log("精灵销毁失败，先藏起来")
+        U.ok(self.actor, "SetActorHiddenInGame", true)
+    end
     self.actor, self.parts, self.light, self.trail = nil, {}, nil, nil
 end
 

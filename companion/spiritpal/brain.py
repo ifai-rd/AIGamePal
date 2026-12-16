@@ -1,6 +1,7 @@
 """陪伴“大脑”：管对话、记忆、游戏事件吐槽、找攻略。"""
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import queue
@@ -9,11 +10,32 @@ import re
 import threading
 import time
 from collections import deque
+
+from . import self_tune
 from pathlib import Path
 
-from .llm import LLM
+from .feats import Feats
+from .persona_kit import fill, personalize
+from .llm import LLM, Chunk
+from . import offline_lines
+from .address_rule import AddressRule
+from .lines import (POOL_DESC, POOL_SIZE, allowed_numbers, bad_numbers, event_facts, is_repeat, themes_of, wrong_mood,
+                    numbers_in, pool_key)
 
 log = logging.getLogger("spiritpal.brain")
+
+# 过场动画、暂停时一个字都不说（游戏那边算好的：mod 自己的精灵也会藏起来）。只有玩家刚问了她才回答
+CUTSCENE_REASONS = {"cinematic", "viewtarget", "player_hidden", "paused", "input_locked"}
+# 必须马上开口的事件：台词池空了就念写好的，不等模型现想
+INSTANT_KINDS = {"map_changed", "player_respawned"}
+# 算“打过架”的事件：找话题能不能聊“刚才打得怎么样”、算不算发呆都看它
+FIGHT_EVENTS = {"combat_start", "combat_end", "big_hit", "low_hp", "critical_hp", "need_heal", "player_died",
+                "boss_appeared", "boss_gone", "healed"}
+
+
+def _cutscene(s: dict | None) -> bool:
+    # npcTalk：游戏里的人物正在说话（不在过场里的对话也算），一样闭嘴
+    return bool(s) and bool(s.get("cutscene") or s.get("npcTalk") or s.get("hiddenReason") in CUTSCENE_REASONS)
 
 EMOTE_TAGS = {
     "开心": "happy", "得意": "smug", "惊讶": "surprised", "生气": "angry",
@@ -24,19 +46,85 @@ SENT_END = re.compile(r"([。！？!?…~～]+|\n)")
 
 GUIDE_WORDS = re.compile(r"攻略|怎么打|怎么过|打不过|打不赢|卡关|怎么破|怎么拿|在哪|哪里|怎么走|配装|加点|弱点|机制|打法|推荐|技巧|收集|位置|去哪"
                          r"|阶段|招式|弹反|格挡|闪避|红光|蓝光|黑光|结局|支线|任务|怎么升级|升级|材料|boss|首领|怎么解|怎么开", re.I)
+# 像 Boss 名的称号（血煞魔君、XX老祖……）：游戏、攻略、记录里都没有的就是她编的（#39）
+TITLE_NAME_RE = re.compile(r"[一-鿿]{1,4}(?:魔君|魔尊|魔王|妖王|尊者|老祖|天尊|鬼王|邪皇|魔头|教主)")
 # 自创的情绪标签、方括号旁白之类，念出来很怪
 STRAY_TAG_RE = re.compile(r"【[^】]{1,8}】|\[[^\]]{1,8}\]")
 # 一句“完整的话”至少这么多字；“哎哟喂？”这种短感叹不算数
 FULL_SENTENCE_CHARS = 6
-MAX_SENTENCES = {"chat": 2, "guide": 4, "event": 1}
+ACTION_RE = re.compile(r"（[^（）0-9]{1,24}）|\([^()0-9]{1,24}\)|\*[^*]{1,24}\*")
+MAX_SENTENCES = {"nofound": 2, "chat": 2, "guide": 3, "event": 1, "look_fight": 1, "look": 2}   # 攻略实测四五句要说十几秒，太长
+NOFOUND_OK = re.compile(r"没(?:查|找|搜|翻)到|查不到|找不到|不知道|不清楚|没写|没记|没有记载|没资料|没有资料|没这|B ?站|搜|攻略站|论坛|问问")
+NOFOUND_ADVICE = re.compile(r"不过|但是|但|一般|通常|记得|要看|可以先|试试|建议|技巧|躲|闪|格挡|弹反|出刀")
+EVENT_TEMPERATURE = 0.9   # 实机试过：0.9 比默认的 0.8 少重复，又不至于胡说
+THINK_RE = re.compile(r"<think>.*?(</think>|$)", re.S)
 
+
+def _bare(text: str) -> str:
+    """去掉情绪标签，只留要念的字。"""
+    return STRAY_TAG_RE.sub("", TAG_RE.sub("", text or "")).strip()
+
+
+def _too_short(text: str) -> bool:
+    """事件台词只剩两三个字、还没有句末标点（实机出现过只念“挑战”）：当成没说完，重来。
+    “稳住！”这种打架时的短喊有感叹号，照样放行。"""
+    t = (text or "").strip()
+    return len(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", t)) < 4 and not re.search(r"[。！？!?~～…]$", t)
+
+
+def _hp_words(r: float) -> str:
+    """Boss 剩的血用话说，不给数字（小模型会把 0.08 说成“八层血”“残 8%”）。"""
+    return "只剩一丝血" if r < 0.15 else "还剩不到一半血" if r < 0.5 else "还剩一大半血"
+
+
+def _duration(minutes) -> str:
+    m = int(minutes)
+    if m < 60:
+        return f"{m} 分钟"
+    h, rest = divmod(m, 60)
+    cn = "零一两三四五六七八九十"
+    hs = cn[h] if h <= 10 else str(h)
+    return f"{hs}个" + ("" if rest < 15 else ("半" if rest < 45 else "多")) + "小时"
+
+# 先应一声（#39）：问了她要想一会儿（看图、翻攻略、上网搜），1.5 秒内还没开口就先说一句，证明收到了。
+# 人设里 [acks] look / guide / think 可以改；{me} = 自称，{call} = 对玩家的称呼
+ACKS = {
+    "look": ("让{me}瞅瞅。", "等等，{me}看一眼。", "我瞧瞧……"),
+    "guide": ("等{me}翻翻攻略本。", "我查查啊。", "这个我得翻翻本子。"),
+    "think": ("嗯……我想想。", "等一下哦。", "让{me}想想。"),
+}
+ACK_DELAY = {"look": 1.5, "guide": 2.0, "think": 2.5}   # 只有真想得慢才应一声（12-12：每问都垫一句，占了四成的话）
+# 问路：还认不出在哪片区域时不准编路线（#39：实测把陆家村的攻略套到别的地方，编出“红光的稻草人”）
+WHERE_RE = re.compile(r"往哪|去哪|怎么走|走哪|下一步|接下来(?:去|干|做)|路线|哪条路|迷路|找不到路|出口在")
+
+WHERE_LINES = (
+    "{me}还认不出这是哪片地方，路可不敢乱指，{call}先打开地图看看吧。",
+    "这块地界{me}还没认全，乱指路要坑你的，先看看地图？",
+    "说实话我也不知道往哪走……{call}瞄一眼地图，跟着任务标记走最稳。",
+    "这儿{me}还不熟，路线可不敢瞎说，打开地图看看任务点在哪吧。",
+)
+
+# 看一眼：站长要先说怪和接下来会发生什么，别描述风景（#35）
+LOOK_ORDER = (
+    "【看画面】玩家给你看了一张游戏截图（附在这句话里）。按这个顺序挑最要紧的说，没有的就跳过：\n"
+    "1. 怪：几个、是不是 Boss、Boss 血条大概还剩多少（只按画面说“剩一半左右”这种，不说具体数字）；\n"
+    "2. 危险：敌人在蓄力或身上亮红光蓝光、地上有红圈、有远程怪、身后有人；\n"
+    "3. 玩家自己：血量、杀气条，该不该喝药；\n"
+    "4. 预判接下来会发生什么、该怎么应对。下面【攻略】里写了的可以用；攻略里没有的，只按画面说“看着要冲过来了，准备闪”这种，不准编招式名。\n"
+    "只说图里真的有的东西，看不清就直说。不要描述风景。{limit}"
+)
 LOOK_EXTRA = ("【看画面】玩家给你看了一张游戏截图（附在这句话里）。只说你在图里真的看到的东西：血量、敌人、地形、菜单上的字等。"
               "看不清或不确定就直说看不清，别编图里没有的内容。和玩家的问题有关的先说。")
 
 NO_GUIDE_EXTRA = (
     "【没查到资料】玩家问的是游戏攻略，但攻略本里没有相关内容。"
-    "你必须老实承认没查到：用你的风格俏皮地说一到两句，可以建议去 B 站或攻略站搜搜。"
-    "严禁说出任何具体的打法、招式名、位置、数值、道具名，哪怕你觉得自己知道。\n"
+    "这次只做两件事：用你的风格俏皮地说一句“没查到”，再建议他去 B 站或攻略站搜搜。说完就停。\n"
+)
+WHERE_EXTRA = (
+    "【玩家问往哪走】攻略是按区域写的，你不知道他现在进行到哪一步：别把资料里的东西挨个往外搬，"
+    "更不准编资料里没有的地标（箱子、门、入口、亮光之类）。资料里有能对上他现在位置的明确路线才说一句；"
+    "对不上或拿不准，就直说这段你没把握，让他看看右上角的任务提示。"
+    "他已经打过的 Boss（{beaten}，以及他在聊天里说过打完了的）不要再叫他去找、去打。\n"
 )
 GUIDE_EXTRA = (
     "【攻略资料，只能用下面的内容回答，资料里没写的一律说不确定，不准自己补充】\n{ref}\n"
@@ -75,27 +163,64 @@ EVENT_RULES = {
     "wander": (6, 0.9, 420),
     "low_stamina": (6, 0.6, 60),
     "recovered": (2, 0.25, 90),
-    "map_changed": (5, 0.8, 60),
-    "idle_long": (4, 0.9, 180),
+    "map_changed": (5, 1.0, 60),
+    "idle_long": (4, 1.0, 10),     # 75 秒、3 分钟、6 分钟各来一次（mod 发），玩家自己会注意到，一定说
     "combat_start": (1, 0.15, 90),
     "combat_end": (2, 0.3, 60),
     "session_start": (10, 1.0, 0),
     "session_end": (10, 1.0, 0),
     "long_session": (6, 1.0, 0),
+    "title_earned": (9, 1.0, 0),
+    "poke": (10, 1.0, 0),          # 按“现在说一句”键
+    "ambient": (1, 1.0, 0),        # 太久没说话，主动找个话题（不是游戏发的，brain 自己发）
+    "story_done": (8, 1.0, 30),    # 看完一段剧情过场（brain 自己按过场时长判断）
+    "item_got": (7, 1.0, 20),      # 拿到关键道具（等 mod 能认出来再发）
+    "elite_down": (8, 1.0, 30),    # 打倒精英怪（等 mod 能认出来再发）
+}
+# “有事才说”模式（默认）：只在这些时刻主动开口，不定时找话、不发呆搭话、不对每一刀都评论（站长：太吵，说的还不相关）
+MOMENT_EVENTS = {"boss_appeared", "boss_gone", "player_died", "story_done", "item_got", "elite_down", "map_changed",
+                 "title_earned", "session_start", "session_end", "long_session", "critical_hp", "need_heal", "poke"}
+# 按键说话时附上的画面：只当参考
+TALK_SHOT_NOTE = ("\n（附图是玩家说这句话时的游戏画面，只当参考：问题跟画面有关就照着画面答，"
+                  "比如问“这是什么”“这个怎么打”；问题跟画面无关就别提画面，也不要描述画面。）")
+# 过场至少这么长才算“看完一段剧情”（短的镜头切换、开门动画不算）
+STORY_MIN_SECONDS = 12
+# 台词记录里写的事件名（给剪视频的人看）
+EVENT_NAMES = {
+    "player_died": "死亡", "boss_appeared": "遇到Boss", "boss_gone": "Boss血条消失", "player_respawned": "复活",
+    "big_hit": "挨了重击", "low_hp": "残血", "critical_hp": "血快空", "need_heal": "催喝药", "healed": "喝药",
+    "fell": "摔落", "stuck": "撞墙", "wander": "迷路", "low_stamina": "体力见底", "recovered": "回血",
+    "map_changed": "换地图", "idle_long": "发呆", "combat_start": "开打", "combat_end": "打完",
+    "session_start": "打招呼", "session_end": "今日小结", "long_session": "休息提醒", "title_earned": "封称号",
+    "poke": "快捷键", "user": "聊天", "look": "看一眼", "ambient": "找话题",
+    "story_done": "看完剧情", "item_got": "拿到道具", "elite_down": "打倒精英",
+}
+
+# 人设文件里没写的事件用这里的默认提示（{call} 换成对玩家的称呼）
+DEFAULT_EVENTS = {
+    "ambient": "你们有一会儿没说话了，你主动找个话题说一句。这次的话题：{topic}。可以参考【游戏实时状态】和【Boss 挑战档案】。"
+               "只聊刚发生的事、档案里有的事，或者跟他闲聊；别编游戏设定（不要说“听说……”），别重复刚才说过的，也别说“我好久没说话了”。",
+    "poke": "{call}按了快捷键，要你现在马上说一句。现在没发生什么特别的事，别编刚发生了什么；"
+            "就看【游戏实时状态】（血量、在不在打架、在打哪个 Boss）和【Boss 挑战档案】，挑一点吐槽或者夸一句。",
+    "item_got": "{call}刚拿到了关键道具「{item}」。说一句跟这个道具有关的话：名字里看得出什么就说什么，"
+                "不知道它有什么用就别编用途和来历。",
+    "elite_down": "{call}刚打倒了一个厉害的敌人「{name}」。针对这一仗说一句：夸他、或者损一句他打得狼狈，别扯别的。",
+    "title_earned": "你刚给{call}封了个江湖称号「{title}」，因为{why}。用你的风格郑重其事地宣布，一两句话，要好笑。",
 }
 
 
 # 紧急提醒：不等 AI 想，直接念人设里写好的短句（[quick_lines]），零延迟
 URGENT_EVENTS = {"critical_hp", "need_heal", "low_hp", "low_stamina"}
-# 设置页“提醒与吐槽”的七类开关 → 对应的事件。关掉的写进 [banter] off，事件照常记账，只是不说
+# 设置页“提醒与吐槽”的八类开关 → 对应的事件。关掉的写进 [banter] off，事件照常记账，只是不说
 BANTER_GROUPS = {
     "danger": ("危险提醒", "血快没了喊你快跑、快喝药；体力见底提醒",
                ["low_hp", "critical_hp", "need_heal", "low_stamina"]),
     "potion": ("喝药点评", "喝药时机好就夸，满血还喝就吐槽浪费", ["healed"]),
     "clumsy": ("摔落 / 撞墙 / 迷路", "掉下高台、对着墙跑、原地打转时损你两句，迷路时问要不要查路",
                ["fell", "stuck", "wander"]),
-    "boss": ("死亡与 Boss", "死了、被打懵、遇到和打过 Boss 时说话",
+    "boss": ("死亡与 Boss", "死了、被打懵、遇到和打过 Boss 时说话；第一次遇到 Boss 会跟你打赌第几次能过",
              ["player_died", "big_hit", "boss_appeared", "boss_gone", "player_respawned"]),
+    "titles": ("江湖称号", "摔死三次封你“轻功大师”、满血喝药封“药罐子”……拿到新称号时当场宣布", ["title_earned"]),
     "idle": ("发呆闲聊", "站着不动一会儿就找话题聊", ["idle_long"]),
     "rest": ("休息提醒", "连续玩太久提醒起来活动", ["long_session"]),
     "recap": ("今日小结", "退出游戏时总结这次玩了多久、死了几次", ["session_end"]),
@@ -142,73 +267,502 @@ class Brain:
         self.cfg, self.persona, self.llm, self.guides = cfg, persona, llm, guides
         self.link, self.speaker, self.ui = link, speaker, ui
         self.history: deque = deque(maxlen=2 * int(cfg["llm"].get("max_history_turns", 12)))
+        self.app_dir = app_dir
         self.memory = Memory(app_dir / f"memory_{persona.key}.json")
         self.banter_on = bool(cfg["banter"].get("enabled", True))
-        self.chattiness = float(cfg["banter"].get("chattiness", 0.6))
-        self.min_gap = float(cfg["banter"].get("min_gap_seconds", 18))
+        self.chattiness = float(cfg["banter"].get("chattiness", 0.8))
+        self.min_gap = float(cfg["banter"].get("min_gap_seconds", 12))
         self.roast = float(cfg["banter"].get("roast", 0.7))
         self.quick_urgent = bool(cfg["banter"].get("quick_urgent", True))
         self.auto_tips = bool(cfg["banter"].get("auto_tips", True))
         self.off = set(cfg["banter"].get("off", []) or [])
         self._urgent_last = 0.0
+        self.on_recap = None      # 退出小结说完后回调（画战报图）
+        self.last_recap = ""
         self._jobs: queue.PriorityQueue = queue.PriorityQueue()
         self._counter = 0
         self._cancel = 0
+        self._cancel_why = ""
         self._last_spoke = 0.0
         self._last_event: dict[str, float] = {}
         self._user_last = time.time()
         self.session = {"start": time.time(), "deaths": 0, "beaten": [], "met": []}
+        self.recent: deque = deque(maxlen=30)      # 最近说过的事件台词，防撞车
+        self.pool: dict[str, list[str]] = {}       # 空闲时备好的台词，键见 lines.POOL_DESC
+        self.line_pool = bool(cfg["banter"].get("line_pool", True))
+        self._pool_next = 0.0
+        self._pool_fail: dict[str, float] = {}
+        self.llm_on = bool(cfg["llm"].get("enabled", True))   # False = 省显卡模式：不用大模型，念写好的台词
+        self._cur_kind = ""
+        self._last_ambient = time.time()
+        self._topic_used: dict[str, float] = {}
+        self._theme_used: dict[str, float] = {}    # 说过的主题（lines.THEMES）→ 时间
+        self._ambient_streak = 0                   # 连着几句找话题都没人理（没事件、玩家没说话）
+        self._events: deque = deque(maxlen=40)     # 最近的游戏事件 (时间, 类型)，找话题时告诉模型
+        self._last_fight = 0.0
+        self._half_seen: set = set()   # 哪些 Boss 已经在半血时自动看过一眼
+        self._pause_until = 0.0      # 她自己调的“暂停说话”：这之前不主动说话（要紧提醒和回答照常）
+        self.on_setting = None       # 她调了设置：界面那边存盘、同步右键菜单和设置页。(名字, 值, 临时分钟) -> 出错说明或 None
+        self.settings_now = None     # 界面那边给的当前设置值（给她看）
+        self._last_user_text = ""
+        self._ended = False                        # 退出小结说过了：不再找话题
+        self._apply_director(cfg["banter"])
+        self._asked_at = 0.0         # 玩家上次主动跟她说话（过场里只有这时才能开口回答）
+        # 过场里说话的总闸：已经在说的掐掉，想好了的不念（事件在排队、模型在想的时候进了过场也一样）
+        if hasattr(speaker, "hush"):
+            speaker.hush = self.must_hush
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
 
+    # ------------------------------------------------------------ 角色
+    def _p(self, text: str) -> str:
+        """人设里写死的名字、称呼换成设置页里现在的（改称呼不用重写整段人设）。"""
+        return personalize(text or "", self.persona.base_names, self.persona.names)
+
+    def reload(self, cfg: dict, persona) -> None:
+        """设置页保存后热更新：换角色、改性格、改称呼、改提醒开关，下一句话就生效，不用重启。"""
+        if persona.key != self.persona.key:
+            old = self.memory.data
+            self.memory = Memory(self.app_dir / f"memory_{persona.key}.json")
+            # 死了几次、Boss 档案是玩家自己的事，换个角色也该知道；“记住的事”属于各自的角色，不带过去
+            for k in ("total_deaths", "bosses", "boss_log"):
+                if not self.memory.data.get(k) and old.get(k):
+                    self.memory.data[k] = copy.deepcopy(old[k])
+            self.memory.save()
+            self.history.clear()
+        self.cfg, self.persona = cfg, persona
+        b = cfg["banter"]
+        self.banter_on = bool(b.get("enabled", True))
+        self.chattiness = float(b.get("chattiness", 0.8))
+        self.min_gap = float(b.get("min_gap_seconds", 12))
+        self.roast = float(b.get("roast", 0.7))
+        self.quick_urgent = bool(b.get("quick_urgent", True))
+        self.auto_tips = bool(b.get("auto_tips", True))
+        self.off = set(b.get("off", []) or [])
+        self.line_pool = bool(b.get("line_pool", True))
+        self.llm_on = bool(cfg["llm"].get("enabled", True))
+        self._apply_director(b)
+        self.pool.clear()  # 换了角色或性格，旧的备用台词味道不对了
+
+    def greeting_text(self) -> str:
+        n = self.persona.names
+        g = self.persona.get("greeting", default={}) or {}
+        return fill(g.get("text", "") or "", n["name"], n["call"], n["me"],
+                    total_deaths=self.memory.data.get("total_deaths", 0)).strip()
+
     # ------------------------------------------------------------ 外部调用
+    def _drop_chatter(self):
+        """玩家一开口：排队的闲话、正在想的闲话都不要了（#41 实测：玩家刚开口，她先冒一句不相干的，4 秒后才回）。"""
+        kept = []
+        try:
+            while True:
+                job = self._jobs.get_nowait()
+                if job[2][0] in ("user", "look"):
+                    kept.append(job)
+        except queue.Empty:
+            pass
+        for job in kept:
+            self._jobs.put(job)
+        if self._cur_kind and not getattr(self, "_answering", False):
+            self._cancel_why = "玩家开口，丢掉闲话"
+            self._cancel += 1          # 正在想 / 正在说的是闲话或事件吐槽：作废
+            self.speaker.stop()
+
     def user_said(self, text: str, emotion: str | None = None, look: bool = False):
-        self._user_last = time.time()
+        self._user_last = self._asked_at = time.time()
+        # 这一句的截图：按键那一刻截的优先；打字、一直听的就现在截。看一眼（look）自己会截
+        shot = None
+        if not look:
+            shot = self.__dict__.pop("_key_shot", None) or self._talk_shot_now()
+        self.__dict__.pop("_key_shot", None)
+        self._ambient_streak = 0
+        self._drop_chatter()
         payload = f"{text}\n（语音里听得出玩家的语气：{emotion}）" if emotion else text
-        self._push(0, ("look" if look else "user", payload))
+        self._push(0, ("look", payload) if look else ("user", (payload, shot)))
 
     def look(self, text: str = ""):
         """按“看一眼”键：截图让她看看现在的画面。"""
         self.user_said(text or "你看看我现在这个画面，说说你的看法。", look=True)
 
+    def moments(self) -> bool:
+        """“有事才说”模式：默认开；导演模式（拍视频要她多说）或 [banter] mode = "chatty" 时是原来的话多模式。"""
+        mode = str(((getattr(self, "cfg", None) or {}).get("banter") or {}).get("mode", "moments") or "moments")
+        return mode != "chatty" and not getattr(self, "director", False)
+
+    def _apply_director(self, b: dict):
+        """导演模式（拍视频用）：话最多、间隔最短、所有提醒都开，每句话带时间记进“台词记录”，剪辑时好找。"""
+        self.director = bool(b.get("director", False))
+        until = float(b.get("director_until", 0) or 0)
+        if self.director and until <= time.time():
+            # 导演模式开了超过 6 小时（或者是老版本开的、没有期限）：当它已经关了。录完视频忘了关，她就一直 15 秒一句
+            log.info("导演模式已经过期（录视频时开的），按平时的说话频率来；要再开去设置页打开")
+            self.director = False
+        self.quiet_seconds = 15.0 if self.director else float(b.get("quiet_seconds", 35) or 0)
+        self.line_log = self.director or bool(b.get("line_log", False))
+        if self.director:
+            self.chattiness = 1.0
+            self.min_gap = min(self.min_gap, 6.0)
+            self.off = set()
+            self.banter_on = True
+
+    def _log_line(self, text: str):
+        if not self.line_log or not text:
+            return
+        try:
+            d = self.app_dir / "台词记录"
+            d.mkdir(exist_ok=True)
+            with open(d / time.strftime("%Y-%m-%d.txt"), "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%H:%M:%S')}\t{EVENT_NAMES.get(self._cur_kind, self._cur_kind or '聊天')}\t{_bare(text)}\n")
+        except OSError as e:
+            log.warning("写台词记录失败：%s", e)
+
+    # 多用游戏里的事，少聊和游戏无关的（实测“晚饭”8 分钟说了 3 次）；10 分钟内同一个话题不重复
+    AMBIENT_TOPICS = (
+        "点评他刚才打得怎么样", "吐槽一下眼前这个地方", "翻翻 Boss 挑战档案，挑一个说说", "给他打打气",
+        "问他最喜欢用哪把武器、哪招", "自夸一下自己", "讲个和江湖有关的冷笑话",
+        "聊聊他今天死了几次（没死就夸他）", "提醒一个通用的小技巧（别贪刀、留着药、看准前摇）",
+        "猜猜前面会遇到什么", "回忆一下他今天最狼狈的一下", "问他今天打算打到哪儿",
+    )
+    # 这两个话题要真打过架才能聊，不然模型会编“刚才那一拳打得真帅”
+    FIGHT_TOPICS = ("点评他刚才打得怎么样", "回忆一下他今天最狼狈的一下")
+    # 在打架 / 打 Boss 时冷场：不闲聊，只喊战斗里的话
+    COMBAT_TOPICS = (
+        "给他喊一句战斗打气，短一点", "提醒他看准敌人出招再动手，短一点", "提醒他血量和药，短一点（血多就别提药）",
+        "嘲讽一下眼前的敌人，短一点",
+    )
+
+    def _busy_fighting(self, now: float) -> bool:
+        """低血、在打架、10 秒内挨过打：这时候说“你站这儿发呆”就不对（实玩 18:51 同一秒四句，最后一句是发呆）。"""
+        if any(now - t < 10 and k in FIGHT_EVENTS for t, k in self._events):
+            return True
+        s = self.link.state() if getattr(self, "link", None) else {}
+        hp, mx = s.get("hp"), s.get("hpMax")
+        if s.get("combat") or s.get("boss"):
+            return True
+        return bool(hp is not None and mx and mx > 0 and hp / mx < 0.3)
+
+    def in_cutscene(self) -> bool:
+        link = getattr(self, "link", None)
+        if not link:
+            return False
+        conn = getattr(link, "connected", None)
+        if callable(conn) and conn() is False:
+            return False  # 游戏关了，state.json 停在最后一刻（可能正好是暂停）：不能因此一直闭嘴，退出小结还要说
+        return _cutscene(link.state())
+
+    def must_hush(self) -> bool:
+        """现在一个字都不能说：在过场动画里，而且不是在回答玩家刚问的话（30 秒内问过就照常回答）。"""
+        return self.in_cutscene() and time.time() - getattr(self, "_asked_at", 0.0) > 30
+
+    def _maybe_ambient(self) -> bool:
+        """太久没说话（在游戏里、不在说话、不在打 Boss），主动找个话题。录视频时最怕她一直不吭声。"""
+        if not (self.banter_on and self.quiet_seconds > 0) or self.speaker.busy or self.paused():
+            return False
+        conn = getattr(self.link, "connected", None) if self.link else None
+        if callable(conn) and conn() is False:
+            return False   # 游戏关了 / 崩了：别对着空气找话（12-12 实测崩溃后又说了 7 句）
+        now = time.time()
+        if self.moments():
+            return self._moment_ambient(now)
+        # 连着 3 句没人理就把间隔翻倍（15 → 30 → 60，最多 90 秒）；有事件或玩家说话就恢复。实玩一小时找话题 99 句，太吵
+        # 话多少也管间隔：0.8 是原样，调到 0.3 间隔翻倍，0 是 2.6 倍（#41 实测：只降话多少，间隔还是 37 秒一句）
+        quiet = self.quiet_seconds * min(3.0, max(0.6, 1 + 2 * (0.8 - self.chattiness)))
+        quiet *= 2 ** max(0, self._ambient_streak - 2)
+        # 导演模式（录视频）最多停 45 秒：回放里 90 秒不说话太长
+        quiet = min(quiet, max(45 if self.director else 90, self.quiet_seconds))
+        if now - max(self._last_spoke, self._user_last, self._last_ambient) < quiet:
+            return False
+        s = self.link.state() if self.link else {}
+        if not s or not s.get("inGame") or s.get("dead") or _cutscene(s) or self._ended:
+            return False  # _ended：退出小结已经说了，别再找话
+        if (s.get("idleSeconds") or 0) > 200:
+            return False  # 站了三分多钟，多半人不在，别对着空气说
+        fighting = bool(s.get("boss") or s.get("combat"))
+        if fighting:
+            self._last_fight = now
+        if s.get("boss") and now - self._last_spoke < quiet * 2:
+            return False  # 打 Boss 时让人专心，间隔放宽一倍
+        self._last_ambient = now
+        self._cur_kind = "ambient"
+        if fighting:
+            topic = random.choice(self.COMBAT_TOPICS) + "。正在打架，不要聊和战斗无关的事"
+        else:
+            calm = now - self._last_fight > 180
+            pool = [t for t in self.AMBIENT_TOPICS if not (calm and t in self.FIGHT_TOPICS)]
+            fresh = [t for t in pool if now - self._topic_used.get(t, -1e9) > 600]
+            topic = random.choice(fresh or pool)
+            self._topic_used[topic] = now
+        self._ambient_streak += 1
+        self._react({"type": "ambient", "topic": topic, "fighting": fighting, **self._ambient_ctx(now)})
+        return True
+
+    # 有事才说模式下，1 分钟没说话时找的话题：只聊眼前和今天真发生的事，不讲冷笑话、不自夸、不问喜好（站长：不咸不淡的别说）
+    MOMENT_TOPICS = ("翻翻 Boss 挑战档案，挑一个说说", "聊聊他今天死了几次（没死就夸他）", "猜猜前面会遇到什么",
+                     "点评他刚才打得怎么样")
+    MOMENT_LOOK_TOPIC = "看着附图里现在的游戏画面，挑画面里一个具体的东西（地方、敌人、道具、人物、字）说一句，只说看得到的，不编"
+    # 打架时：只打气或提醒战斗里的事
+    MOMENT_COMBAT_TOPICS = ("给他喊一句战斗打气，短一点", "提醒他看准敌人出招再动手，短一点",
+                            "提醒他血量和药，短一点（血多就别提药）")
+
+    def _moment_ambient(self, now: float) -> bool:
+        """有事才说模式的大定时器：至少 1 分钟没人说话才主动找一句，打架时 2 分钟，而且只说跟眼前有关的。
+        她自己调的“找话间隔”比 1 分钟长就按她调的；连着没人理就再拉长（最多 4 分钟）。"""
+        quiet = max(float(self.cfg.get("banter", {}).get("moments_quiet_seconds", 60) or 60), self.quiet_seconds)
+        quiet = min(240.0, quiet * 2 ** max(0, self._ambient_streak - 2))
+        s = self.link.state() if self.link else {}
+        fighting = bool(s.get("boss") or s.get("combat"))
+        if fighting:
+            quiet *= 2
+        if now - max(self._last_spoke, self._user_last, self._last_ambient) < quiet:
+            return False
+        if not s or not s.get("inGame") or s.get("dead") or _cutscene(s) or self._ended:
+            return False
+        if (s.get("idleSeconds") or 0) > 200:
+            return False
+        self._last_ambient = now
+        self._cur_kind = "ambient"
+        img = None
+        if fighting:
+            self._last_fight = now
+            topic = random.choice(self.MOMENT_COMBAT_TOPICS) + "。正在打架，只说跟这场战斗有关的话或者给他加油，别的不说"
+        else:
+            if self._story_can_see():
+                from .vision import grab_screen
+                img, _why = grab_screen(int((self.cfg.get("vision", {}) or {}).get("max_side", 1024)))
+            if img:
+                topic = self.MOMENT_LOOK_TOPIC
+            else:
+                calm = now - self._last_fight > 180
+                pool = [t for t in self.MOMENT_TOPICS if not (calm and t in self.FIGHT_TOPICS)]
+                fresh = [t for t in pool if now - self._topic_used.get(t, -1e9) > 600]
+                topic = random.choice(fresh or pool)
+                self._topic_used[topic] = now
+        self._ambient_streak += 1
+        ev = {"type": "ambient", "topic": topic, "fighting": fighting, **self._ambient_ctx(now)}
+        if img:
+            ev["_img"] = img
+        self._react(ev)
+        return True
+
+    def _is_moment(self, kind: str, ev: dict) -> bool:
+        if kind not in MOMENT_EVENTS:
+            return False
+        if kind == "boss_gone":
+            return bool(ev.get("likelyDefeated"))  # 打赢了才说；跑出范围、血条闪没不说
+        if kind == "map_changed":
+            seen = self.__dict__.setdefault("_maps_seen", set())
+            m = ev.get("map") or ""
+            if m in seen:
+                return False  # 这局来过的地方，来回跑不用每次都说
+            seen.add(m)
+        return True
+
+    def _watch_story(self) -> None:
+        """看完一段剧情过场后说一句跟剧情有关的话。过场里每 5 秒截一张图（只留最后两张），结束后让模型看着最后的画面说。
+        截图只在本机，不上传。没开看图或模型看不了图：不说（宁可不说，也不说跟剧情无关的胡话）。"""
+        now = time.time()
+        d = self.__dict__
+        s = self.link.state() if getattr(self, "link", None) else {}
+        cut = self.in_cutscene() and s.get("hiddenReason") != "paused"   # 按 ESC 暂停不是剧情
+        if cut:
+            if not d.get("_story_t0"):
+                d["_story_t0"], d["_story_imgs"], d["_story_shot"] = now, [], 0.0
+            d["_story_last"] = now
+            if now - d["_story_t0"] > 2 and now - d["_story_shot"] > 5 and self._story_can_see():
+                d["_story_shot"] = now
+                from .vision import grab_screen
+                img, _why = grab_screen(int((self.cfg.get("vision", {}) or {}).get("max_side", 1024)))
+                if img:
+                    d["_story_imgs"] = (d["_story_imgs"] + [img])[-2:]
+            return
+        t0 = d.get("_story_t0")
+        if not t0 or now - d.get("_story_last", now) < 2:
+            return  # 过场中间闪一下回到游戏画面（2 秒内）不算结束
+        dur = d["_story_last"] - t0
+        imgs = d.get("_story_imgs") or []
+        d["_story_t0"], d["_story_imgs"] = None, []
+        if dur >= STORY_MIN_SECONDS:
+            self.game_event({"type": "story_done", "seconds": int(dur), "_img": imgs[-1] if imgs else None})
+
+    def _talk_shot_now(self) -> str | None:
+        """截一张当前画面，回答这一句时当参考（站长：问它东西时让它看得到我现在的画面）。
+        [vision] on_talk = false 可关；看不了图的模型不截。"""
+        if not (self.cfg.get("vision", {}) or {}).get("on_talk", True) or not self._story_can_see():
+            return None
+        try:
+            from .vision import grab_screen
+            img, _why = grab_screen(int((self.cfg.get("vision", {}) or {}).get("max_side", 1024)))
+            return img
+        except Exception as e:  # noqa: BLE001
+            log.debug("说话时截图失败：%s", e)
+            return None
+
+    def talk_key_down(self) -> None:
+        """按下说话键那一刻截图（比识别完再截更贴近“当次”的画面）。跟着这一句走，用完就扔。"""
+        self._key_shot = self._talk_shot_now()
+
+    def _story_can_see(self) -> bool:
+        vc = self.cfg.get("vision", {}) or {}
+        if not (self.llm_on and vc.get("enabled", True) and vc.get("story", True)):
+            return False
+        try:
+            return bool(self.llm.can_see())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _react_story(self, ev: dict, cancel_id: int) -> None:
+        img = ev.get("_img")
+        if not img or not self.llm_on:
+            log.info("看完一段剧情（%s 秒），没截到画面，不说：免得说跟剧情无关的话", ev.get("seconds"))
+            return
+        call = self.persona.names["call"]
+        desc = (f"[游戏事件，不是玩家说的话] {call}刚看完一段大约 {ev.get('seconds')} 秒的剧情过场，图是过场快结束时的画面。"
+                "只根据画面里看得到的人物、场景、字幕，说一句感想或吐槽（三十字以内）。"
+                "画面里没有的人名、情节、来历一律不编；看不清就只说画面里看得到的东西。")
+        msgs = [{"role": "system", "content": self._system()}, *list(self.history)[-2:],
+                {"role": "user", "content": desc + self._style_rules()}]
+        msgs = self.llm.with_image(msgs, img, self.llm.provider)
+        try:
+            answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=120), cancel_id, "event")
+        except Exception as e:  # noqa: BLE001
+            log.warning("看完剧情想说一句，大模型没响应：%s", e)
+            return
+        if answer:
+            self.history.append({"role": "assistant", "content": "（看完剧情）" + answer})
+            self._remember_line(answer)
+
+    def _ambient_ctx(self, now: float) -> dict:
+        """找话题 / 快捷键时给模型的“最近发生了什么”，以及最近聊过的主题（别再说）。"""
+        calm = now - self._last_fight > 180
+        evs = [EVENT_NAMES.get(k, k) for t, k in self._events if now - t < 300 and k not in ("idle_long", "ambient")]
+        recent = "、".join(dict.fromkeys(evs)) if evs else "无"
+        themes = [th for th, t in self._theme_used.items() if now - t < 600]
+        s = self.link.state() if getattr(self, "link", None) else {}
+        hp = s.get("hp") / s["hpMax"] if s.get("hp") is not None and s.get("hpMax") else None
+        mem = self.memory.data
+        names = sorted(set((mem.get("bosses") or {}).keys()) | set((mem.get("boss_log") or {}).keys()) | {s.get("boss") or ""})
+        return {"_calm": calm, "_recent": recent, "_themes": themes, "_hp": hp, "_boss": s.get("boss") or "",
+                "_boss_names": [n for n in names if n], "_minutes": int(s.get("sessionMinutes") or 0),
+                "_deaths": int(s.get("deaths") or self.session.get("deaths", 0) or 0),
+                "_total_deaths": int(mem.get("total_deaths", 0) or 0)}
+
+    def say_now(self):
+        """按“现在说一句”键：不管冷却和话痨程度，马上看一眼游戏状态说一句（拍视频补镜头用）。"""
+        self.interrupt()
+        self._push(0, ("event", {"type": "poke"}))
+
     def game_event(self, ev: dict):
         kind = ev.get("type", "")
+        now = time.time()
+        self._events.append((now, kind))
+        if kind in FIGHT_EVENTS:
+            self._last_fight = now
+        if kind == "idle_long" and self._busy_fighting(now):
+            log.debug("事件 idle_long 不说：低血 / 刚挨打 / 在打架，不算发呆")
+            return
         if kind in ("player_died",):
             self.memory.data["total_deaths"] = self.memory.data.get("total_deaths", 0) + 1
             self.session["deaths"] += 1
+            # 每次怎么死的照实记下：问她“我上次怎么死的”时只能照这个说（#39：没有 Boss 她编出“血煞魔君”）
+            self.session.setdefault("death_log", []).append(
+                {"t": time.strftime("%H:%M"), "boss": ev.get("boss"), "cause": ev.get("cause"),
+                 "boss_left": ev.get("bossHpRatio")})
             self.memory.save()
         if kind == "boss_gone" and ev.get("likelyDefeated"):
             b = self.memory.data.setdefault("bosses", {})
             b[ev.get("boss", "?")] = b.get(ev.get("boss", "?"), 0) + 1
             self.memory.save()
         self._boss_log(kind, ev)
+        for t in Feats(self.memory.data).observe(kind, ev):
+            self.memory.save()
+            log.info("新称号：%s（%s）", t["name"], t["why"])
+            if self.banter_on and "title_earned" not in self.off:
+                self._push(1, ("event", {"type": "title_earned", "title": t["name"], "why": t["why"]}))
+        if kind == "session_start":
+            last = self.memory.data.get("last_seen")
+            ev.setdefault("days_away", int((time.time() - last) / 86400) if last else -1)
+            self.memory.data["last_seen"] = time.time()
+            self.memory.save()
+        if self.in_cutscene():
+            # 站长：过 CG 一个字都不要说。开场白、退出小结、“现在说一句”也不例外
+            log.debug("事件 %s 不说：在过场动画或暂停", kind)
+            return
+        if kind == "boss_appeared":
+            self.__dict__.setdefault("_half_seen", set()).discard(ev.get("boss"))
+            if self.auto_look(f"Boss {ev.get('boss') or ''}出场了，看看画面，预判它会怎么打、该注意什么。"):
+                return
+        if self.moments() and not self._is_moment(kind, ev):
+            log.debug("事件 %s 不说：有事才说模式，这不算大事", kind)
+            return
         rule = EVENT_RULES.get(kind)
         if not rule or not self.banter_on:
+            log.debug("事件 %s 不说：%s", kind, "没有规则" if not rule else "主动吐槽关了")
             return
         if kind in self.off:
+            log.debug("事件 %s 不说：设置里关了", kind)
             return
         if kind == "healed" and ev.get("wasted"):
             rule = (6, 0.9, rule[2])  # 满血还喝药，必须吐槽
         if kind in URGENT_EVENTS and self._quick_line(ev):
             return
         prio, prob, cooldown = rule
+        if self.moments():
+            prob = 1.0  # 有事才说：剩下的都是大事，不再随机抽（话多少调低后 Boss 出场都常常不说）
         now = time.time()
         if now - self._last_event.get(kind, 0) < cooldown:
+            log.debug("事件 %s 不说：冷却中", kind)
             return
-        if kind != "session_start":
+        # 换地图、复活：回放里刚打完招呼就换地图，被“离上一句太近 / 正在说话”整个丢了。这两个只看冷却，排队等着说
+        if kind not in ("session_start", "poke") and kind not in INSTANT_KINDS:
             if now - self._last_spoke < self.min_gap * (1.4 - self.chattiness) and prio < 9:
+                log.debug("事件 %s 不说：离上一句太近", kind)
                 return
-            if random.random() > prob * (0.35 + 0.9 * self.chattiness):
+            # 概率 1 的事件（站着不动这类玩家自己会注意到的）一定说
+            if prob < 1.0 and random.random() > prob * (0.35 + 0.9 * self.chattiness):
+                log.debug("事件 %s 不说：随机没抽中（话痨程度 %.0f%%）", kind, 100 * self.chattiness)
                 return
             if self.speaker.busy and prio < 9:
+                log.debug("事件 %s 不说：正在说话", kind)
                 return
+        if prio < 9 and self.answering_user():
+            log.debug("事件 %s 不说：正在回答玩家的问题", kind)
+            return
+        if prio < 9 and self.paused():
+            log.debug("事件 %s 不说：她答应了先安静一会", kind)
+            return
         self._last_event[kind] = now
         self._push(10 - prio, ("event", ev))
+
+    def _say_plain(self, line: str):
+        """不经过大模型，直接念一句（开场白固定模式、大模型没开时）。"""
+        m = TAG_RE.match(line)
+        emote = EMOTE_TAGS[m.group(1)] if m else "happy"
+        line = line[m.end():] if m else line
+        self.speaker.say(line, emote)
+        self._last_spoke = time.time()
+        self.history.append({"role": "assistant", "content": line})
+        self._log_line(line)
+
+    def address(self) -> AddressRule | None:
+        """称呼规则（人设里写了 [address_rule] 才有）：换了角色或改了规则就重建，同一个角色保留罢工状态。"""
+        data = self.persona.get("address_rule", default=None)
+        cur = getattr(self, "_address_rule", None)
+        key = (self.persona.key, repr(data))
+        if cur is None or getattr(self, "_address_key", None) != key:
+            cur = AddressRule.from_persona(self.persona)
+            self._address_rule, self._address_key = cur, key
+        return cur
+
+    def on_strike(self) -> bool:
+        a = self.address()
+        return bool(a and a.on_strike)
 
     def _quick_line(self, ev: dict) -> bool:
         """残血、该喝药这种事，等 AI 想好一两秒就晚了：直接念人设里写好的短句。"""
         kind = ev.get("type", "")
         if not self.quick_urgent:
             return False
+        if self.on_strike():
+            return False   # 罢工中：写好的短句都是提醒和鼓励，不念；交给 AI 阴阳怪气地旁观
         if kind == "low_hp" and not ev.get("combat") and not ev.get("boss"):
             return False  # 不在打架时残血不急，交给 AI 慢慢说
         lines = self.persona.get("quick_lines", kind, default=None) or []
@@ -218,13 +772,21 @@ class Brain:
         if now - self._last_event.get(kind, 0) < EVENT_RULES[kind][2] or now - self._urgent_last < 6:
             return True  # 刚喊过，别连着喊
         self._last_event[kind] = self._urgent_last = now
-        line = random.choice(lines)
+        line = self._p(random.choice(lines))
         m = TAG_RE.match(line)
         emote = EMOTE_TAGS[m.group(1)] if m else "excited"
         line = line[m.end():] if m else line
+        if self.answering_user() or (self.speaker.busy and getattr(self, "_answer_playing", False)):
+            # 正在回答玩家，或回答已经想完、还在念排队的句子（真模型 0.1 秒就吐完，#39 PC 日志）：插到最前面喊，回答接着说完
+            self.speaker.say_urgent(line, emote)
+            self._log_line(line)
+            self._last_spoke = now
+            return True
         if self.speaker.busy:
             self.interrupt()  # 正在闲聊就打断，先喊救命
         self.speaker.say(line, emote)
+        self._cur_kind = kind
+        self._log_line(line)
         self._last_spoke = now
         self.history.append({"role": "assistant", "content": line})
         return True
@@ -241,6 +803,8 @@ class Brain:
         if kind == "boss_appeared":
             if now - rec.get("_last_seen", 0) > 20:  # 血条闪一下不算新挑战
                 rec["attempts"] += 1
+            if rec["attempts"] == 1 and not rec.get("bet"):
+                rec["bet"] = random.randint(3, 7)  # 第一次见面就打个赌：猜他第几次能过
             rec["_last_seen"] = now
             if boss not in self.session["met"]:
                 self.session["met"].append(boss)
@@ -262,21 +826,28 @@ class Brain:
         rec = ev.get("_rec")
         if not rec:
             return ""
-        pct = lambda x: f"{100 * x:.0f}%"  # noqa: E731
         if kind == "boss_appeared":
             if rec["attempts"] <= 1:
-                return "（第一次挑战这个 Boss）"
+                bet = f"。跟玩家打个赌：你赌他第 {rec['bet']} 次才能打过，把这个数字说出来" if rec.get("bet") else ""
+                return f"（第一次挑战这个 Boss{bet}）"
             s = f"（这是第 {rec['attempts']} 次挑战它，之前死在它手里 {rec['deaths']} 次"
             if rec.get("best") is not None:
-                s += f"，最好一次把它打到只剩 {pct(rec['best'])} 血"
+                s += f"，最好一次把它打到{_hp_words(rec['best'])}"  # 不给百分比：回放里“残 8%”就是从这儿来的
             return s + ("；其实早就打过了，这是重打）" if rec.get("beaten_at") else "）")
         if kind == "player_died":
             s = f"（在这个 Boss 手里第 {rec['deaths']} 次死"
             if ev.get("_newBest") and ev.get("_prevBest") is not None:
-                s += f"，但这次把它打到 {pct(ev['bossHpRatio'])}，比之前最好的 {pct(ev['_prevBest'])} 有进步，可以夸一句"
+                s += "，但这次把 Boss 打得比以前哪次都残，有进步，可以夸一句"
             return s + "）"
         if kind == "boss_gone" and rec.get("beaten_at"):
-            return f"（一共挑战了 {rec['beaten_at']} 次、死了 {rec['deaths']} 次才打过）"
+            s = (f"（一共挑战了 {rec['beaten_at']} 次、死了 {rec['deaths']} 次才打过，不是一次就过的" if rec["deaths"]
+                 else "（第一次挑战就打过了，一条命都没丢")
+            if rec.get("bet"):
+                b, a = rec["bet"], rec["beaten_at"]
+                s += (f"。你当初赌他第 {b} 次才能过，结果第 {a} 次就过了：你赌输了，愿赌服输夸他一句" if a < b else
+                      f"。你当初赌他第 {b} 次能过，结果正好第 {a} 次：你赌赢了，得意一下" if a == b else
+                      f"。你当初赌他第 {b} 次能过，结果拖到第 {a} 次：你赌赢了还多赢了，损他一句")
+            return s + "）"
         return ""
 
     def session_summary(self) -> dict:
@@ -284,7 +855,9 @@ class Brain:
         return {"minutes": int((time.time() - s["start"]) / 60), "deaths": s["deaths"],
                 "beaten": "、".join(s["beaten"]) or "没有", "met": "、".join(s["met"]) or "没有"}
 
-    def interrupt(self):
+    def interrupt(self, why: str = ""):
+        import traceback
+        self._cancel_why = why or " ← ".join(f"{f.name}" for f in traceback.extract_stack(limit=5)[:-1][::-1])
         self._cancel += 1
         self.speaker.stop()
         # 清掉还没处理的事件吐槽
@@ -304,26 +877,55 @@ class Brain:
 
     def _worker(self):
         while True:
-            _, _, (kind, payload) = self._jobs.get()
+            try:
+                _, _, (kind, payload) = self._jobs.get(timeout=3)
+            except queue.Empty:
+                try:
+                    self._watch_story()
+                    self._check_boss_half()
+                    if self._maybe_ambient():
+                        continue
+                    self._fill_pool()
+                except Exception as e:  # noqa: BLE001
+                    log.debug("备台词失败：%s", e)
+                continue
+            self._cur_kind = payload.get("type", "") if kind == "event" else ""
+            self._answering = kind in ("user", "look")
+            self._answer_playing = self._answering   # 回答想完后还在念时也算“在回答”，直到下一件事开始
             try:
                 if kind == "user":
-                    self._reply(payload)
+                    text, shot = payload if isinstance(payload, tuple) else (payload, None)
+                    self._reply(text, shot=shot)
                 elif kind == "look":
                     self._reply(payload, look=True)
+                elif kind == "autolook":
+                    self._reply(payload, look=True, auto=True)
                 else:
                     self._react(payload)
             except Exception as e:
+                import httpx
+                from .llm import LLMDown, LowVRAM
+                if isinstance(e, (LowVRAM, LLMDown, httpx.ConnectError)):
+                    if kind == "user":   # 玩家问的不能一声不吭
+                        line = ("显卡这会儿太忙啦，{me}缓一下，你过几秒再问我~" if isinstance(e, LowVRAM)
+                                else "{me}的脑子还没开机（大模型连不上），等我一会儿再问~")
+                        self.speaker.say(self._p(line).replace("{me}", self.persona.names["me"]), "neutral")
+                    log.warning("这次没想出话：%s", e)
+                    continue
                 log.exception("处理失败")
                 if self.ui:
                     self.ui.status(f"出错了：{e}")
+            finally:
+                self._answering = False
 
     def _game_context(self) -> str:
         s = self.link.state() if self.link else {}
         if not s or not s.get("inGame"):
             return "（游戏没在运行，或者玩家还在主菜单。）"
         bits = []
-        if s.get("map"):
-            bits.append(f"当前地图代号：{s['map']}")
+        cn = self.map_cn(s.get("map"))
+        if cn:
+            bits.append(f"当前地图：{cn}")
         if s.get("hp") is not None and s.get("hpMax"):
             bits.append(f"玩家血量：{s['hp']:.0f}/{s['hpMax']:.0f}（{100 * s['hp'] / max(1, s['hpMax']):.0f}%）")
         if s.get("dead"):
@@ -346,46 +948,231 @@ class Brain:
         blog = mem.get("boss_log", {}) or {}
         boss_lines = "；".join(
             f"{k}：挑战 {r.get('attempts', 0)} 次、死 {r.get('deaths', 0)} 次"
-            + (f"、最好打到剩 {100 * r['best']:.0f}%" if r.get("best") is not None else "")
+            + (f"、最好打到{_hp_words(r['best'])}" if r.get("best") is not None else "")
             + (f"、第 {r['beaten_at']} 次打过" if r.get("beaten_at") else "、还没打过")
             for k, r in list(blog.items())[-8:]) or "暂无"
-        maps = p.get("map_names", default={}) or {}
-        map_hint = ("地图代号对照：" + "，".join(f"{k}={v}" for k, v in maps.items()) + "。") if maps else ""
+        map_hint = ""   # 地图只给中文名（见游戏实时状态），代号不给：实测她会念“Xigu 之地”
         return (
-            f"{p.system_prompt}\n\n"
+            f"{self._p(p.system_prompt)}\n\n"
             f"【说话规则】你说的话会被直接念出来并显示成游戏字幕：只用口语中文，不要表情符号、不要 markdown、不要括号动作描写。"
             f"平时一到两句、四十字以内；讲攻略时也控制在一百二十字以内，挑最关键的说。"
-            f"示范——玩家：我又死了。你：【得意】记下了，第七次！这回死得挺有创意啊。"
-            f"玩家：今天好累。你：【平静】那就慢慢打，本萤给你掌灯。\n"
+            f"示范——玩家：我又死了。你：【得意】又躺了？这回死得挺有创意啊。"
+            f"玩家：今天好累。你：【平静】那就慢慢打，{self.persona.names['me']}陪着你。\n"
             f"每次回答开头加一个情绪标签，只能是【开心】【得意】【惊讶】【生气】【难过】【平静】【激动】之一。"
+            f"数字（第几次、几分钟、百分之几）只能照抄给你的资料，资料里没有的数字一个都不要说，也不要说“时辰”。"
+            f"口头禅偶尔用一次就够，别每句开头都用。\n"
             f"不知道的游戏细节不要编，可以调用 search_guide 去查，查不到就老实说。\n"
             f"【游戏实时状态】{self._game_context()}\n{map_hint}"
             f"【长期记忆】玩家累计死亡 {mem.get('total_deaths', 0)} 次；打过的 Boss：{bosses}；关于玩家：{facts}\n"
             f"【Boss 挑战档案】{boss_lines}\n"
+            f"【这局的死亡记录】{self._death_lines()}\n"
+            f"玩家问怎么死的、谁打死的：只照【这局的死亡记录】说；记录里没写是谁打的，就说你没看清，"
+            f"不准编 Boss、敌人或招式的名字。\n"
+            f"【你给玩家封的江湖称号】{'、'.join(Feats(mem).title_names()[-8:]) or '还没有'}\n"
             f"{roast_rule(self.roast)}"
+            f"{self._nickname_note()}"
             f"{extra}"
         )
 
+    def _nickname_note(self) -> str:
+        nick = str(self.persona.get("player_nickname", default="") or "").strip()
+        return f"玩家给自己起的昵称是“{nick}”：你心情好的时候（他听话、打得好）偶尔这么叫他，平时不用。\n" if nick else ""
+
+    def _death_lines(self) -> str:
+        log_ = self.session.get("death_log") or []
+        if not log_:
+            return "这局还没死过" if not self.session.get("deaths") else "死过，但没记下是怎么死的"
+        rows = []
+        for i, d in enumerate(log_[-5:], max(1, len(log_) - 4)):
+            if d.get("boss"):
+                why = f"死在 Boss {d['boss']} 手里"
+            elif d.get("cause") == "fall":
+                why = "从高处摔死"
+            else:
+                why = "没记下是被什么打死的（不是 Boss）"
+            rows.append(f"第 {i} 次（{d['t']}）：{why}")
+        return "；".join(rows)
+
+    # ------------------------------------------------------------ 她自己调设置（#41）
+    def paused(self) -> bool:
+        return time.time() < getattr(self, "_pause_until", 0.0)
+
+    def _tune_now(self) -> dict:
+        cur = {"话多少": self.chattiness, "找话间隔": int(self.quiet_seconds), "嘴毒": self.roast,
+               "暂停说话": max(0, int((getattr(self, "_pause_until", 0) - time.time()) / 60)) if self.paused() else 0}
+        if self.settings_now:
+            try:
+                cur.update(self.settings_now())
+            except Exception:  # noqa: BLE001
+                pass
+        return cur
+
+    def _confirm_setting(self, said: str) -> list:
+        """她答应了改说话方式（“这就收一收”）却没打标记：小模型常这样。再问她一次，只要标记。"""
+        msgs = [{"role": "system", "content": self_tune.describe(self._tune_now())},
+                {"role": "user", "content": f"玩家说：「{self._last_user_text}」\n你回答：「{said}」\n"
+                                            "玩家要是对你说话的方式提了要求（要你安静、少说、说慢点、字幕挡住了……），或者你答应了要改，就要真的做到。"
+                                            "现在只输出对应的设置标记，不用说别的话；玩家其实没这个意思，就只输出【设置 无】。"}]
+        try:
+            out = "".join(c.text or "" for c in self.llm.stream(msgs, None, max_tokens=60, temperature=0.2))
+        except TypeError:
+            out = "".join(c.text or "" for c in self.llm.stream(msgs, None))
+        except Exception as e:  # noqa: BLE001
+            log.warning("确认设置失败：%s", e)
+            return []
+        changes = self_tune.extract(out)[1]
+        log.info("她答应了却没打标记，再确认一次：%s → %s", said[:30], changes or "不调")
+        return changes
+
+    def _fix_direction(self, changes: list) -> list:
+        """玩家要少说，她却把话多少调高了（或要多说却调低）：方向反了就按玩家的意思改一截。"""
+        less = self_tune.LESS_RE.search(self._last_user_text) and not self_tune.MORE_RE.search(self._last_user_text)
+        more = self_tune.MORE_RE.search(self._last_user_text) and not less
+        out = []
+        for n, v, m in changes:
+            if n == "话多少" and less and v >= self.chattiness - 0.01:
+                v2 = round(max(0.0, self.chattiness * 0.5), 2)
+                log.info("玩家要少说，她却把话多少调成 %s：改成 %s", v, v2)
+                v = v2
+            elif n == "话多少" and more and v <= self.chattiness + 0.01:
+                v = round(min(1.0, self.chattiness + 0.3), 2)
+            elif n == "找话间隔" and less and self.quiet_seconds > 0 and v <= self.quiet_seconds:
+                v = int(min(600, max(2 * self.quiet_seconds, self.quiet_seconds + 30)))
+            out.append((n, v, m))
+        return out
+
+    def _pair_interval(self, changes: list) -> list:
+        """只调了话多少：找话间隔跟着变，让玩家听得出来。
+        #41 复测：0.45 → 0.3 只让间隔从 62 秒变成 71 秒，“少说两句”几乎没感觉。现在调低至少翻倍，调高减半。"""
+        names = {n for n, _, _ in changes}
+        if "话多少" not in names or "找话间隔" in names or self.quiet_seconds <= 0:
+            return changes
+        new = next(v for n, v, _ in changes if n == "话多少")
+        mins = next(m for n, _, m in changes if n == "话多少")
+        q = int(self.quiet_seconds)
+        if new < self.chattiness - 0.01:
+            q2 = min(600, max(2 * q, q + 30))
+        elif new > self.chattiness + 0.01:
+            q2 = max(15, q // 2)
+        else:
+            return changes
+        return changes + [("找话间隔", q2, mins)]
+
+    def _apply_setting(self, name: str, value, minutes):
+        old = self._tune_now().get(name)
+        if name == "暂停说话":
+            self._pause_until = time.time() + 60 * value if value else 0.0
+        elif name == "话多少":
+            self.chattiness = float(value)
+        elif name == "找话间隔":
+            self.quiet_seconds = float(value)
+        elif name == "嘴毒":
+            self.roast = float(value)
+        err = None
+        if self.on_setting and name != "暂停说话":
+            try:
+                err = self.on_setting(name, value, minutes)
+            except Exception as e:  # noqa: BLE001
+                err = str(e)
+        if err:
+            log.warning("她想调设置没调成：%s=%s（%s）", name, value, err)
+            self.speaker.say("哎，这个没调成……你在右键菜单里改一下吧。", "sad")
+            return
+        log.info("她自己调了设置：%s %s → %s%s（玩家：%s）", name, old, value,
+                 f"，{minutes} 分钟后恢复" if minutes else "", self._last_user_text[:40])
+        if minutes and name in ("话多少", "找话间隔", "嘴毒"):
+            def back(n=name, v=old):
+                if v is not None:
+                    self._apply_setting(n, v, None)
+            t = threading.Timer(60 * minutes, back)
+            t.daemon = True
+            t.start()
+
+    def _trim_for_image(self, msgs: list) -> list:
+        """带截图时只留最近两轮对话：图 + 一长串旧聊天，小模型容易偷懒照抄自己的旧回答（12-12 实测，#48）。"""
+        last = msgs[-1] if msgs else {}
+        has_img = bool(last.get("images")) or isinstance(last.get("content"), list)
+        self._trimmed_img = has_img
+        if not has_img:
+            return msgs
+        head = [m for m in msgs[:1] if m.get("role") == "system"]
+        mid = msgs[len(head):-1]
+        # 以前看着截图说的话（“天赋图”“血条剩一半”）：标上“那是旧画面”，免得她当成这张图里的。
+        # 不整条删：现在每句都带截图，删了聊天就没上下文了（12-12 实测 history 被清成 0 条）
+        old = set(getattr(self, "_img_answers", []))
+        n = 0
+        for i, m in enumerate(mid):
+            if m.get("role") == "assistant" and m.get("content") in old:
+                mid[i] = {**m, "content": "（这是看着之前那张截图说的，现在画面已经变了）" + m["content"]}
+                n += 1
+        if n:
+            log.info("带截图回答：%d 条以前看图说的话标成旧画面", n)
+        if len(mid) > 4:
+            log.info("带截图回答：聊天记录只留最近 2 轮（原来 %d 条）", len(mid))
+            mid = mid[-4:]
+        return head + mid + [last]
+
+    def _is_repeat(self, sent: str) -> bool:
+        """这句和她最近 6 次回答里的某句几乎一样。"""
+        core = re.sub(r"[^\w]", "", sent)
+        if len(core) < 8:
+            return False
+        recent = [m["content"] for m in list(self.history)[-12:] if m.get("role") == "assistant" and isinstance(m.get("content"), str)]
+        for old in recent:
+            for o in SENT_END.split(old):
+                oc = re.sub(r"[^\w]", "", o)
+                if len(oc) >= 8 and (core == oc or (len(core) >= 12 and (core in oc or oc in core))):
+                    return True
+        return False
+
     def _say_limited(self, sent: str, emote, state: dict) -> bool:
         """送一句去说，按句数上限截断。返回 False 表示已到上限，后面的不要了。"""
+        sent = self_tune.TAG_RE.sub("", sent)
+        sent = ACTION_RE.sub("", sent)   # “（压低声音凑近）”这种动作描写不念
         sent = STRAY_TAG_RE.sub("", sent).strip()
         if not sent:
             return True
-        if state["count"] >= state["limit"]:
-            return False
+        if state.get("dedupe") and getattr(self, "_dedupe_on", True) and self._is_repeat(sent):
+            log.info("这句以前说过，不再说：%s", sent)
+            self._dup_skipped = getattr(self, "_dup_skipped", 0) + 1
+            return True
+        fake = [n for n in TITLE_NAME_RE.findall(sent) if not self._known_name(n)]
+        if fake:
+            log.info("编了不存在的名字 %s，这句不念：%s", "、".join(fake), sent)
+            return True
+        keep = state.get("keep") or []
+        bare = re.sub(r"[^\w]", "", sent)
+        if bare and any(re.sub(r"[^\w]", "", k) in bare or bare in re.sub(r"[^\w]", "", k) for k in keep):
+            # 人设规定的固定开场（女王服软后的“哼，早这么乖不就好了。”）：不受查不到攻略的过滤，也不算句数
+            state["keep"], state["kept"] = [], 1
+            self.speaker.say(sent, emote)
+            state["said"].append(sent)
+            return True
+        if state.get("nofound") and len(state["said"]) > state.get("kept", 0) and NOFOUND_ADVICE.search(sent) and not re.search(r"B ?站|搜|攻略站", sent):
+            return False  # 查不到还接着给打法：实测“没查到……不过一般要看准前摇再出刀”，前后矛盾
+        if state.get("nofound") and not NOFOUND_OK.search(sent):
+            # 回放第 5 轮：第一句就编“把魂弹扔进怪肚子里就行”。查不到时只放行“没查到 / 去搜搜”这类话
+            log.info("查不到攻略时说了别的，丢掉：%s", sent)
+            return True
+        if state["count"] >= state["limit"] or len(state["said"]) >= state["limit"] + state.get("slack", 2):
+            return False  # 短句不算整句，但总句数也得有个头（实测讲攻略能说到六句）
+        self._answer_started = True
         self.speaker.say(sent, emote)
         state["said"].append(sent)
         if len(re.sub(r"[^\w]", "", sent)) >= FULL_SENTENCE_CHARS:
             state["count"] += 1
         return state["count"] < state["limit"]
 
-    def _speak_stream(self, chunks, cancel_id: int, mode: str = "chat") -> str:
-        """边生成边按句子送去说，超过句数上限就截断。返回实际说出的文本。"""
-        state = {"count": 0, "limit": MAX_SENTENCES.get(mode, 2), "said": []}
+    def _speak_stream(self, chunks, cancel_id: int, mode: str = "chat", keep: list | None = None) -> str:
+        """边生成边按句子送去说，超过句数上限就截断。返回实际说出的文本。keep：一定放行的固定台词。"""
+        state = {"count": 0, "limit": MAX_SENTENCES.get(mode, 2), "said": [], "slack": 0 if mode == "nofound" else 2,
+                 "nofound": mode == "nofound", "dedupe": mode in ("chat", "guide", "look", "look_fight"),
+                 "keep": list(keep or [])}
         buf, full, emote, first = "", "", None, True
         in_think = False
         for c in chunks:
             if cancel_id != self._cancel:
+                log.debug("回答没说完就停了：被打断（%s）。已生成：%s", self._cancel_why, full[-40:])
                 return full
             t = c.text
             if not t:
@@ -415,8 +1202,8 @@ class Brain:
             stop = False
             while True:
                 m = SENT_END.search(buf)
-                if not m:
-                    break
+                if not m or (m.end() == len(buf) and buf[-1] in "…~～"):
+                    break   # “……”“~~”可能还没吐完：等下一段，免得单念一个“…”
                 sent, buf = buf[: m.end()], buf[m.end():]
                 if sent.strip():
                     if not self._say_limited(sent, emote, state):
@@ -427,6 +1214,8 @@ class Brain:
                 stop = not self._say_limited(buf, emote, state)
                 emote, buf = None, ""
             if stop:
+                log.debug("回答到句数上限（%s 模式，上限 %d 整句，已念 %d 整句 + 短句共 %d 句：%s），后面不念：%s", mode, state["limit"],
+                          state["count"], len(state["said"]), " / ".join(state["said"])[:60], buf[:40])
                 buf = ""
                 break
         if buf.strip() and cancel_id == self._cancel and state["count"] < state["limit"]:
@@ -434,8 +1223,26 @@ class Brain:
             if m:
                 emote, buf = EMOTE_TAGS[m.group(1)], buf[m.end():]
             self._say_limited(buf, emote, state)
+        if state.get("nofound") and len(state["said"]) <= state.get("kept", 0) and cancel_id == self._cancel:
+            self._say_limited(f"攻略本里没写这个，{self.persona.names['call']}去 B 站或攻略站搜搜看吧。", emote, state)
         self._last_spoke = time.time()
-        return "".join(state["said"]).strip()
+        said = "".join(state["said"]).strip()
+        if cancel_id == self._cancel and mode == "chat":   # 只认回答玩家闲聊时的设置标记
+            changes = self_tune.extract(full)[1]
+            if not changes and (self_tune.PROMISE_RE.search(said) or self_tune.USER_ASK_RE.search(self._last_user_text)):
+                changes = self._confirm_setting(said)   # 嘴上答应了却没打标记 / 玩家像是提了要求：让她再确认一次该调什么
+            group = lambda n: "频率" if n in ("话多少", "找话间隔") else n   # 这两项算一件事
+            if len({group(n) for n, _, _ in changes}) > 1 and not re.search(r"也|还有|顺便|另外|再把|同时|和", self._last_user_text):
+                # 一句话只调一件事（#41 复测：“好吵啊”她连语速也调慢了）。玩家明说了两件事才调两项
+                log.info("一句话调了好几项，只留第一件：%s", changes)
+                first = group(changes[0][0])
+                changes = [c for c in changes if group(c[0]) == first]
+            changes = self._fix_direction(changes)
+            changes = self._pair_interval(changes)
+            for name, value, minutes in changes:
+                self._apply_setting(name, value, minutes)
+        self._log_line(said)
+        return said
 
     def _screenshot(self, forced: bool) -> str | None:
         """需要的话截一张图。forced=按了“看一眼”键；否则只在玩家说“你看/这是什么”之类的话时截。"""
@@ -456,17 +1263,78 @@ class Brain:
             return None
         return img
 
-    def _reply(self, text: str, look: bool = False):
+    def ack_lines(self) -> dict:
+        custom = self.persona.get("acks", default={}) or {}
+        n = self.persona.names
+        return {k: [self._p(x).replace("{me}", n["me"]).replace("{call}", n["call"]) for x in (custom.get(k) or v)]
+                for k, v in ACKS.items()}
+
+    def _start_ack(self, kind: str, cancel_id: int):
+        """过一会儿还没开口就先应一声。返回的 token 交给 _say_limited 判断“已经开口了”。"""
+        token = object()
+        self._ack_token, self._answer_started = token, False
+        if not (self.cfg.get("banter", {}) or {}).get("acks", True):
+            return
+
+        def fire():
+            if self._ack_token is token and not self._answer_started and cancel_id == self._cancel:
+                self._answer_started = True
+                self.speaker.say(random.choice(self.ack_lines()[kind]), "neutral")
+
+        t = threading.Timer(ACK_DELAY.get(kind, 1.5), fire)
+        t.daemon = True
+        t.start()
+
+    def answering_user(self) -> bool:
+        """正在回答玩家，或者玩家的问题还在排队。"""
+        if getattr(self, "_answering", False):
+            return True
+        try:
+            return any(job[2][0] in ("user", "look") for job in list(self._jobs.queue))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _reply(self, text: str, look: bool = False, auto: bool = False, shot=None):
+        self._answering = not auto
+        try:
+            return self._reply_inner(text, look, auto, shot)
+        finally:
+            self._answering = False
+            self._ack_token = None
+
+    def _reply_inner(self, text: str, look: bool = False, auto: bool = False, shot=None):
         from .vision import LOOK_WORDS
 
         cancel_id = self._cancel
+        # 称呼规则（比如女王要叫“主人”）：先更新状态。第一次没叫：直接念写好的一句“你叫我什么？”，
+        # 不回答、不先应一声、不经过大模型（12-15 实机：deepseek-flash 收到提醒指示也照样回答问题）
+        rule = None if (look or auto) else self.address()   # “看一眼”和自动搭话都不算玩家开口说话
+        rule_note = rule.on_user(text) if rule else ""
+        if rule and rule.state == AddressRule.WARNED:
+            if self.ui:
+                self.ui.user_text(text)
+            self.history.append({"role": "user", "content": text})
+            self._say_plain(rule.warn_line())
+            return
+        if self.llm_on and not auto:
+            vc0 = self.cfg.get("vision", {}) or {}
+            seeing = look or (vc0.get("auto_on_words", True) and LOOK_WORDS.search(text))
+            self._start_ack("look" if seeing else ("guide" if GUIDE_WORDS.search(text) else "think"), cancel_id)
+        if not self.llm_on:
+            if self.ui:
+                self.ui.user_text(text)
+            self._say_plain(self._p(offline_lines.CHAT_REPLY[0].format(me=self.persona.names["me"])))
+            return
         if self.ui:
             self.ui.status("思考中…")
-            self.ui.user_text(text)
+            if not auto:
+                self.ui.user_text(text)
+        striking = bool(rule and rule.on_strike)   # 罢工时不查攻略
         msgs = [{"role": "system", "content": self._system()}, *self.history,
                 {"role": "user", "content": text}]
         vc = self.cfg.get("vision", {}) or {}
         img = None
+        fight_look = False
         if look or (vc.get("auto_on_words", True) and LOOK_WORDS.search(text)):
             if self.ui:
                 self.ui.status("看一眼…")
@@ -477,42 +1345,97 @@ class Brain:
                     self.ui.status("")
                 return
             if img:
-                msgs[0]["content"] = self._system(LOOK_EXTRA)
+                fight_look, brief = self._look_brief()
+                msgs[0]["content"] = self._system(brief)
                 msgs = self.llm.with_image(msgs, img, self.llm.provider)
         tools = TOOLS if self.llm.tools_supported else None
         mode = "chat"
         # 听起来像在问攻略：不指望模型自己去查（实测 4 个本地模型 24 次里 0 次主动调用），程序先查
-        if GUIDE_WORDS.search(text) and not img:
+        if WHERE_RE.search(text) and not img and not self._region_known() and not striking:
+            self._answer_started = True
+            self._say_plain(self._pick_fresh(WHERE_LINES, "where").format(me=self.persona.names["me"],
+                                                                          call=self.persona.names["call"]))
+            return
+        # 只因为提到 Boss 就当问攻略不行：“你先别说了，我打 Boss”是要她安静（#41 复测两次都被当成问攻略）
+        asks_quiet = self_tune.USER_ASK_RE.search(text) and not GUIDE_WORDS.search(re.sub(r"boss|首领", "", text, flags=re.I))
+        if GUIDE_WORDS.search(text) and not img and not asks_quiet and not striking:
             mode = "guide"
             tools = None
-            ref, confident = self._lookup_scored(text)
+            # 问的是哪个 Boss：问题里点名的，或者正在打的（“这关怎么过”）。资料里得真提到它才算查到，
+            # 不然小模型会把别的 Boss 的打法、通用机制套上去（实测编出“红点连击三下破防”）
+            names = self._bosses_in(text)
+            q = text
+            if not names:
+                cur = (self.link.state() or {}).get("boss") if self.link else None
+                if cur and re.search(r"这关|这个|它|怎么过|怎么打|打不过", text):
+                    names, q = {cur}, f"{cur} {text}"
+            region = self.map_cn(((self.link.state() if self.link else {}) or {}).get("map"))
+            if region and region not in q:
+                q = f"{region} {q}"   # 先找这片区域的攻略（02 悲泣溪谷、03 陆家村……按区域分的文件）
+            ref, confident = self._lookup_scored(q)
+            if confident and names and not any(n in ref for n in names):
+                log.info("查到的资料没提到 %s，按没查到处理", "、".join(names))
+                confident = False
             if ref and confident:
-                msgs[0]["content"] = self._system(GUIDE_EXTRA.format(ref=ref))
+                msgs[0]["content"] = self._system(GUIDE_EXTRA.format(ref=ref)
+                                                  + (WHERE_EXTRA.format(beaten=self._beaten_names()) if WHERE_RE.search(text) else ""))
             else:
                 # 查不到就不让模型说任何具体内容（实测会编出不存在的招式和宝箱位置）
                 msgs[0]["content"] = self._system(NO_GUIDE_EXTRA)
-                mode = "chat"
+                mode = "nofound"   # 只准说一句“没查到”：实测第二句就开始给泛泛的打法，前后矛盾
         answer = ""
         calls = []
 
         if img:
             tools = None
-            mode = "guide"   # 描述画面允许多说两句
+            mode = "look_fight" if fight_look else "look"   # 打架时只说一句，先说最要紧的
+        else:
+            # 这一句自己的截图，只当参考：说什么、调不调设置还按文字判断（问攻略、让她安静照常）
+            if shot and mode in ("chat", "guide"):
+                msgs[-1] = {**msgs[-1], "content": msgs[-1]["content"] + TALK_SHOT_NOTE}
+                msgs = self.llm.with_image(msgs, shot, self.llm.provider)
 
-        def gen():
-            for c in self.llm.stream(msgs, tools):
+        if mode == "chat":
+            msgs[0]["content"] += "\n" + self_tune.describe(self._tune_now())
+        if rule_note:
+            # 放在系统提示末尾小模型容易忽略（12-15 实机），玩家这句话前面再贴一遍
+            msgs[0]["content"] += "\n【这一句的特别要求，优先于上面的规则】" + rule_note
+            last = msgs[-1]
+            if isinstance(last.get("content"), str):
+                msgs[-1] = {**last, "content": f"[回答前必须遵守：{rule_note}]\n玩家说：{last['content']}"}
+            if striking:
+                tools = None   # 罢工时不去查攻略
+        self._last_user_text = text
+        msgs = self._trim_for_image(msgs)   # 也记下这次带没带图（_trimmed_img）
+
+        def gen(m=None):
+            for c in self.llm.stream(m or msgs, tools):
                 if c.tool_calls:
                     calls.extend(c.tool_calls)
                 yield c
 
-        answer = self._speak_stream(gen(), cancel_id, mode)
+        self._dup_skipped = 0
+        # 玩家自己把问题又问了一遍：答案一样很正常，不查重
+        prev_q = [re.sub(r"[^\w]", "", m["content"]) for m in self.history if m.get("role") == "user" and isinstance(m.get("content"), str)]
+        self._dedupe_on = re.sub(r"[^\w]", "", text) not in prev_q
+        answer = self._speak_stream(gen(), cancel_id, mode, keep=rule.keep_lines if rule else None)
+        if not answer and self._dup_skipped and cancel_id == self._cancel:
+            # 整段都是照抄以前的回答（12-12 实测：同一句“这破天赋图本喵才懒得看”说了三次）：提醒她一次重新说
+            log.info("回答和之前说过的重复，让她重新说一次")
+            retry = msgs[:-1] + [{**msgs[-1], "content": (msgs[-1]["content"] if isinstance(msgs[-1]["content"], str) else text)
+                                  + "\n（别重复你前面说过的话，针对这句新问题回答。）"}]
+            self._dedupe_on = False   # 重说的这次不再拦：宁可像，也别不吭声
+            answer = self._speak_stream(gen(retry), cancel_id, mode, keep=rule.keep_lines if rule else None)
+        if img and answer:
+            self._learn_map(answer)
         if calls and cancel_id == self._cancel:
             results = []
             for c in calls:
                 args = c.get("arguments") or {}
                 if c["name"] == "search_guide":
                     q = str(args.get("query") or text)
-                    if not answer:
+                    if not answer and not getattr(self, "_answer_started", False):   # 已经应过一声就别再应（12-12：每问都先说两句垫话）
+                        self._answer_started = True
                         self.speaker.say("等我翻翻攻略本！", "excited")
                     results.append(f"[攻略查询：{q}]\n" + (self._lookup(q) or "没查到相关资料。"))
                 elif c["name"] == "remember":
@@ -533,6 +1456,137 @@ class Brain:
             self.ui.status("")
         self.history.append({"role": "user", "content": text})
         self.history.append({"role": "assistant", "content": answer})
+        if getattr(self, "_trimmed_img", False) and answer:
+            # 看着截图说的话：下次带新截图时不给她看，免得把旧画面当成眼前的（站长 12-12：只用当次截图）
+            self.__dict__.setdefault("_img_answers", []).append(answer)
+            self._img_answers = self._img_answers[-20:]
+
+    def _pick_fresh(self, lines, key: str) -> str:
+        """从几句里挑一句，不和上一次一样（回放：问路 5 次回答一字不差，听着机械）。"""
+        last = self.__dict__.setdefault("_last_pick", {})
+        choices = [x for x in lines if x != last.get(key)] or list(lines)
+        last[key] = random.choice(choices)
+        return last[key]
+
+    # ------------------------------------------------------------ 地图中文名（#34）
+    REGIONS = ("悲泣溪谷", "血色森林", "陆家村", "庞镇", "梅谷湖")
+
+    def map_cn(self, code) -> str:
+        """内部地图代号 → 中文区域名：角色自己的 [map_names] > 自动记住的 > guides/maps.toml。"""
+        if not code:
+            return ""
+        own = (self.persona.get("map_names", default={}) or {}).get(code)
+        if own:
+            return own
+        learned = (self.memory.data.get("map_names") or {}).get(code)
+        if learned:
+            return learned
+        if not hasattr(self, "_maps_file"):
+            self._maps_file = {}
+            try:
+                from .config import APP_DIR, load_toml
+                f = APP_DIR / "guides" / "maps.toml"
+                if f.exists():
+                    self._maps_file = load_toml(f)
+            except Exception as e:  # noqa: BLE001
+                log.debug("读地图名表失败：%s", e)
+        return self._maps_file.get(code, "")
+
+    def _learn_map(self, said: str):
+        """看一眼时她从游戏地图上读出了区域名：当前地图还没对上中文名的话，记住它。
+        只在恰好提到一个已知区域、而且说的是“地图上 / 现在在”时才记，免得把聊天里随口提的地名当真。"""
+        s = (self.link.state() if self.link else {}) or {}
+        code = s.get("map")
+        if not code or self.map_cn(code):
+            return
+        hits = {r for r in self.REGIONS if r in said}
+        if len(hits) == 1 and re.search(r"地图|现在(?:是)?在|这里是|这儿是|位于|所在", said):
+            name = hits.pop()
+            self.memory.data.setdefault("map_names", {})[code] = name
+            self.memory.save()
+            log.info("从地图上认出了区域：%s = %s（记住了）", code, name)
+
+    def _beaten_names(self) -> str:
+        mem = self.memory.data
+        names = list((mem.get("bosses") or {}).keys())
+        names += [k for k, r in (mem.get("boss_log") or {}).items() if r.get("beaten_at")]
+        names += self.session.get("beaten", [])
+        return "、".join(dict.fromkeys(n for n in names if n and n != "?")) or "档案里还没有"
+
+    def _region_known(self) -> bool:
+        s = (self.link.state() if self.link else {}) or {}
+        return bool(self.map_cn(s.get("map")))
+
+    def _look_brief(self) -> tuple[bool, str]:
+        """看一眼时给模型的说明：先说什么、游戏现在的状态、正在打的 Boss 的攻略。返回 (是否在打架, 说明)。"""
+        s = (self.link.state() if self.link else {}) or {}
+        boss = s.get("boss") or ""
+        fighting = bool(boss or s.get("combat"))
+        limit = ("\n正在打架：只说一句，三十字以内，先说最要紧的。" if fighting
+                 else "\n没在打架：最多两句。")
+        bits = [LOOK_ORDER.format(limit=limit)]
+        state = []
+        cn = self.map_cn(s.get("map"))
+        if cn:
+            state.append(f"所在区域：{cn}")
+        if boss:
+            bh = ""
+            if s.get("bossHp") is not None and s.get("bossHpMax"):
+                bh = f"，Boss 血量{_hp_words(s['bossHp'] / max(1, s['bossHpMax']))}"
+            state.append(f"正在打 Boss：{boss}{bh}")
+        elif s.get("combat"):
+            state.append("正在和小怪打")
+        if s.get("hp") is not None and s.get("hpMax"):
+            state.append(f"玩家血量{_hp_words(s['hp'] / max(1, s['hpMax']))}")
+        state.append(f"这次死了 {s.get('deaths', 0)} 次")
+        bits.append("【游戏状态】" + "；".join(state) + "。")
+        if boss:
+            ref, ok = self._lookup_scored(f"{boss} 打法")
+            if ref and ok and boss in ref:
+                bits.append("【攻略，只能用这里写的招式】\n" + ref[:900])
+        return fighting, "\n".join(bits)
+
+    def auto_look(self, why: str):
+        """Boss 出场、Boss 掉到半血时自动看一眼说一句预判（设置里打开才会用，看图要占显卡几秒）。"""
+        vc = (getattr(self, "cfg", None) or {}).get("vision", {}) or {}
+        if not (vc.get("auto_boss", False) and vc.get("enabled", True) and self.llm_on and self.banter_on):
+            return False
+        if self.in_cutscene():
+            return False
+        self._push(1, ("autolook", why))
+        return True
+
+    def _check_boss_half(self):
+        s = (self.link.state() if self.link else {}) or {}
+        boss = s.get("boss")
+        if not boss or not s.get("bossHpMax") or s.get("bossHp") is None:
+            return
+        seen = self.__dict__.setdefault("_half_seen", set())
+        if s["bossHp"] / max(1, s["bossHpMax"]) <= 0.5 and boss not in seen:
+            seen.add(boss)
+            self.auto_look(f"{boss}掉到半血了，看看画面，预判它接下来会干什么、该怎么应对。")
+
+    def _known_name(self, name: str) -> bool:
+        """这个名字在 Boss 档案、正在打的 Boss、攻略库里出现过吗。"""
+        mem = self.memory.data
+        known = set((mem.get("bosses") or {}).keys()) | set((mem.get("boss_log") or {}).keys())
+        cur = (self.link.state() or {}).get("boss") if self.link else None
+        if cur:
+            known.add(cur)
+        if any(name in k or k in name for k in known if k):
+            return True
+        if not hasattr(self, "_guide_text"):
+            gd = Path(__file__).resolve().parents[1] / "guides"
+            self._guide_text = "".join(p.read_text(encoding="utf-8", errors="ignore") for p in gd.glob("*.md")) if gd.is_dir() else ""
+        return name in self._guide_text
+
+    def _bosses_in(self, text: str) -> set[str]:
+        mem = self.memory.data
+        known = set((mem.get("bosses") or {}).keys()) | set((mem.get("boss_log") or {}).keys())
+        cur = (self.link.state() or {}).get("boss") if self.link else None
+        if cur:
+            known.add(cur)
+        return {b for b in known if b and len(b) >= 2 and b in text}
 
     def _lookup(self, query: str) -> str:
         return self._lookup_scored(query)[0]
@@ -555,33 +1609,245 @@ class Brain:
     def _react(self, ev: dict):
         cancel_id = self._cancel
         kind = ev.get("type")
+        if self.in_cutscene():
+            log.debug("事件 %s 不说：排队时进了过场动画", kind)
+            return
+        if kind not in ("ambient", "idle_long"):
+            self._ambient_streak = 0
+        if kind in ("poke", "idle_long"):
+            ev = {**ev, **self._ambient_ctx(time.time())}
+        if kind == "session_end":
+            self._ended = True
+        elif kind == "session_start":
+            self._ended = False
+        if kind == "story_done":
+            self._react_story(ev, cancel_id)
+            return
         prompts = self.persona.get("events", default={}) or {}
-        tmpl = prompts.get(kind)
+        tmpl = self._p(prompts.get(kind) or DEFAULT_EVENTS.get(kind, ""))
+        greet = self.greeting_text() if kind == "session_start" else ""
+        mode = (self.persona.get("greeting", "mode", default="ai") or "ai")
+        if greet and (mode == "fixed" or not tmpl or not self.llm_on):
+            self._say_plain(greet)
+            return
+        if not self.llm_on:
+            self._say_offline(kind, ev)
+            return
         if not tmpl:
             return
+        cn = ""
+        if kind == "map_changed":
+            cn = self.map_cn(ev.get("map"))
+            if cn:
+                ev = {**ev, "map": cn}
+            else:  # 不知道中文名：别念 PBZ_Xigu_WP 这种代号，也别编地名
+                tmpl = f"{self.persona.names['call']}来到了新地方。不知道这里叫什么：不要说地图代号，也不要编地名。"
         try:
             desc = tmpl.format(**{k: ("" if v is None else ("是" if v is True else "否" if v is False else v)) for k, v in ev.items()},
                                total_deaths=self.memory.data.get("total_deaths", 0))
         except (KeyError, IndexError, ValueError):
             desc = tmpl
         if kind == "player_died" and ev.get("boss") and ev.get("bossHpRatio") is not None:
-            desc += f"（死在 Boss {ev['boss']} 手里，Boss 还剩 {100 * ev['bossHpRatio']:.0f}% 血）"
+            rr = ev["bossHpRatio"]   # 不给比例数字：实测 0.08 被说成“连打八层血”
+            left = ("只剩一丝血，差一点点就赢了" if rr < 0.15 else "还剩不到一半血" if rr < 0.5 else "还剩一大半血")
+            desc += f"（死在 Boss {ev['boss']} 手里，Boss {left}）"
         if kind == "player_died" and ev.get("cause") == "fall":
             desc += "（是从高处摔死的，不是被打死的）"
         desc += self.boss_note(kind, ev)
+        if kind == "session_start" and ev.get("days_away", -1) >= 2:
+            desc += f"（距离{self.persona.names['call']}上次来玩已经 {ev['days_away']} 天了，可以抱怨一下他这么久不来）"
+        elif kind == "session_start" and ev.get("days_away", -1) < 0:
+            desc += "（这是你们第一次见面，先简单介绍一下自己）"
+        if kind == "long_session" and ev.get("minutes"):
+            desc += f"（也就是大约{_duration(ev['minutes'])}）"
+        facts = event_facts(kind, ev)
+        if facts:
+            desc += facts
+        if "_hp" in ev:  # 找话题 / 快捷键 / 发呆：把现在的状态说死，别编“残血”“Boss 快没血”
+            st = "血量未知" if ev["_hp"] is None else f"血量 {round(ev['_hp'] * 100)}%" + (
+                "（满血）" if ev["_hp"] >= 0.95 else "（残血）" if ev["_hp"] < 0.3 else "")
+            desc += (f"（他现在的状态：{st}；" + (f"正在打 Boss {ev['_boss']}" if ev["_boss"] else "现在没有 Boss")
+                     + f"；这局才玩了 {_duration(ev['_minutes']) if ev['_minutes'] else '不到一分钟'}，死了 {ev['_deaths']} 次）")
+        if kind in ("ambient", "poke") and "_recent" in ev:
+            desc += f"（最近五分钟发生的事：{ev['_recent']}。只能说这些和【游戏实时状态】里有的，不准编以前或刚才的经历"
+            if ev.get("_calm"):
+                desc += "；最近三分钟没打过架，别说“刚才打得…”"
+            if ev.get("_themes"):
+                desc += "；这些刚聊过，别再提：" + "、".join(ev["_themes"])
+            desc += "）"
+        if greet:
+            desc += f"（参考开场白，可以照着这个味道改说法：{greet}）"
         extra = ""
         rec = ev.get("_rec") or {}
-        if (kind == "player_died" and self.auto_tips and ev.get("boss")
+        strike = self.on_strike()
+        # 备好的台词：零延迟，打架时一闪而过的事最需要
+        key = pool_key(kind, ev)
+        if kind == "map_changed" and cn:
+            key = None  # 知道中文地名：现想一句带地名的
+        if strike:
+            key = None  # 罢工中：备好的台词是正常语气，不用；现想一句阴阳怪气的
+        if key and not greet and not (rec.get("deaths") in AUTO_TIP_DEATHS):
+            line = self._take_pool(key)
+            if line:
+                self._speak_stream(iter([Chunk(line)]), cancel_id, "event")
+                self._remember_line(line)
+                return
+            if kind in INSTANT_KINDS:
+                # 台词池还没备好：换地图、复活这种马上就该开口的，先念写好的（回放里现想要 10 秒）
+                self._say_offline(kind, ev)
+                return
+        strike_note = ("\n【你在罢工，优先于上面的规则】" + self.address().event_note() + "\n") if strike else ""
+        if not strike and (kind == "player_died" and self.auto_tips and ev.get("boss")
                 and rec.get("deaths") in AUTO_TIP_DEATHS and not rec.get("beaten_at")):
             ref, ok = self._lookup_scored(f"{ev['boss']} 打法 技巧")
             if ok:
                 extra = ("【攻略资料，只能用这里的内容】\n" + ref[:1200] +
-                         "\n大侠在这个 Boss 手里死了好几次了：先用一句话安慰或调侃，再从资料里挑一个最关键的技巧告诉他。不准编资料里没有的。\n")
-        msgs = [{"role": "system", "content": self._system(extra)},
+                         f"\n{self.persona.names['call']}在这个 Boss 手里死了好几次了：先用一句话安慰或调侃，再从资料里挑一个最关键的技巧告诉他。不准编资料里没有的。\n")
+        msgs = [{"role": "system", "content": self._system(extra + strike_note)},
                 *list(self.history)[-4:],
-                {"role": "user", "content": f"[游戏事件，不是玩家说的话] {desc}\n" +
-                 ("用你的风格说两三句（八十字以内）。" if extra else "用你的风格说一句（二十五字以内）。")}]
-        answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=260 if extra else 120), cancel_id,
-                                    "guide" if extra else "event")
+                {"role": "user", "content": (f"[你在罢工，必须遵守：{self.address().event_note()}]\n" if strike else "") +
+                 f"[游戏事件，不是玩家说的话] {desc}\n" +
+                 ("用你的风格说两三句（八十字以内）。" if extra else "用你的风格说一句（二十五字以内）。") +
+                 self._style_rules()}]
+        if ev.get("_img"):
+            msgs = self.llm.with_image(msgs, ev["_img"], self.llm.provider)
+        try:
+            if extra:
+                answer = self._speak_stream(self.llm.stream(msgs, None, max_tokens=260), cancel_id, "guide")
+            else:
+                ok = allowed_numbers({k: v for k, v in ev.items() if k not in ("bossHpRatio", "_img")}, rec, self.memory.data.get("total_deaths", 0), self.session.get("deaths", 0),
+                                     numbers_in(desc), desc)
+                mood_ev = ev if "_deaths" in ev else {**ev, "_deaths": self.session.get("deaths", 0)}
+                line = self._gen_line(msgs, ok, mood=(kind, mood_ev))
+                if cancel_id != self._cancel:
+                    return
+                if not line and not greet:
+                    # 两次都没过质检：不沉默，念一句写好的（实玩反馈“站着不动她一句话都没有”）
+                    self._say_offline(kind, ev)
+                    return
+                answer = self._speak_stream(iter([Chunk(line)]), cancel_id, "event") if line else ""
+        except Exception as e:  # noqa: BLE001
+            if not greet:
+                log.warning("大模型没响应（%s），改念写好的台词", e)
+                self._say_offline(kind, ev)
+                return
+            log.warning("大模型没响应，开场白改念固定那句")
+            answer = None
+        if greet and not answer:
+            self._say_plain(greet)
+            return
+        if kind == "session_end":
+            self.last_recap = STRAY_TAG_RE.sub("", TAG_RE.sub("", answer or "")).strip()
+            if self.on_recap:
+                try:
+                    self.on_recap(self.last_recap)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("画战报图失败：%s", e)
         if answer:
             self.history.append({"role": "assistant", "content": answer})
+            self._remember_line(answer)
+
+    # ------------------------------------------------------------ 台词质检和备用台词
+    def _style_rules(self) -> str:
+        """不要老用同一个开头：口头禅和最近几句的开头都列出来。"""
+        heads = []
+        cp = (self.persona.get("catchphrase", default="") or "").strip()
+        if cp:
+            heads.append(cp[:6])
+        # 人设里写的口头禅（“口头禅偶尔用：“A”“B””）：实测事件台词一半都拿它开头，事件里干脆不让开头用
+        for ln in (self.persona.system_prompt or "").splitlines():
+            if "口头禅" in ln:
+                heads += [q[:6] for q in re.findall(r"[“\"]([^”\"]{2,12})[”\"]", self._p(ln)) if q[:6] not in heads]
+        for r in list(self.recent)[-4:]:
+            c = _bare(r)[:4]
+            if len(c) >= 2 and c not in heads:
+                heads.append(c)
+        # 回放第 4 轮：“大和尚站桩发呆”——称呼跑偏了
+        call = f"称呼他只用“{self.persona.names['call']}”或“你”。"
+        return (("开头不要用：" + "、".join(f"“{h}”" for h in heads) + "。") if heads else "") + call
+
+    def _remember_line(self, text: str):
+        t = _bare(text)
+        if t:
+            self.recent.append(t)
+            for th in themes_of(t):
+                self._theme_used[th] = time.time()
+
+    def _gen_line(self, msgs: list[dict], ok: set[int], tries: int = 2, exact_only: bool = False,
+                  extra_recent: list[str] | None = None, mood: tuple | None = None) -> str:
+        """先整句想好，过了质检再说：乱报数字、和最近说过的撞车就重来一次，还不行就不说。"""
+        for i in range(tries):
+            text = "".join(c.text for c in self.llm.stream(msgs, None, max_tokens=120, temperature=EVENT_TEMPERATURE))
+            text = THINK_RE.sub("", text).strip()
+            if not text:
+                return ""
+            plain = _bare(text)
+            bad = bad_numbers(plain, ok)
+            recent = list(self.recent) + list(extra_recent or [])
+            why = f"说了资料里没有的数字 {bad[0]}" if bad else (wrong_mood(*mood, plain) if mood else "") or is_repeat(plain, recent)
+            if not why and _too_short(plain):
+                why = "太短了，像没说完"   # 实机 12-15：站着不动时她只说了“挑战”两个字
+            if why.startswith("开头") and exact_only:
+                why = ""
+            if not why:
+                return text
+            log.info("台词没过质检（%s）：%s", why, text)
+            msgs = msgs + [{"role": "assistant", "content": text},
+                           {"role": "user", "content": f"这句不行：{why}。换个说法重说一句，不要带数字。"}]
+        return ""
+
+    def _say_offline(self, kind: str, ev: dict):
+        """省显卡模式 / 大模型没响应：念写好的台词（人设里的 [offline_lines] 优先）。"""
+        line = offline_lines.pick(kind, ev, self.persona.names, recent=list(self.recent),
+                                  persona_lines=self.persona.get("offline_lines", default={}) or {},
+                                  duration=_duration(ev["minutes"]) if ev.get("minutes") else "")
+        if not line:
+            return
+        line = self._p(line)
+        self._say_plain(line)
+        self._remember_line(line)
+        if kind == "session_end":
+            self.last_recap = _bare(line)
+            if self.on_recap:
+                try:
+                    self.on_recap(self.last_recap)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("画战报图失败：%s", e)
+
+    def _take_pool(self, key: str) -> str:
+        lines = self.pool.get(key) or []
+        while lines:
+            line = lines.pop(0)
+            if not is_repeat(_bare(line), list(self.recent)):
+                return line
+        return ""
+
+    def _fill_pool(self):
+        """空闲时（没事件、没在说话）先替打架时一闪而过的事备好台词，到时候零延迟。"""
+        now = time.time()
+        if not (self.line_pool and self.banter_on and self.llm_on) or self.speaker.busy or now - self._last_spoke < 5:
+            return
+        if now < self._pool_next:
+            return
+        s = self.link.state() if self.link else {}
+        if not s or not s.get("inGame") or s.get("combat") or s.get("boss"):
+            return  # 打架时不备：显卡留给游戏
+        need = [k for k in POOL_DESC if k.split(":")[0] not in self.off and len(self.pool.get(k, [])) < POOL_SIZE
+                and now >= self._pool_fail.get(k, 0)]
+        if not need:
+            return
+        key = min(need, key=lambda k: len(self.pool.get(k, [])))
+        n = self.persona.names
+        desc = POOL_DESC[key].format(call=n["call"])
+        msgs = [{"role": "system", "content": self._system()},
+                {"role": "user", "content": f"[游戏事件，不是玩家说的话] {desc}\n用你的风格说一句（二十五字以内），"
+                                            f"不要带任何数字，也不要提 Boss 名字和地名。" + self._style_rules()}]
+        # 实测：打游戏时一直在备台词，3 分钟 30 次，大半因为开头撞了被扔掉。现在：每 20 秒最多备一句；
+        # 开头撞了不算失败（念之前还会再查一次）；一格失败了 5 分钟内不再试
+        self._pool_next = now + 20
+        line = self._gen_line(msgs, {0, 1}, tries=1, exact_only=True,
+                              extra_recent=[_bare(x) for x in self.pool.get(key, [])], mood=(key.split(":")[0], {}))
+        if line:
+            self.pool.setdefault(key, []).append(line)
+        else:
+            self._pool_fail[key] = now + 300

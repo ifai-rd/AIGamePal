@@ -19,18 +19,46 @@ return {
     IdleOrbitPeriod = 9.0,
     IdleStyle = "perch",        -- perch（站久了落到你肩上歇着）/ orbit（一直绕着你飞）
     PerchDelay = 7,             -- 站多久落肩（秒）
+    -- 落地走路（只对导入的高清模型）：你在地上走或站着时，它落到你身边地上跟着走；一跑、一跳、一打架就起飞
+    GroundWalk = false,         -- 12-14 实机：站在地形（草地）上时还看不见，先默认关（打开时日志有“落地走路检查”）
+    GroundAhead = 180,          -- 站在你前方多远（按镜头朝向算，厘米；12-14 实机：放身后会出画面）
+    GroundSide = 80,            -- 偏右多远（跟随模式是左肩时偏左）
+    GroundTurnRate = 1.2,       -- 镜头转了以后，她换位置跟上的快慢
+    GroundMaxSpeed = 420,       -- 你移动快过这个（厘米/秒，大约是跑起来）它就飞
+    GroundLandStep = 50,        -- 它脚下的地面和你脚底高差小于这个才落地
+    GroundMaxStep = 90,         -- 已经在地上时，高差超过这个才起飞（两个数分开，台阶上不会一会落一会飞）
+    GroundCatchUp = 450,        -- 离你太远就先飞过来再落地
+    -- GroundFootOffset = 21,   -- 模型中心到脚底的距离（厘米）。默认按模型真实的最低点自动算；脚陷进地里就填大一点，悬空填小一点
+    GroundStride = 22,          -- 步长（厘米，越小迈得越碎）
+    GroundBounce = 2.5,         -- 走路一颠一颠的高度
+    GroundWaddle = 6,           -- 走路左右晃的角度
+    GroundTrace = true,         -- 用射线找精灵脚下的地面（台阶、坡）；关掉就按你的脚底高度
+    GroundTraceEvery = 0.2,     -- 多久找一次地面（秒）
     PerchSide = 24,             -- 落肩点离角色中心的横向距离
     PerchHeight = 62,           -- 落肩点相对角色中心的高度
     PerchBack = 4,              -- 落肩点往身后退多少
     PerchWingFold = -20,        -- 落肩时翅膀收拢的角度
     -- 战斗时不挡视线：飞到右上方、往远离镜头的方向躲、缩小、灯光调暗
-    CombatBehavior = "dodge",   -- dodge（躲到一边）/ hide（隐身，战斗结束几秒后回来）
+    CombatBehavior = "hide",    -- hide（默认：一开打就飞走藏好，打完几秒飞回来）/ dodge（躲到一边，还在画面里）
+    CombatReturnDelay = 3,      -- 脱战后再等几秒才飞回来（打一下停一下时不来回飞）
     CombatExtraHeight = 55,     -- 战斗时额外飞高多少
     CombatForward = 60,         -- 战斗时往远离镜头的方向挪多少
     CombatSideScale = 1.3,      -- 战斗时横向距离放大倍数
-    CombatScale = 0.75,         -- 战斗时缩小到多少
+    RunScale = 0.88,            -- 跑起来时缩到多少（慢慢变）
+    DashScale = 0.8,            -- 冲刺时缩到多少
+    PerchFlutter = 8,           -- 落在肩上时翅膀轻扇的幅度（度），0 = 完全不动
+    PerchFlutterHz = 0.7,       -- 落在肩上时轻扇的频率
+    CombatScale = 1.0,          -- 战斗时缩小到多少（实玩：一打一停就忽大忽小，默认不缩）
     CombatLight = 0.35,         -- 战斗时灯光亮度比例
     CombatHoldSeconds = 4,      -- 最后一次攻击/挨打后多久算脱战
+    BossBehavior = "hide",      -- 打 Boss 时：hide（藏起来，只留桌面右下角的小圆头像说话）/ follow（照常跟着）
+    BossBarClasses = { "WB_BossHPBar_C" },  -- 游戏里 Boss 血条控件的类名（认 Boss 用），可以填好几个
+    BossBarActorFields = { "Character", "OwnerCharacter", "BossCharacter", "TargetCharacter", "Enemy", "Boss" }, -- 血条上指向 Boss 的字段
+    BossDiag = true,            -- 开打却没认出 Boss 时，把屏幕上像血条的控件类名写进日志（最多每分钟一次），方便照着改上面两项
+    LeaveSeconds = 0.9,         -- 打架 / 打 Boss 要藏起来时，先飞走多久（秒），0 = 直接消失
+    ArriveSeconds = 0.7,        -- 打完飞回来用多久（秒），0 = 直接出现
+    LeaveRise = 220,            -- 飞走时往上飞多高
+    LeaveSide = 140,            -- 飞走时往肩膀那一侧飞多远
     CombatKeys = { "LEFT_MOUSE_BUTTON", "RIGHT_MOUSE_BUTTON" }, -- 按这些键就算进入战斗
     -- 任何时候：精灵离画面正中心太近（夹角小于这个度数）就往旁边让；离镜头太近就先隐身
     AvoidCenterDeg = 14,
@@ -38,6 +66,29 @@ return {
     HideInCombat = false,       -- 旧配置兼容：true 等同 CombatBehavior = "hide"
     HideWhenPaused = true,
     HideInCutscene = true,
+    InputLockCutsceneSeconds = 1.5, -- 视角和移动都被游戏锁住超过这么久，也当作过场动画（有的 CG 不开电影模式）
+    -- 游戏人物说话时让她闭嘴（不是过场动画的对话也算）。见 dialogue.lua
+    DialogueSilence = true,
+    DialogueHoldSeconds = 4,    -- 最后一句对话语音开始后多少秒内都算“有人在说话”
+    HideWhenNpcTalk = true,     -- 人物说话时精灵飞开（不挡画面），说完再飞回来
+    NpcTalkReturnDelay = 6,     -- 最后一句对话后再等几秒才飞回来（对话中间的停顿不来回飞）
+    DialogueHooks = {
+        "/Script/Engine.GameplayStatics:PlayDialogue2D",
+        "/Script/Engine.GameplayStatics:PlayDialogueAtLocation",
+        "/Script/Engine.GameplayStatics:SpawnDialogue2D",
+        "/Script/Engine.GameplayStatics:SpawnDialogueAtLocation",
+        "/Script/Engine.GameplayStatics:SpawnDialogueAttached",
+    },
+    -- Wwise 播声音的函数。默认关：#48 打 Boss 时游戏崩溃（UE4SS 里读 0x18），嫌疑最大的就是挂了这个——
+    -- 打架时每秒几十上百个音效都要进 Lua。要试的话改成 true，先在不打架的地方试，确认不崩再说
+    DialogueAkEnabled = false,
+    DialogueAkHooks = {
+        "/Script/AkAudio.AkGameplayStatics:PostEvent",
+        "/Script/AkAudio.AkComponent:PostAkEvent",
+    },
+    DialogueAkPatterns = { "^vo_", "_vo_", "^vo%-", "vox", "dialog", "conversation", "subtitle", "^dlg", "_dlg" },
+    DialogueAkExclude = { "attack", "hit", "pain", "grunt", "effort", "breath", "death", "jump", "dodge", "footstep" },
+    DialogueDebug = false,      -- 把见到的声音事件名写进日志（最多 200 个），方便在游戏电脑上调上面的关键词（只在 DialogueAkEnabled 时有用）
 
     ---------------------------------------------------------------- 动画
     BobHz = 0.55, BobAmplitude = 7,
@@ -55,6 +106,12 @@ return {
     MaxWingStepDeg = 30,        -- 翅膀一帧最多转多少度，超过会自动扇慢一点（防“抽帧感”）
     FlapAngle = 38,             -- 兼容旧配置：hover 的摆动角度
     TurnRate = 5.0, MaxLean = 18,
+    MaxTurnSpeed = 300,         -- 转身最快每秒多少度
+    -- 平时的朝向："follow"＝和角色看同一个方向（朝镜头侧过来一点），偶尔看一眼角色或镜头；"camera"＝一直面朝镜头（旧行为）
+    IdleFace = "follow",
+    IdleTurnToCamera = 50,      -- 平时最多朝镜头侧过来多少度（0＝完全背对镜头，90＝侧脸）
+    GlanceEvery = 9,            -- 大约每隔几秒“看一眼”
+    GlanceCameraChance = 0.2,   -- 看一眼时，看镜头的概率（其余是看角色）
     Scale = 1.0,                -- 整体缩放
 
     ---------------------------------------------------------------- 外观
@@ -62,10 +119,63 @@ return {
     -- 想换成游戏里现成的模型（或你自己打包的模型），把 BodyMeshOverride 填成 StaticMesh 路径，
     -- 例如 "/Game/xxx/SM_Something.SM_Something"；留空使用默认拼装外观。
     BodyMeshOverride = "",
-    -- 形象：ayin（阿萤，默认）/ crane（纸鹤）/ lantern（灯笼妖）/ sword（小剑灵）/ sparrow（团雀）
+    -- 形象：ayin（阿萤，默认）/ crane（纸鹤）/ lantern（灯笼妖）/ sword（小剑灵）/ sparrow（团雀）/ cat（小橘）
     -- 或者设置页“形象 → 导入 3D 模型”生成的名字。形象文件在 Scripts/skins 和 runtime/skins 里
     Skin = "ayin",
     BodyOverrideScale = 1.0,
+    -- 高清模型：设置页导入的 3D 模型会同时存一份高清版（原模型的三角形 + 贴图）。
+    -- true＝游戏里能画就用高清版，画不了自动退回小方块；false＝一直用小方块。
+    -- 虚幻打包的宠物（tools/ue/ 打的 pak 放进 Paks\~mods 后填）。填了就优先用它：自己的受光照材质 + 骨骼动作
+    -- 也可以在 runtime/settings.txt 里写一行 "PetAsset<Tab>BigFatFish"（只写打包时的名字，动作自动找），改了立即重新生成
+    PetAsset = "",              -- 例："BigFatFish" 或 "/Game/AIGamePal/BigFatFish/SK_BigFatFish.SK_BigFatFish"
+    PetAnims = {},              -- 例：{ idle = "/Game/AIGamePal/BigFatFish/A_Idle.A_Idle", walk = "...", fly = "...", wave = "..." }
+                                -- 能用的名字：idle walk fly flyfast hover perch talk，小动作 stretch look spin hop wag wave scratch doze
+    PetScale = 1.0,
+    PetYaw = 0,                 -- 模型正面和游戏前方差几度（12-14 实机：tools/ue_pet 做的模型 0 就是正对前方）；settings.txt 里也能改
+    PetFootOffset = 20,         -- 模型原点在脚底：从精灵中心往下挪多少厘米（大约是模型高度的一半）
+    PetCastShadow = true,
+    PetMaterial = "auto",       -- auto：包里带了 MI_<名字>（替身母材质打包）就用它，不然运行时借角色材质；keep / char / skin / 包里材质名
+    PetCharMaterialSkip = 0,    -- 角色材质候选跳过前几个（第一个不好看时试下一个）
+    PetCharMaterialMatch = "",  -- 只借名字里带这几个字的材质（比如 "face"、"skin"），写了就不管默认的跳过表
+    PetCharSource = "world",    -- world：主角和场景里别的角色身上都找（默认）；player：只找主角
+    PetCharVector = "",         -- 改借来材质的颜色参数，例："SkinTint=1,1,1,1"
+    PetCharScalar = "",         -- 改借来材质的数值参数，例："ColorTiling=1; NormalTiling=1"（衣服材质会把贴图平铺几十倍）
+    PetCharTexture = "auto",    -- auto（默认）：先用包里的虚拟贴图版 T_<名字>_VT，再普通版，最后 png；pak：只用包里普通版；raw / lit：png；也可写皮肤文件夹里的 png 名
+    PetCharFill = "",           -- 把借来材质的其它贴图换成纯色，去掉主角衣服的布纹，例："Mix=1,0.5,0,1; MaskTex=0,0,0,0"
+    PetAnimMode = "bones",      -- bones：Lua 每帧转骨头（默认）；anim：放包里的动作资源（12-14 实机会崩，别用）
+    PetAnimate = true,          -- false：只摆模型不放动作（排查用）。这两个也能在 settings.txt 里改
+    HDModel = true,
+    HDDoubleSided = true,       -- 正反两面都画（防止模型朝向约定不同时看起来是空的）
+    HDAnimate = true,           -- 高清模型整体动：呼吸、上下浮动、左右摇摆，说话时一缩一缩（它没有能单独扇的翅膀）
+    HDBreath = 0.03,            -- 呼吸缩放 ±3%
+    HDBob = 4,                  -- 上下浮动 ±4cm
+    HDSwayDeg = 8,              -- 左右摇摆 ±8 度（飞得快时再大一点）
+    HDParts = true,             -- 拆块动：模型在 Blender 里拆成头、手、翅膀、裙摆、尾巴等几块并命名的，每块单独摆动
+    HDMaxParts = 6,             -- 最多几块单独动（多了每帧引擎调用变多；部件多时隔一帧动一半）
+    HDPartAmp = 1.0,            -- 部件摆动幅度倍数
+    HDIdleActs = true,          -- 待机小动作：平静时每隔一阵做一个（伸懒腰、东张西望、转圈、蹦一下、甩尾巴、挥手、挠头、打瞌睡）
+    HDActMin = 9,               -- 两个小动作之间最少隔几秒
+    HDActMax = 20,              -- 最多隔几秒
+    -- HDActs = { "look", "hop" },  -- 只想要其中几个就取消注释，填动作代号
+    HDWingFlap = 0.9,           -- 翅膀部件跟着扇翅角度扇多少
+    HDRoughness = 0.85,         -- 受光照材质的粗糙度（越大越哑光、越不发白）
+    HDSpecular = 0.2,
+    HDTextureSRGB = true,       -- 贴图按 sRGB 颜色读（颜色发白时就是这个不对）；"keep"＝不改游戏读进来的设置
+    HDLightScale = 0.15,        -- 用高清模型时，精灵自带的点光调到多少（太亮会把模型照白；0＝不要自带光）
+    HDLightColor = { R = 255, G = 250, B = 240 },   -- 用高清模型时自带点光的颜色（白光，不把模型染橙）
+    HDPreferLit = true,         -- 优先用受光照的材质（有明暗，不发白）；找不到才用不受光照的
+    HDScanGameMaterials = true, -- 在游戏自己已加载的材质里找一个能贴底色贴图的受光照材质
+    HDMaterial = "unlit",       -- 贴图用的材质：unlit＝不受光照（默认；明暗导入时已烘进贴图，颜色最稳）；
+                                -- auto＝在游戏的材质实例里找受光照、真用底色贴图的（12-14 实机：只找到 HLOD 材质，颜色不稳，先不默认）；
+                                -- 也可以填材质路径，配合 HDMaterialParam
+    HDAllowHLOD = false,        -- auto 时也用 HLOD（远处简化模型）的材质：实机颜色不稳、贴着地形会被吃掉，默认不用
+    HDMaterialSkip = 0,         -- auto 找到的候选材质跳过前几个（实机上第一个效果不好时，改成 1、2 试下一个）
+    HDGuessParams = false,      -- 按常见参数名猜游戏母材质（12-12 实机猜中 BasePBR 却整只纯白，默认不猜）
+    HDLitSwapRB = true,         -- 受光照材质用红蓝对调的原色贴图（12-14 实机三种 HLOD 材质都是对调后最接近原色）；
+                                -- 颜色不对就试 false 或 "auto"（按材质名猜）。日志“红蓝对调 是/否”
+    HDBoundsScale = 1,          -- 高清模型的包围盒放大几倍（12-14 实机：落地看不见原来是陷进地里，不是被剔除，保持 1）
+    HDCastShadow = true,        -- 高清模型投影子（和场景在同一个世界里的关键）
+    HDLightScaleLit = 0,        -- 用上受光照材质时自带点光的倍数（0＝不要，交给场景的光）
     -- 颜色（0~1）。陪伴程序换角色时会通过指令覆盖。
     BodyColor = { R = 1.00, G = 0.86, B = 0.55 },
     WingColor = { R = 0.55, G = 0.92, B = 1.00 },
@@ -82,16 +192,17 @@ return {
     BubbleFontSize = 20,
     BubbleMaxCharsPerLine = 18,
     BubbleMinSeconds = 2.5,
-    ShowNameTag = true,
+    ShowNameTag = false,        -- 头顶显示名字（站长：不用顶个名字）
     NameTag = "阿萤",
 
     ---------------------------------------------------------------- 与陪伴程序通信
     BridgeEnabled = true,
     StateIntervalMs = 400,      -- 游戏状态写出间隔
     InboxIntervalMs = 80,       -- 读取指令间隔
-    LowHpRatio = 0.25,
+    LowHpRatio = 0.30,          -- 和游戏自己的低血心跳声差不多同时提醒
     BigHitRatio = 0.22,         -- 单次掉血超过最大血量的这个比例 = “被打懵了”
-    IdleChatSeconds = 75,       -- 发呆多久触发闲聊事件
+    IdleChatSeconds = 15,       -- 站着不动多久开始搭话（录视频要她多说话，别干等）
+    IdleChatStages = { 15, 60, 180 },  -- 站着不动时这几个时间点各说一次：搭话 → 催你干正事 → 等你回来
 
     ---------------------------------------------------------------- 整活提醒（摔、卡墙、绕圈、喝药、体力）
     AnticsEnabled = true,

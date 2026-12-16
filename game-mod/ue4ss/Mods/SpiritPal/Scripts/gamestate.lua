@@ -13,10 +13,11 @@ function GS.new(cfg, emit)
         cfg = cfg, emit = emit,
         map = nil, hp = nil, hpMax = nil, dead = false, lowWarned = false,
         lastHitAt = -1e9, combat = false, boss = nil, bossHp = nil, bossHpMax = nil,
-        idleSince = os.clock(), idleFired = false, lastPos = nil,
+        idleSince = os.clock(), idleFired = 0, lastPos = nil,
         deaths = 0, bossesSeen = {}, sessionStart = os.time(),
         nextBossScan = 0, lastSnapshot = {},
         antics = Antics.new(cfg, emit), attrFails = 0,
+        idleStages = cfg.IdleChatStages or { cfg.IdleChatSeconds or 15, 60, 180 },
     }, GS)
 end
 
@@ -26,8 +27,12 @@ local function readHealth(pawn)
         local a = pawn.AttributeSetBase
         if U.valid(a) then
             hp = U.num(a.Health.CurrentValue)
-            local okm, m = pcall(function() return a.MaxHealth.CurrentValue end)
-            if okm then mx = U.num(m) end
+            -- 影之刃零里最大血量叫 Health_Max（实机属性列表：Level,Health,Health_Max,...）；MaxHealth 留作兼容
+            for _, name in ipairs({ "Health_Max", "MaxHealth" }) do
+                local okm, m = pcall(function() return a[name].CurrentValue end)
+                local v = okm and U.num(m) or nil
+                if v and v > 0 and (not hp or v >= hp) then mx = v; break end
+            end
         end
     end)
     return hp, mx
@@ -72,25 +77,65 @@ local function prettyName(actor)
     return name
 end
 
--- 找当前显示中的 Boss 血条（游戏自己的 WB_BossHPBar），读出 Boss 名字和血量
+-- 找当前显示中的 Boss 血条（游戏自己的血条控件），读出 Boss 名字和血量。
+-- 控件类名和“血条属于谁”的字段名都可以在 config.lua 改（BossBarClasses / BossBarActorFields）：
+-- 12-12 实机悲泣溪谷那只 Boss 没认出来，多半是类名或字段名不对。打开 BossDiag 后，每次开打会把屏幕上
+-- 名字像血条的控件类名写进日志，照着填。
 function GS:_scanBoss()
     local found
-    local ok, list = pcall(FindAllOf, "WB_BossHPBar_C")
-    if ok and list then
-        for _, w in ipairs(list) do
-            pcall(function()
-                if found or not U.valid(w) then return end
-                if w:IsInViewport() ~= true then return end
-                local vis = w:GetVisibility()
-                if vis == 1 or vis == 2 then return end   -- Collapsed / Hidden
-                local ch = w.Character
-                if not U.valid(ch) then return end
-                local hp, mx = readHealth(ch)
-                found = { actor = ch, name = prettyName(ch), hp = hp, max = mx, key = U.addr(ch) }
-            end)
+    local cfg = self.cfg
+    for _, cls in ipairs(cfg.BossBarClasses or { "WB_BossHPBar_C" }) do
+        local ok, list = pcall(FindAllOf, cls)
+        if ok and list then
+            for _, w in ipairs(list) do
+                pcall(function()
+                    if found or not U.valid(w) then return end
+                    if w:IsInViewport() ~= true then return end
+                    local vis = w:GetVisibility()
+                    if vis == 1 or vis == 2 then return end   -- Collapsed / Hidden
+                    local ch
+                    for _, f in ipairs(cfg.BossBarActorFields or { "Character" }) do
+                        local v = U.field(w, f)
+                        if U.valid(v) then ch = v; break end
+                    end
+                    if ch then
+                        local hp, mx = readHealth(ch)
+                        found = { actor = ch, name = prettyName(ch), hp = hp, max = mx, key = U.addr(ch) }
+                    else
+                        -- 血条在显示，但不知道是谁的：照样算在打 Boss（飞走、少说话），只是没有名字和血量
+                        found = { name = "Boss", key = U.addr(w) }
+                    end
+                end)
+            end
         end
+        if found then break end
     end
     return found
+end
+
+-- 诊断：屏幕上名字像血条的控件类名（开打时调，最多每分钟一次、每局 5 次，不在每帧里）
+function GS:_bossDiag()
+    local cfg = self.cfg
+    if not cfg.BossDiag then return end
+    local now = os.clock()
+    self.diagCount = self.diagCount or 0
+    if self.diagCount >= 5 or now - (self.lastDiag or -1e9) < 60 then return end
+    self.lastDiag, self.diagCount = now, self.diagCount + 1
+    local ok, list = pcall(FindAllOf, "UserWidget")
+    if not ok or not list then return end
+    local names, seen = {}, {}
+    for _, w in ipairs(list) do
+        pcall(function()
+            local n = w:GetClass():GetFName():ToString()
+            local low = n:lower()
+            if seen[n] or not (low:find("boss") or low:find("hp") or low:find("health") or low:find("enemy") or low:find("blood")) then return end
+            if w:IsInViewport() ~= true then return end
+            seen[n] = true
+            names[#names + 1] = n
+        end)
+    end
+    U.log("诊断 开打时屏幕上像血条的控件：" .. (#names > 0 and table.concat(names, "、") or "（没有）")
+        .. "；现在认 Boss 用的是：" .. table.concat(cfg.BossBarClasses or { "WB_BossHPBar_C" }, "、"))
 end
 
 -- 找体力属性：先用 config 里写的名字；读不到就在属性集里找名字带 Stamina / Endurance 的
@@ -145,7 +190,8 @@ function GS:update(ctx)
                     self.emit("big_hit", { lost = math.floor(drop), hp = math.floor(hp), max = math.floor(maxv) })
                 end
             end
-            if hp <= 0 and not self.dead then
+            -- 实机见过血量停在 0.x：按不到 1 点血算死
+            if hp < 1 and not self.dead then
                 self.dead = true
                 self.deaths = self.deaths + 1
                 local p = U.vec(pawn:K2_GetActorLocation())
@@ -153,7 +199,7 @@ function GS:update(ctx)
                 self.emit("player_died", { deaths = self.deaths, boss = self.boss and self.boss.name or nil,
                     cause = fellCm >= (cfg.FallHeight or 1200) * 0.5 and "fall" or nil,
                     bossHpRatio = (self.boss and self.boss.hp and self.boss.max and self.boss.max > 0) and (self.boss.hp / self.boss.max) or nil })
-            elseif hp > 0 and self.dead then
+            elseif hp >= 1 and self.dead then
                 self.dead = false
                 self.lowWarned = false
                 self.emit("player_respawned", { deaths = self.deaths })
@@ -202,23 +248,29 @@ function GS:update(ctx)
     if combat ~= self.combat then
         self.combat = combat
         self.emit(combat and "combat_start" or "combat_end", { boss = self.boss and self.boss.name or nil })
+        if combat and not self.boss then pcall(self._bossDiag, self) end
     end
 
     -- 发呆
     local pos = U.vec(pawn:K2_GetActorLocation())
     if pos and self.lastPos then
         local d = math.abs(pos.X - self.lastPos.X) + math.abs(pos.Y - self.lastPos.Y) + math.abs(pos.Z - self.lastPos.Z)
-        if d > 30 or combat then
+        -- 过场动画、暂停、10 秒内挨过打、残血时都不算发呆（实玩：残血时她说“你站这儿发呆”）
+        local lowHp = self.hp and self.hpMax and self.hpMax > 0 and self.hp / self.hpMax < (cfg.LowHpRatio or 0.3)
+        if d > 30 or combat or self.quiet or now - self.lastHitAt < 10 or lowHp then
             self.idleSince = now
-            self.idleFired = false
+            self.idleFired = 0
             self.lastPos = pos
         end
     elseif pos then
         self.lastPos = pos
     end
-    if not self.idleFired and now - self.idleSince > cfg.IdleChatSeconds then
-        self.idleFired = true
-        self.emit("idle_long", { seconds = math.floor(now - self.idleSince) })
+    -- 站着不动：75 秒、3 分钟、6 分钟各说一次，一次比一次升级（闲聊 → 提醒去干正事 → 劝休息）
+    local stage = self.idleFired + 1
+    local due = self.idleStages[stage]
+    if due and now - self.idleSince > due then
+        self.idleFired = stage
+        self.emit("idle_long", { seconds = math.floor(now - self.idleSince), stage = stage })
     end
 
     -- 整活检测（摔、卡墙、绕圈、喝药、体力）。移动输入每 0.25 秒读一次，不是每帧。

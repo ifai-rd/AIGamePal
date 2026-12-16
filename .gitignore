@@ -7,3 +7,4 @@ game-mod/ue4ss/Mods/SpiritPal/runtime/*
 !game-mod/ue4ss/Mods/SpiritPal/runtime/.keep
 companion/personas/*/persona.local.toml
 *.tmp
+companion/my_voices/

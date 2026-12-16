@@ -1,0 +1,371 @@
+-- 虚幻打包的宠物（站长 12-14 选的方案）：大肥鱼在虚幻编辑器里做成带骨骼、动作和自己材质的模型，
+-- 打成 pak 放进游戏的 Paks\~mods（打包脚本见 tools/ue/）。这里负责在游戏里把它挂到精灵身上，按状态放动作。
+-- 游戏自己的光、影子、雾都会照在它身上，和场景是同一个图层；动作是真骨骼动画，不再拆块硬摆。
+--
+-- config.lua：
+--   PetAsset = "/Game/AIGamePal/BigFatFish/SK_BigFatFish.SK_BigFatFish"   -- 骨骼模型
+--   PetAnims = { idle = "...", walk = "...", fly = "...", flyfast = "...", talk = "...", wave = "...", ... }
+--   PetScale / PetYaw（模型正面和游戏 +X 差几度）/ PetFootOffset（模型原点在脚底时，从精灵中心往下挪多少厘米）
+-- 放动作只在状态变了的时候调一次引擎（PlayAnimation），平时每帧不多调用。
+local U = require("util")
+
+local M = {}
+
+-- 每种状态没有对应动作时，按顺序退到下一个
+M.FALLBACK = {
+    walk = { "walk", "idle" },
+    idle = { "idle" },
+    perch = { "perch", "idle" },
+    hover = { "hover", "fly", "idle" },
+    fly = { "fly", "hover", "idle" },
+    flyfast = { "flyfast", "fly", "hover", "idle" },
+    talk = { "talk", "idle" },
+}
+
+-- 现在该放哪种动作（纯 Lua）。st：跟随状态；talking：在说话
+function M.stateOf(st, talking)
+    st = st or {}
+    local speed = st.speed or 0
+    if (st.walk or 0) > 0.5 then
+        if speed > 30 then return "walk" end
+        return talking and "talk" or "idle"
+    end
+    if (st.perch or 0) > 0.5 then return talking and "talk" or "perch" end
+    if speed > 450 then return "flyfast" end
+    if speed > 60 then return "fly" end
+    return talking and "talk" or "hover"
+end
+
+-- 按退路找有的动作名
+function M.pick(anims, state)
+    for _, k in ipairs(M.FALLBACK[state] or { state, "idle" }) do
+        if anims[k] then return k end
+    end
+    return nil
+end
+
+-- 打包脚本做出来的标准动作名
+M.TAKES = { "idle", "walk", "fly", "flyfast", "hover", "talk", "stretch", "look", "spin", "hop", "wag", "wave", "scratch", "doze" }
+
+-- PetAsset 可以只写打包时的名字（比如 BigFatFish）：自动展开成
+-- /Game/AIGamePal/BigFatFish/SK_BigFatFish.SK_BigFatFish，PetAnims 没填时按标准动作名找 A_idle、A_walk……
+function M.expand(cfg)
+    local path, anims = cfg.PetAsset, cfg.PetAnims or {}
+    if type(path) ~= "string" or path == "" or path == "none" then return nil, anims end
+    if not path:find("/", 1, true) then
+        local n = path
+        path = ("/Game/AIGamePal/%s/SK_%s.SK_%s"):format(n, n, n)
+        if next(anims) == nil then
+            anims = {}
+            for _, k in ipairs(M.TAKES) do anims[k] = ("/Game/AIGamePal/%s/A_%s.A_%s"):format(n, k, k) end
+        end
+    end
+    return path, anims
+end
+
+M.PROBE_ASSETS = {
+    "/Engine/EngineMeshes/Sphere.Sphere", "/Engine/BasicShapes/Cube.Cube", "/Engine/BasicShapes/Cone.Cone",
+    "/Engine/BasicShapes/Cylinder.Cylinder", "/Engine/BasicShapes/Plane.Plane", "/Engine/EngineMeshes/Cylinder.Cylinder",
+    "/Engine/EngineResources/DefaultTexture.DefaultTexture", "/Engine/EngineMaterials/DefaultDiffuse.DefaultDiffuse",
+}
+
+-- 加载失败时查一下卡在哪（只在失败时跑一次）：包有没有挂上、LoadAsset 本身能不能用、换种写法能不能加载
+local function try(fn, arg)
+    if type(fn) ~= "function" then return "无此函数" end
+    local ok, r = pcall(fn, arg)
+    if not ok then return "报错 " .. (tostring(r):match("^[^\n]*") or "?") end
+    if U.valid(r) then
+        local n = U.call(r, "GetFullName")
+        return "有（" .. tostring(n or "?") .. "）"
+    end
+    return "没有"
+end
+
+function M.diagnose(path)
+    local pkg = path:match("^([^%.]+)") or path
+    local out = {
+        "已在内存 " .. try(StaticFindObject, path),
+        "按包名加载 " .. try(LoadAsset, pkg),
+        "完整路径再加载 " .. try(LoadAsset, path),
+    }
+    -- 同一个包里别的资源（骨架、一段动作）：它们能加载而模型不能，说明包挂上了，是模型引用的东西（材质、贴图）在游戏里找不到
+    local dir, n = path:match("^(.*)/SK_([%w_]+)%.")
+    if dir then
+        out[#out + 1] = "骨架 " .. try(LoadAsset, ("%s/SK_%s_Skeleton.SK_%s_Skeleton"):format(dir, n, n))
+        out[#out + 1] = "动作 " .. try(LoadAsset, dir .. "/A_idle.A_idle")
+    end
+    -- 换一种加载方法：软引用 + KismetSystemLibrary.LoadAsset_Blocking（不走 UE4SS 的 LoadAsset）
+    local ksl = U.find("/Script/Engine.Default__KismetSystemLibrary")
+    out[#out + 1] = "软引用加载 " .. try(function(pth)
+        local sp = ksl:MakeSoftObjectPath(pth)
+        local ref = ksl:Conv_SoftObjPathToSoftObjRef(sp)
+        return ksl:LoadAsset_Blocking(ref)
+    end, path)
+    -- LoadAsset 到底能不能从硬盘读：找几个游戏里一般有、但这会儿还没加载的引擎资源试（Sphere 很可能早就在内存里，证明不了什么）
+    for _, p in ipairs(M.PROBE_ASSETS) do
+        local before = U.valid(select(2, pcall(StaticFindObject, p))) and "原本在内存" or "原本不在内存"
+        out[#out + 1] = (p:match("([^/%.]+)$") or p) .. " " .. before .. "→" .. try(LoadAsset, p)
+    end
+    local s = "；诊断：" .. table.concat(out, "，")
+    U.log("虚幻模型加载诊断 " .. path .. s)
+    return s
+end
+
+-- 在精灵身上挂骨骼模型。成功返回 { comp, anims = {名字 = 动作资源}, foot }；失败返回 nil, 原因
+function M.build(body, cfg)
+    local path, animPaths = M.expand(cfg)
+    if not path then return nil, "没设 PetAsset" end
+    local mesh = U.load(path)
+    if not mesh then return nil, "加载不了 " .. path .. "（pak 放进 Paks\\~mods 了吗？名字要以 _P 结尾）" .. M.diagnose(path) end
+    -- 动作方式（PetAnimMode）：
+    --   bones（默认）：用可摆骨头的模型组件，Lua 每帧直接转骨头（和导入模型的部件动法一样）。
+    --     12-14 实机：给骨骼模型放我们打包的动作资源，0.5 秒必崩（换压缩方式也一样），游戏定制引擎不认我们烹的动作数据。
+    --   anim：放包里的动作资源（会崩，留作以后对照）
+    local mode = cfg.PetAnimMode == "anim" and "anim" or "bones"
+    local cls = mode == "bones" and "/Script/Engine.PoseableMeshComponent" or "/Script/Engine.SkeletalMeshComponent"
+    local comp, err = body:_addComponent(cls)
+    if not comp then return nil, "骨骼模型组件加不上：" .. tostring(err) end
+    -- UE5.1 以后叫 SetSkeletalMeshAsset / SetSkinnedAssetAndUpdate，老的叫 SetSkeletalMesh
+    if not U.ok(comp, "SetSkinnedAssetAndUpdate", mesh, true) and not U.ok(comp, "SetSkeletalMeshAsset", mesh)
+        and not U.ok(comp, "SetSkeletalMesh", mesh, true) then
+        U.ok(comp, "K2_DestroyComponent", comp)
+        return nil, "设置骨骼模型失败"
+    end
+    U.ok(comp, "SetCollisionEnabled", 0)
+    local staleNote = M.clearStale(comp, mesh)
+    U.ok(comp, "SetCastShadow", cfg.PetCastShadow ~= false)
+    local matNote = "包里自带材质"
+    -- PetMaterial：
+    --   auto（默认）：模型槽上是包里带的材质实例（MI_<名字>，打包时用“替身母材质”接到游戏角色材质上、贴图烹好写死）就用它；
+    --     不是的话（旧包）按 char 处理。12-15 实机：这样宠物有颜色、受光照，和游戏角色一个质感。
+    --   keep：不动模型槽上的材质；char：运行时借场景里角色身上的材质、换上我们的贴图（贴图参数要写到材质图层 0）；
+    --   skin：不受光照的 Widget3DPassThrough（骨骼模型上不显示，留作对照）；也可以写包里某个材质的名字
+    local want = cfg.PetMaterial
+    if want == nil or want == "" or want == "auto" then
+        local m0 = U.call(comp, "GetMaterial", 0)
+        local full = U.valid(m0) and (U.str(U.call(m0, "GetFullName")) or "") or ""
+        want = (full:find("/AIGamePal/", 1, true) and full:find("MI_", 1, true)) and "keep" or "char"
+    end
+    if want == "char" or want == "skin" then
+        local nm = U.call(comp, "GetNumMaterials")
+        local n = tonumber(nm) or 1
+        local okn, bad, why = 0, 0, nil
+        local HD = require("hdmesh")
+        if want == "char" then HD.charList = nil end
+        -- 告诉 charMaterial 包里贴图在哪（T_<名字>、T_<名字>_VT 和模型放在同一个文件夹）
+        cfg._petDir = path:match("^(.*)/[^/]*$")
+        cfg._petName = (path:match("/SK_([%w_]+)%.") or path:match("/SK_([%w_]+)$"))   -- 每次生成重新找一遍（玩家换装后材质会变）
+        for i = 0, math.max(0, n - 1) do
+            local mid, w
+            if want == "char" then
+                mid, w = HD.charMaterial(comp, i, body.player, body.skin, body.world, cfg)
+            else
+                mid, w = HD.skinMaterial(comp, i, body.skin, body.world, cfg)
+            end
+            if mid then okn = okn + 1; why = w else bad = bad + 1; why = w end
+        end
+        matNote = ("材质 %d 槽贴上 %s"):format(okn, tostring(why)) .. (bad > 0 and ("，%d 槽没贴上"):format(bad) or "")
+    elseif want ~= "keep" then
+        -- 写材质名字（比如 M_BigFatFish_UV）：从模型同一个文件夹加载，也可以写完整路径
+        local mp = want
+        if not mp:find("/", 1, true) then
+            local dir = path:match("^(.*)/[^/]*$") or ""
+            mp = dir .. "/" .. want .. "." .. want
+        elseif not mp:find(".", 1, true) then
+            mp = mp .. "." .. (mp:match("([^/]+)$") or "")
+        end
+        local m = U.load(mp)
+        if m then
+            local n = tonumber((U.call(comp, "GetNumMaterials"))) or 1
+            for i = 0, math.max(0, n - 1) do U.ok(comp, "SetMaterial", i, m) end
+            matNote = "材质换成 " .. want
+        else
+            matNote = "材质加载不了 " .. mp
+        end
+    end
+    if want == "keep" or not (want == "char" or want == "skin") then
+        -- 写出现在每个槽实际用的材质，确认用的是包里哪一个
+        local used = {}
+        local n = tonumber((U.call(comp, "GetNumMaterials"))) or 0
+        for i = 0, math.min(n, 4) - 1 do
+            local m = U.call(comp, "GetMaterial", i)
+            local full = U.valid(m) and (U.str(U.call(m, "GetFullName")) or U.str(U.call(m, "GetName"))) or nil
+            used[#used + 1] = full and (full:match("([^/%.:]+)$") or full) or (U.valid(m) and "?" or "空")
+        end
+        matNote = matNote .. "（槽：" .. table.concat(used, " ") .. "）"
+    end
+    if mode == "anim" then U.ok(comp, "SetAnimationMode", 1) end   -- 1 = 直接放动作资源（不用动画蓝图）
+    local s = cfg.PetScale or 1
+    local foot = cfg.PetFootOffset or 20
+    local hy = math.rad(cfg.PetYaw or 0) / 2
+    U.ok(comp, "K2_SetRelativeTransform", {
+        Translation = { X = 0, Y = 0, Z = -foot },
+        Rotation = { X = 0, Y = 0, Z = math.sin(hy), W = math.cos(hy) },
+        Scale3D = { X = s, Y = s, Z = s },
+    }, false, {}, true)
+    local anims, names, missing = {}, {}, {}
+    if mode == "bones" then animPaths = {} end   -- 不放动作资源，也就不用加载
+    for k, p in pairs(animPaths) do
+        local a = type(p) == "string" and p ~= "" and U.load(p) or nil
+        if a then
+            anims[k] = a
+            names[#names + 1] = k
+        else
+            missing[#missing + 1] = k
+        end
+    end
+    table.sort(names)
+    table.sort(missing)
+    -- 模型多大：看不见时先看是不是单位错了（Blender 导出米和厘米弄反，会小 100 倍或大 100 倍）
+    local sizeNote = ""
+    local okb, b = pcall(function()
+        local bd = mesh:GetBounds()
+        local e = bd.BoxExtent
+        return ("%.1f×%.1f×%.1f"):format(e.X * 2, e.Y * 2, e.Z * 2)
+    end)
+    sizeNote = "；模型大小(厘米) " .. (okb and tostring(b) or "读不到")
+    local note = matNote .. sizeNote .. "；动作 " .. (#names > 0 and table.concat(names, " ") or "无")
+    if #missing > 0 then note = note .. "，加载不了的动作 " .. table.concat(missing, " ") end
+    -- PetAnimate = false：只摆出模型、不放任何动作（排查崩溃用）
+    local still = cfg.PetAnimate == false
+    if still then note = note .. "；不放动作（PetAnimate=0）" end
+    local pet = { comp = comp, anims = anims, foot = foot, cur = nil, oneShotUntil = nil, still = still, mode = mode,
+        scale = s, yawQ = { X = 0, Y = 0, Z = math.sin(hy), W = math.cos(hy) } }
+    if mode == "bones" then
+        -- 记下每根能动的骨头的初始朝向（组件空间），每帧在它上面叠加转角
+        pet.bones, pet.roles = {}, {}
+        local found = {}
+        for _, role in ipairs(M.BONE_ROLES) do
+            local idx = tonumber((U.call(comp, "GetBoneIndex", FName(role))))
+            if idx and idx >= 0 then
+                local rot = U.call(comp, "GetBoneRotationByName", FName(role), 1)   -- 1 = 组件空间
+                if rot then
+                    pet.bones[role] = M.rotToQuat(rot)
+                    pet.roles[#pet.roles + 1] = role
+                    found[#found + 1] = role
+                end
+            end
+        end
+        note = note .. "；转骨头动（" .. (#found > 0 and table.concat(found, " ") or "没找到能动的骨头") .. "）"
+    end
+    if staleNote then note = note .. "；" .. staleNote end
+    return pet, note
+end
+
+-- 12-15 实机：重建后改材质、换贴图、改颜色，画面都不变，像是屏幕上画的不是我们正在改的那个组件。
+-- 生成时把场景里别的、用着同一个模型的骨骼组件找出来（旧的没销毁干净的精灵），藏起来再销毁，并写进日志。
+function M.clearStale(comp, mesh)
+    if type(FindAllOf) ~= "function" then return nil end
+    local me, meshA = U.addr(comp), U.addr(mesh)
+    local n, total, owners = 0, 0, {}
+    for _, cls in ipairs({ "PoseableMeshComponent", "SkeletalMeshComponent" }) do
+        local ok, all = pcall(FindAllOf, cls)
+        if ok and type(all) == "table" then
+            for _, c in ipairs(all) do
+                if U.valid(c) and U.addr(c) ~= me then
+                    local m = U.call(c, "GetSkinnedAsset") or U.field(c, "SkeletalMesh") or U.field(c, "SkinnedAsset")
+                    if U.valid(m) and meshA and U.addr(m) == meshA then
+                        total = total + 1
+                        local owner = U.call(c, "GetOwner")
+                        local on = U.valid(owner) and (U.str(U.call(owner, "GetName")) or "?") or "无"
+                        owners[#owners + 1] = cls .. "@" .. on
+                        U.ok(c, "SetVisibility", false, true)
+                        U.ok(c, "SetHiddenInGame", true, true)
+                        if U.ok(c, "K2_DestroyComponent", c) then n = n + 1 end
+                    end
+                end
+            end
+        end
+    end
+    if total == 0 then return "场景里没有别的同模型组件" end
+    return ("场景里另有 %d 个同模型组件（%s），已藏起、销毁 %d 个"):format(total, table.concat(owners, " "), n)
+end
+
+M.BONE_ROLES = { "head", "arm_l", "arm_r", "wing_l", "wing_r", "leg_l", "leg_r", "tail", "skirt", "ear_l", "ear_r", "hair" }
+
+-- 虚幻的 FRotator（度）↔ 四元数，公式和引擎 FRotator::Quaternion / FQuat::Rotator 一致
+function M.rotToQuat(r)
+    local d = math.pi / 360
+    local sp, cp = math.sin((r.Pitch or 0) * d), math.cos((r.Pitch or 0) * d)
+    local sy, cy = math.sin((r.Yaw or 0) * d), math.cos((r.Yaw or 0) * d)
+    local sr, cr = math.sin((r.Roll or 0) * d), math.cos((r.Roll or 0) * d)
+    return {
+        X = cr * sp * sy - sr * cp * cy,
+        Y = -cr * sp * cy - sr * cp * sy,
+        Z = cr * cp * sy - sr * sp * cy,
+        W = cr * cp * cy + sr * sp * sy,
+    }
+end
+
+function M.quatToRot(q)
+    local X, Y, Z, W = q.X, q.Y, q.Z, q.W
+    local test = Z * X - W * Y
+    local yawY, yawX = 2 * (W * Z + X * Y), 1 - 2 * (Y * Y + Z * Z)
+    local deg = 180 / math.pi
+    local yaw = math.atan(yawY, yawX) * deg
+    local function norm(a) a = a % 360; if a > 180 then a = a - 360 end; return a end
+    if test < -0.4999995 then
+        return { Pitch = -90, Yaw = yaw, Roll = norm(-yaw - 2 * math.atan(X, W) * deg) }
+    elseif test > 0.4999995 then
+        return { Pitch = 90, Yaw = yaw, Roll = norm(yaw - 2 * math.atan(X, W) * deg) }
+    end
+    return { Pitch = math.asin(2 * test) * deg, Yaw = yaw,
+        Roll = math.atan(-2 * (W * X + Y * Z), 1 - 2 * (X * X + Y * Y)) * deg }
+end
+
+function M.qmul(a, b)
+    return {
+        W = a.W * b.W - a.X * b.X - a.Y * b.Y - a.Z * b.Z,
+        X = a.W * b.X + a.X * b.W + a.Y * b.Z - a.Z * b.Y,
+        Y = a.W * b.Y - a.X * b.Z + a.Y * b.W + a.Z * b.X,
+        Z = a.W * b.Z + a.X * b.Y - a.Y * b.X + a.Z * b.W,
+    }
+end
+
+-- 转骨头的模式：每帧整体一次（呼吸、浮动、摇摆、小动作的整体部分）+ 骨头轮流转（每帧最多一半）。
+-- m：{ body = Body.hdMotion 的结果, part = function(role) -> 转角, frame = 帧号 }
+function M.pose(pet, m)
+    if not pet or pet.still or not U.valid(pet.comp) then return end
+    local h = m.body
+    if h then
+        local s = pet.scale or 1
+        U.ok(pet.comp, "K2_SetRelativeTransform", {
+            Translation = { X = 0, Y = 0, Z = -(pet.foot or 0) + (h.Translation.Z or 0) },
+            Rotation = M.qmul(pet.yawQ, h.Rotation),
+            Scale3D = { X = s * h.Scale3D.X, Y = s * h.Scale3D.Y, Z = s * h.Scale3D.Z },
+        }, false, {}, true)
+    end
+    local roles = pet.roles or {}
+    local n = #roles
+    for i, role in ipairs(roles) do
+        if n <= 2 or ((m.frame or 0) % 2) == (i % 2) then
+            local d = m.part(role)
+            local q = M.qmul(M.rotToQuat(d), pet.bones[role])
+            U.ok(pet.comp, "SetBoneRotationByName", FName(role), M.quatToRot(q), 1)
+        end
+    end
+end
+
+-- 每帧调用：状态变了才放新的动作。act：待机小动作的代号（伸懒腰、挥手……有对应动作就放一次）
+function M.update(pet, st, talking, now, act)
+    if not pet or not U.valid(pet.comp) or pet.still or pet.mode == "bones" then return end
+    if pet.oneShotUntil and now < pet.oneShotUntil then return end
+    pet.oneShotUntil = nil
+    if act and pet.anims[act] and pet.lastAct ~= act then
+        pet.lastAct = act
+        local a = pet.anims[act]
+        if U.ok(pet.comp, "PlayAnimation", a, false) then
+            local len = tonumber(U.call(a, "GetPlayLength")) or 2
+            pet.oneShotUntil = now + math.max(0.3, len)
+            pet.cur = act
+            return
+        end
+    end
+    if not act then pet.lastAct = nil end
+    local key = M.pick(pet.anims, M.stateOf(st, talking))
+    if key and key ~= pet.cur then
+        if U.ok(pet.comp, "PlayAnimation", pet.anims[key], true) then pet.cur = key end
+    end
+end
+
+return M

@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import tempfile
+import time
 import wave
 from pathlib import Path
 
@@ -35,7 +36,26 @@ def clean_for_speech(text: str) -> str:
     text = re.sub(r"[*_`#>~\[\]]", "", text)
     text = re.sub(r"[\U0001F000-\U0001FAFF☀-➿]", "", text)  # emoji
     text = text.replace("…", "，").replace("~", "").replace("～", "")
+    # 中文语音模型见了英文单词会一个字母一个字母念（站长实测：Boss 念成 B-O-S-S）。只改念的，字幕照旧
+    for pat, say in SPOKEN_WORDS:
+        text = pat.sub(say, text)
     return text.strip()
+
+
+# 念的时候换成中文读法（不区分大小写，前后不是英文字母才换）
+SPOKEN_WORDS = [(re.compile(rf"(?<![A-Za-z]){w}(?![A-Za-z])", re.I), say) for w, say in (
+    ("boss", "波斯"), ("hp", "血量"), ("buff", "增益"), ("debuff", "减益"), ("ok", "欧克"), ("npc", "路人"),
+)]
+
+
+def pitch_shift(audio: np.ndarray, semitones: float) -> np.ndarray:
+    """简单变调：重采样让声音整体变尖（连共振峰一起，听起来更“小”、更像卡通角色），时长会一起变短。
+    调用方先把语速放慢同样倍数，时长就抵消了。几毫秒的事，不占显卡。"""
+    if not semitones or audio.size < 2:
+        return audio
+    f = 2 ** (semitones / 12)
+    n = max(2, int(round(audio.size / f)))
+    return np.interp(np.linspace(0, audio.size - 1, n), np.arange(audio.size), audio).astype(np.float32)
 
 
 class TTS:
@@ -122,9 +142,11 @@ class KokoroTTS(TTS):
             log.warning("音色 %s 不存在，改用 zf_001（可选：%s…）", self.voice, ", ".join(KOKORO_ZH_FEMALE[:6]))
             self.voice = "zf_001"
         self.speed = float(voice.get("speed", 1.1))
+        # 音调（半音，0 = 原声；2~4 更像卡通角色，太高会像花栗鼠）
+        self.pitch = max(-6.0, min(8.0, float(voice.get("pitch", 0) or 0)))
 
     def synth(self, text):
-        base = self.speed
+        base = self.speed / (2 ** (self.pitch / 12))  # 先放慢，变调后时长正好还原
 
         def speed(len_ps):  # 长句放慢一点，防止赶
             s = 1.0 if len_ps <= 83 else (1 - (len_ps - 83) / 500 if len_ps < 183 else 0.8)
@@ -137,7 +159,7 @@ class KokoroTTS(TTS):
         if not parts:
             return np.zeros(0, dtype=np.float32), 24000
         audio = np.concatenate([p.cpu().numpy() if hasattr(p, "cpu") else np.asarray(p) for p in parts])
-        return audio.astype(np.float32), 24000
+        return pitch_shift(audio.astype(np.float32), self.pitch), 24000
 
 
 class QwenTTS(TTS):
@@ -218,26 +240,394 @@ class SapiTTS(TTS):
         return _wav_bytes_to_np(tmp.read_bytes())
 
 
+def _kill_with_us(proc):
+    """Windows：把拉起的服务放进一个“随我们一起关”的作业对象（Job Object）。
+    实测直接点黑窗口的 × 关掉陪伴程序时 atexit 不会执行，服务会一直占着 1.8GB 显存；
+    放进作业对象后，我们的进程一没，系统就把它（连同它开的子进程）一起关掉。返回作业句柄（要一直留着）。"""
+    if os.name != "nt" or proc is None:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        class IO_COUNTERS(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_ulonglong) for n in ("ReadOperationCount", "WriteOperationCount",
+                        "OtherOperationCount", "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+        class BASIC(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class EXTENDED(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", BASIC), ("IoInfo", IO_COUNTERS),
+                        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        job = k32.CreateJobObjectW(None, None)
+        info = EXTENDED()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):  # 9 = 扩展限制信息
+            raise OSError(ctypes.get_last_error())
+        if not k32.AssignProcessToJobObject(job, wintypes.HANDLE(int(proc._handle))):
+            raise OSError(ctypes.get_last_error())
+        # 进程是挂起启动的（CREATE_SUSPENDED）：先放进作业对象再放它跑，这样它开的子进程（bat 里的 python）
+        # 一出生就在作业里。实测先跑后放会有空档：cmd 已经拉起了 python，python 漏在外面，关陪伴程序时它还开着
+        ctypes.WinDLL("ntdll").NtResumeProcess(wintypes.HANDLE(int(proc._handle)))
+        return job
+    except Exception as e:  # noqa: BLE001
+        log.warning("没能让语音服务随陪伴程序一起关（点 × 退出时它可能还开着）：%s", e)
+        try:   # 无论如何别让它一直挂起
+            import ctypes
+            ctypes.WinDLL("ntdll").NtResumeProcess(int(proc._handle))
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+
+PID_FILE = Path(tempfile.gettempdir()) / "spiritpal_gptsovits.pid"
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import subprocess
+        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
+        return str(pid) in (r.stdout or "")
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _port_owner(url: str) -> int:
+    """Windows：谁在监听服务的端口（bat 套的 cmd 先退出时，真正的 python 就成了孤儿，只能按端口找）。"""
+    if os.name != "nt":
+        return 0
+    m = re.search(r":(\d+)", url.split("//", 1)[-1])
+    port = m.group(1) if m else "9880"
+    import subprocess
+    r = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True)
+    for line in (r.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[1].endswith(f":{port}") and parts[3].upper() == "LISTENING":
+            return int(parts[4])
+    return 0
+
+
+def _kill_tree(pid: int):
+    import subprocess
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+    else:
+        import signal
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except OSError:
+            os.kill(pid, signal.SIGTERM)
+
+
+def in_quiet_hours(spec: str, now: time.struct_time | None = None) -> bool:
+    """spec 形如 "00:00-08:00"（本机时间）；跨零点的 "23:00-07:00" 也行。空 = 不限制。"""
+    m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*", spec or "")
+    if not m:
+        return False
+    h1, m1, h2, m2 = map(int, m.groups())
+    t = now or time.localtime()
+    cur, a, b = t.tm_hour * 60 + t.tm_min, h1 * 60 + m1, h2 * 60 + m2
+    return a <= cur < b if a <= b else (cur >= a or cur < b)
+
+
 class GptSovitsTTS(TTS):
-    """调用自己部署的 GPT-SoVITS api_v2（/tts）。请只用你有权使用的声音。"""
+    """调用自己部署的 GPT-SoVITS api_v2（/tts）。请只用你有权使用的声音。
+
+    填了 launch（启动脚本），服务没开时会自己在后台拉起来，退出时关掉自己拉起的那个。
+    quiet_hours 时段（默认不限制；填了的话这段时间显卡给别的程序用）不拉起，已经拉起的也关掉，
+    这段时间改用 Kokoro（CPU）说话。"""
+
+    # 合成慢（CPU 版 20 字一句要 3 秒多才出声）：长句在逗号处切开，先合成前半句先念，后半句边念边合成
+    split_long = True
+
+    @property
+    def streams(self) -> bool:
+        """边合成边播（[tts.gptsovits] streaming = false 关掉）。"""
+        return bool(self.cfg.get("streaming", True))
+
+    def _params(self, text: str, streaming: bool) -> dict:
+        return {
+            "text": text, "text_lang": "zh",
+            "ref_audio_path": self.ref,
+            "prompt_text": self.prompt,
+            "prompt_lang": self.cfg.get("prompt_lang", "zh"),
+            "media_type": "wav", "streaming_mode": streaming, "speed_factor": self.speed,
+        }
+
+    def synth_stream(self, text):
+        """返回 StreamAudio，后台边收边填（api_v2 流式：第一块是 44 字节 WAV 头，后面是裸 PCM）。
+        服务用不了时返回整句（备用声音），调用方两种都能播。"""
+        if in_quiet_hours(self.quiet):
+            return self._quiet_fallback(text)
+        if not self._revive():
+            return self._fallback(text, f"连不上 {self.url}")
+        import struct
+        import threading
+
+        import httpx
+
+        from .audio import StreamAudio
+
+        sa = StreamAudio()
+        got_header = threading.Event()
+
+        def run():
+            buf, header_done, width = b"", False, 2
+            try:
+                with self.client.stream("POST", self.cfg.get("url", "http://127.0.0.1:9880/tts"),
+                                        json=self._params(text, True)) as r:
+                    r.raise_for_status()
+                    for data in r.iter_bytes():
+                        if sa.cancelled:
+                            break
+                        buf += data
+                        if not header_done:
+                            if len(buf) < 44:
+                                continue
+                            if buf[:4] == b"RIFF":
+                                ch, rate = struct.unpack("<HI", buf[22:28])
+                                width = struct.unpack("<H", buf[34:36])[0] // 8 or 2
+                                sa.rate = rate
+                                buf = buf[44:]
+                            header_done = True
+                            got_header.set()
+                        n = len(buf) // width * width
+                        if n:
+                            a = np.frombuffer(buf[:n], dtype=np.int16 if width == 2 else np.int32)
+                            sa.append(a.astype(np.float32) / (32768 if width == 2 else 2147483648))
+                            buf = buf[n:]
+                sa.finish()
+            except (httpx.HTTPError, OSError) as e:
+                sa.finish(str(e))
+            finally:
+                got_header.set()
+        threading.Thread(target=run, daemon=True, name="gsv-stream").start()
+        got_header.wait(30)   # 采样率要在开播前知道
+        if sa.done and not len(sa):   # 一点声音都没收到：退回整句合成 / 备用声音
+            return self._fallback(text, sa.error or "流式没收到声音")
+        return sa
+
 
     def __init__(self, cfg: dict, voice: dict):
         import httpx
 
         self.client = httpx.Client(timeout=60)
         self.cfg = cfg
+        self.voice = voice
         self.speed = float(voice.get("speed", 1.1))
+        self.url = cfg.get("url", "http://127.0.0.1:9880/tts")
+        self.quiet = cfg.get("quiet_hours", "")
+        self.proc = None          # 自己拉起的 api_v2 进程
+        self._kokoro = None
+        # 角色自己的克隆录音（设置页“克隆声音”）优先；没勾“已同意”就不用
+        self.ref, self.prompt = cfg.get("ref_audio_path", ""), cfg.get("prompt_text", "")
+        if voice.get("clone_audio"):
+            from .voice_clone import check
+
+            why = check(voice)
+            if why:
+                raise RuntimeError(f"克隆声音不能用：{why}")
+            self.ref, self.prompt = str(Path(voice["clone_audio"]).resolve()), voice["clone_text"].strip()
+            # 克隆真人时先切回通用底模：实测要是还挂着别的角色权重，克隆出来会混进那个角色的音色
+            self._weights = (cfg.get("base_gpt_weights", ""), cfg.get("base_sovits_weights", ""))
+        else:
+            # 用专门训练的角色权重：每次启动都切过去。实测 api_v2 会把最后一次切换写回 tts_infer.yaml，
+            # 克隆过一次（切了底模）以后，下次启动角色声音就没了
+            self._weights = (cfg.get("gpt_weights", ""), cfg.get("sovits_weights", ""))
+        if not self.ref:
+            raise RuntimeError("GPT-SoVITS 没有参考录音：在设置页“声音”里选一段录音")
+        if not in_quiet_hours(self.quiet):
+            self._ensure_server()
+            self._set_weights(*self._weights)
+
+    # ---------------------------------------------------------- 服务的启动和关闭
+    def _alive(self) -> bool:
+        """端口连得上就算开着（实测服务忙的时候 /docs 要 2 秒以上才回，被误判成没开，又拉了一个）。"""
+        import socket
+        from urllib.parse import urlparse
+
+        u = urlparse(self.url)
+        try:
+            with socket.create_connection((u.hostname or "127.0.0.1", u.port or 9880), timeout=1.5):
+                return True
+        except OSError:
+            return False
+
+    def _ensure_server(self):
+        if self._alive():
+            self._adopt_orphan()
+            return
+        launch = self.cfg.get("launch", "")
+        if not launch:
+            raise RuntimeError(f"GPT-SoVITS 服务没开（{self.url}）。在 [tts.gptsovits] 填 launch 可以让程序自己拉起来")
+        import subprocess
+
+        log.info("GPT-SoVITS 服务没开，后台启动：%s", launch)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if os.name == "nt":
+            flags |= 0x00000004   # CREATE_SUSPENDED：放进作业对象后再跑（见 _kill_with_us）
+        self.proc = subprocess.Popen(launch, cwd=str(Path(launch).parent) if Path(launch).exists() else None,
+                                     shell=True, creationflags=flags, start_new_session=os.name != "nt",
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import atexit
+
+        atexit.register(self.stop_server)
+        self._job = _kill_with_us(self.proc)
+        try:
+            PID_FILE.write_text(str(self.proc.pid), encoding="utf-8")   # 万一漏关，下次启动能认出来接手
+        except OSError:
+            pass
+        deadline = time.time() + float(self.cfg.get("launch_timeout", 60))
+        while time.time() < deadline:
+            if self._alive():
+                time.sleep(0.5)
+                if self.proc.poll() is not None:
+                    # 端口是别人的服务占着，我们拉起的那个起不来就退了：按“别人开的”处理，不记、不关
+                    log.info("GPT-SoVITS 服务已经有人开着了，直接用它")
+                    self.proc = None
+                    PID_FILE.unlink(missing_ok=True)
+                    return
+                log.info("GPT-SoVITS 服务起来了")
+                return
+            if self.proc.poll() is not None:
+                break
+            time.sleep(1)
+        self.stop_server()
+        raise RuntimeError("GPT-SoVITS 服务没能启动起来（看看 launch 脚本能不能单独运行）")
+
+    def _adopt_orphan(self):
+        """服务已经开着：如果是上次陪伴程序拉起、没关掉的那个（记过 pid），这次接手，退出时一起关。
+        用户自己手动开的服务没有记录，不动。"""
+        if self.proc is not None or getattr(self, "_orphan", 0):
+            return
+        try:
+            pid = int(PID_FILE.read_text(encoding="utf-8").strip() or 0)
+        except (OSError, ValueError):
+            return
+        if _pid_alive(pid):
+            log.info("接手上次没关掉的 GPT-SoVITS 服务（pid %d），退出时一起关", pid)
+            self._orphan = pid
+            import atexit
+            atexit.register(self.stop_server)
+        else:
+            try:
+                PID_FILE.unlink()
+            except OSError:
+                pass
+
+    def stop_server(self):
+        """只关自己拉起的那个（连同它开的子进程），别人开的不动。"""
+        orphan, self._orphan = getattr(self, "_orphan", 0), 0
+        if orphan:
+            log.info("关掉上次留下的 GPT-SoVITS 服务（pid %d）", orphan)
+            try:
+                owner = _port_owner(self.url)
+                _kill_tree(orphan)
+                if owner and owner != orphan:
+                    _kill_tree(owner)
+                PID_FILE.unlink()
+            except Exception as e:  # noqa: BLE001
+                log.warning("关 GPT-SoVITS 服务失败：%s", e)
+        p, self.proc = self.proc, None
+        if not p or p.poll() is not None:
+            return
+        import subprocess
+
+        log.info("关掉自己拉起的 GPT-SoVITS 服务")
+        try:
+            _kill_tree(p.pid)   # 连同 shell 开的子进程一起关
+            PID_FILE.unlink(missing_ok=True)
+        except Exception as e:  # noqa: BLE001
+            log.warning("关 GPT-SoVITS 服务失败：%s", e)
+
+    def _set_weights(self, gpt: str, sovits: str):
+        base = self.cfg.get("url", "http://127.0.0.1:9880/tts").rsplit("/", 1)[0]
+        for ep, path in (("set_gpt_weights", gpt), ("set_sovits_weights", sovits)):
+            if not path:
+                continue
+            try:
+                self.client.get(f"{base}/{ep}", params={"weights_path": path}).raise_for_status()
+            except Exception as e:  # noqa: BLE001
+                log.warning("GPT-SoVITS 切换权重失败（%s）：%s", ep, e)
+
+    def warmup(self):
+        """第一句要等二十多秒（模型冷启动）：启动时先在后台念一句不播放的，玩家第一次听到时就快了。"""
+        try:
+            self.synth("嗯。")
+        except Exception as e:  # noqa: BLE001
+            log.info("GPT-SoVITS 预热没成功（服务可能还没开）：%s", e)
+
+    def _quiet_fallback(self, text):
+        """0–8 点：关掉自己拉起的服务，改用 Kokoro（CPU）说。"""
+        self.stop_server()
+        if self._kokoro is None:
+            self._kokoro = KokoroTTS(self.cfg.get("_kokoro", {}) or {}, self.voice)
+        return self._kokoro.synth(text)
+
+    def _revive(self) -> bool:
+        """服务连不上：自己拉起的那个挂了就重新拉（每分钟最多试一次）。返回服务现在能不能用。
+        12-14 实测：服务中途退出后，每句都报“目标计算机积极拒绝”，她一直不出声。"""
+        if self._alive():
+            return True
+        if not self.cfg.get("launch"):
+            return False
+        if self.proc is not None and self.proc.poll() is not None:
+            log.warning("GPT-SoVITS 服务退出了（退出码 %s），重新拉起", self.proc.returncode)
+            self.proc = None
+            PID_FILE.unlink(missing_ok=True)
+        now = time.time()
+        if self.proc is not None or now - getattr(self, "_revive_t", 0) < 60:
+            return False   # 还在启动中，或者刚试过：这句先用备用声音
+        self._revive_t = now
+
+        def bg():   # 在后台拉（CPU 版要 15 秒左右），这期间先用备用声音说，不卡住她
+            try:
+                self._ensure_server()
+                self._set_weights(*self._weights)
+            except Exception as e:  # noqa: BLE001
+                log.warning("GPT-SoVITS 重新拉起失败：%s（先用备用声音说）", e)
+        import threading
+
+        threading.Thread(target=bg, daemon=True, name="gsv-revive").start()
+        return False
+
+    def _fallback(self, text, why: str):
+        if not getattr(self, "_fallback_warned", False):
+            log.warning("GPT-SoVITS 用不了（%s），先用 Kokoro 说，服务恢复后自动换回", why)
+            self._fallback_warned = True
+        if self._kokoro is None:
+            self._kokoro = KokoroTTS(self.cfg.get("_kokoro", {}) or {}, self.voice)
+        return self._kokoro.synth(text)
 
     def synth(self, text):
-        params = {
-            "text": text, "text_lang": "zh",
-            "ref_audio_path": self.cfg.get("ref_audio_path", ""),
-            "prompt_text": self.cfg.get("prompt_text", ""),
-            "prompt_lang": self.cfg.get("prompt_lang", "zh"),
-            "media_type": "wav", "streaming_mode": False, "speed_factor": self.speed,
-        }
-        r = self.client.post(self.cfg.get("url", "http://127.0.0.1:9880/tts"), json=params)
+        if in_quiet_hours(self.quiet):
+            return self._quiet_fallback(text)
+        if not self._revive():
+            return self._fallback(text, f"连不上 {self.url}")
+        params = self._params(text, False)
+        import httpx
+
+        try:
+            r = self.client.post(self.cfg.get("url", "http://127.0.0.1:9880/tts"), json=params)
+        except httpx.ConnectError as e:   # 刚才还在，这一下挂了
+            return self._fallback(text, str(e))
         r.raise_for_status()
+        self._fallback_warned = False
         return _wav_bytes_to_np(r.content)
 
 
@@ -254,6 +644,8 @@ def build_tts(cfg: dict, voice: dict) -> TTS:
             continue
         try:
             sub = cfg.get(name, {}) if isinstance(cfg.get(name), dict) else {}
+            if name == "gptsovits":
+                sub = {**sub, "_kokoro": cfg.get("kokoro", {}) or {}}   # 安静时段改用 Kokoro
             t = cls(sub, voice) if name != "none" else NoTTS()
             if name != engine:
                 log.warning("语音引擎 %s 不可用，已改用 %s", engine, name)
