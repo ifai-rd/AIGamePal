@@ -16,7 +16,7 @@ def test_persona_loads():
     p = load_persona("fish_queen")
     assert p.name == "大肥鱼" and p.names["call"] == "仆人" and p.names["me"] == "本小姐"
     assert p.get("look", "skin") == "big_fat_fish"
-    assert p.get("address_rule", "required") == ["主人"]
+    assert "主人" in p.get("address_rule", "required") and "女王" in p.get("address_rule", "required")
     sp = p.system_prompt
     for w in ("护短", "调教有方", "复盘", "听好了，我只说一遍", "这是命令，不是建议", "允许你崇拜我", "绝不撒娇"):
         assert w in sp, w
@@ -51,6 +51,22 @@ def test_called_right_negation():
     for t in ["主人，这怎么打", "好吧主人，我错了", "主人你说得对，我没听"]:
         assert r.called_right(t), t
     assert any("叫我什么" in r.warn_line() for _ in range(5))
+
+
+def test_queen_titles_all_count():
+    """12-16 站长：叫“主人”“女王”“女王大人”都该算；人设里也写明，AI 不再嫌“主人”叫错了。"""
+    p = load_persona("fish_queen")
+    r = AddressRule.from_persona(p)
+    for t in ["主人，这怎么打", "女王，这怎么打", "女王大人，这怎么打", "女王陛下教教我", "陛下，钥匙在哪", "主人女王，帮帮我"]:
+        assert r.called_right(t), t
+    for t in ["你算什么女王", "你不是我主人", "这个怎么打"]:
+        assert not r.called_right(t), t
+    assert "女王大人" in p.get("system_prompt") and "都算叫对了" in p.get("system_prompt")
+    # 罢工中“主人，我不会打”是服软求教，不是顶嘴
+    r.on_user("这怎么打")
+    r.on_user("快说")
+    assert r.on_strike
+    assert "早这么乖" in r.on_user("女王大人，我不会打这个，教教我") and not r.on_strike
 
 
 def test_other_personas_unaffected():
@@ -139,6 +155,7 @@ if __name__ == "__main__":
     test_persona_loads()
     test_rule_state_machine()
     test_called_right_negation()
+    test_queen_titles_all_count()
     test_other_personas_unaffected()
     test_brain_reply_notes()
     test_recover_line_survives_nofound()

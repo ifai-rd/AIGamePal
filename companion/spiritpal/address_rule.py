@@ -3,7 +3,7 @@
 人设文件里写一段 [address_rule] 就开启（没写的角色完全不受影响）：
 
     [address_rule]
-    required = ["主人"]           # 玩家说话里带这些词之一才算叫对
+    required = ["主人", "女王"]   # 玩家说话里带这些词之一才算叫对（“女王大人”里有“女王”，也算）
     strike_after = 2              # 连着几句没叫就罢工（第 1 句只提醒）
     warn_lines = ["【生气】你叫我什么？"]       # 第一次没叫时直接念其中一句（不经过大模型，必定生效）
     strike = "你在罢工：……"                     # 罢工期间回答玩家、对游戏事件开口时给她的指示
@@ -21,8 +21,9 @@ import re
 
 log = logging.getLogger("spiritpal.address")
 
-DEFAULT_DEFIANCE = ["凭什么", "偏不", "就不", "我不", "你算什么", "你算老几", "闭嘴", "滚", "烦死", "管得着", "少管",
-                    "别管我", "爱叫不叫", "才不叫", "不叫"]
+# 不放“我不”“不叫”这种太短的：“主人，我不会打这个 Boss”是服软求教，不是顶嘴
+DEFAULT_DEFIANCE = ["凭什么", "偏不", "就不", "我不叫", "我不服", "你算什么", "你算老几", "闭嘴", "滚", "烦死", "管得着", "少管",
+                    "别管我", "爱叫不叫", "才不叫"]
 
 DEFAULT_WARN = "玩家这句话没有叫你“{word}”。这一句先不回答他的问题，只冷冷地反问一句“你叫我什么？”，十个字以内。"
 DEFAULT_STRIKE = ("【你在罢工】玩家不肯叫你“{word}”，你生气了：拒绝提供任何攻略、提示、建议和鼓励，"
@@ -42,7 +43,7 @@ class AddressRule:
             req = [req]
         self.required = [str(w) for w in req if str(w).strip()]
         self.strike_after = max(1, int(data.get("strike_after", 2)))
-        self.word = self.required[0] if self.required else ""
+        self.word = self.required[0] if self.required else ""   # 日志和默认指示里写的称呼
         self.warn_tmpl = data.get("warn") or DEFAULT_WARN
         self.strike_tmpl = data.get("strike") or DEFAULT_STRIKE
         self.recover_tmpl = data.get("recover") or DEFAULT_RECOVER
