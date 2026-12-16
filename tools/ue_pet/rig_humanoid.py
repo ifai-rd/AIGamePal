@@ -423,6 +423,22 @@ def a_idle(u):
     return ops, 0.0, 0.0
 
 
+def float_ops():
+    """原地漂浮的底子（腿垂着、双马尾垂着），说话和闲着的小动作都在这上面做。"""
+    return fly_ops(2, 4, 12, 16, 4, 10, 1, 1, head_up=-2) + [("thigh.R", X, -4)]
+
+
+def a_float(u):
+    """原地漂浮（12-16 站长：站定时腿还往后伸像在往前飞，不对）：身子直、两腿并拢自然垂着、膝盖微弯、脚尖朝下，
+    两手放松垂在身侧，双马尾自然垂下来。"""
+    p = u * pi2
+    ops = fly_ops(2 + 1.5 * s_(p), 4, 12 + 2 * s_(p + 1), 16 + 4 * s_(p + 0.5), 4, 10 + 3 * s_(p + 2), 1, 1,
+                  head_up=-2)
+    ops += [("thigh.R", X, -4), ("head", Z, 4 * s_(p + 0.7)), ("head", Y, 2 * s_(p + 1.9))]
+    ops += tails_ops(0, 2 * s_(p + 0.4), 3, p) + skirt_ops(0, 0, 0, 1.5, p)
+    return ops, 0.015 * s_(p - 0.8), 0.0
+
+
 def a_walk(u):
     p = u * pi2
     st = s_(p)
@@ -449,7 +465,7 @@ def make_fly(lean, flutter, bob, tail, skirt, arms_back, knee):
 
 def a_talk(u):
     p = u * pi2
-    ops = fly_ops(10, 20, 10, 40, 14, 14, 6, 4)
+    ops = float_ops()
     ops += [("head", X, 6 * s_(p * 3)), ("head", Y, 4 * s_(p)),
             ("upperarm.R", X, -75 - 8 * s_(p * 2)), ("upperarm.R", Y, -22), ("forearm.R", X, -35)]
     # 右手往前抬到胸口比划（12-16 实机：原来 -50 从正面看像往侧下方伸，加大往前、往里收一点）
@@ -465,7 +481,7 @@ def a_stretch(u):
 
 def a_look(u):
     y = s_(u * pi2) * 40 * bell(u, 0.15)
-    return fly_ops(8, 15, 10, 35, 12, 10, 5, 3) + [("chest", Z, y * 0.3), ("head", Z, y)], 0.0, 0.0
+    return float_ops() + [("chest", Z, y * 0.3), ("head", Z, y)], 0.0, 0.0
 
 
 def a_spin(u):
@@ -488,21 +504,21 @@ def a_wag(u):
     """没有尾巴：甩双马尾 + 裙摆转一圈。"""
     b = bell(u, 0.15)
     p = u * pi2 * 4
-    ops = fly_ops(8, 15, 10, 35, 12, 10, 5, 3) + [("pelvis", Z, 12 * s_(p) * b), ("head", Y, 8 * s_(p) * b)]
+    ops = float_ops() + [("pelvis", Z, 12 * s_(p) * b), ("head", Y, 8 * s_(p) * b)]
     ops += tails_ops(0, 18 * s_(p - 0.6) * b, 10 * b, p) + skirt_ops(0, 0, 0, 8 * b, p)
     return ops, 0.0, 0.0
 
 
 def a_wave(u):
     b = bell(u, 0.2)
-    ops = fly_ops(8, 15, 10, 35, 12, 10, 5, 3)
+    ops = float_ops()
     ops += [("upperarm.R", Y, 130 * b), ("forearm.R", Y, (30 + 25 * s_(u * pi2 * 3)) * b), ("head", Y, -8 * b)]
     return ops, 0.0, 0.0
 
 
 def a_scratch(u):
     b = bell(u, 0.25)
-    ops = fly_ops(8, 15, 10, 35, 12, 10, 5, 3)
+    ops = float_ops()
     ops += [("upperarm.L", Y, -150 * b), ("forearm.L", Y, -(100 + 10 * s_(u * pi2 * 6)) * b), ("head", Y, 10 * b)]
     return ops, 0.0, 0.0
 
@@ -510,14 +526,14 @@ def a_scratch(u):
 def a_doze(u):
     sink = (u / 0.85) ** 2 if u < 0.85 else max(0.0, 1 - (u - 0.85) / 0.05)
     jolt = s_((u - 0.85) / 0.12 * math.pi) if 0.85 < u < 0.97 else 0
-    ops = fly_ops(6, 10, 10, 30, 10, 10, 2, 2) + [("head", X, 28 * sink - 10 * jolt), ("head", Y, 6 * sink),
+    ops = float_ops() + [("head", X, 28 * sink - 10 * jolt), ("head", Y, 6 * sink),
                                                   ("chest", X, 6 * sink)]
     return ops, -0.03 * sink + 0.03 * jolt, 0.0
 
 
 ACTIONS = [
     ("idle", 60, a_idle), ("walk", 24, a_walk),
-    ("hover", 48, make_fly(10, 8, 0.02, 5, 3, 22, 40)),
+    ("hover", 48, make_fly(10, 8, 0.02, 5, 3, 22, 40)), ("float", 90, a_float),
     ("fly", 36, make_fly(24, 12, 0.015, 15, 7, 40, 70)),
     ("flyfast", 24, make_fly(36, 18, 0.01, 20, 12, 60, 85)),
     ("talk", 30, a_talk),
@@ -587,13 +603,13 @@ def turn_around(obj, rig, back=False):
 # 算出每根骨头相对静止姿势（飞行姿势）的转角，写成 Lua 表；游戏里 uepet.lua 按状态在这几个姿势之间平滑切换。
 # 姿势名: (取哪段动作, 取那段的第几成)
 POSE_FRAMES = {
-    "hover": ("hover", 0.0), "flyfast": ("flyfast", 0.0), "talk": ("talk", 0.25), "stand": ("idle", 0.0),
+    "hover": ("float", 0.0), "flyfast": ("flyfast", 0.0), "talk": ("talk", 0.25), "stand": ("idle", 0.0),
     "wave": ("wave", 0.5), "stretch": ("stretch", 0.5), "scratch": ("scratch", 0.5), "doze": ("doze", 0.8),
 }
-# 裙摆 8 片、双马尾第 2 节以后、脚不写（太多根，游戏里由 skirt、hair 总根整体摆）
+# 裙摆 8 片、双马尾第 4 节以后、脚不写（太多根，游戏里由 skirt、hair 总根整体摆）
 POSE_SKIP = ("root", "skirt0", "skirt1", "skirt2", "skirt3", "skirt4", "skirt5", "skirt6", "skirt7",
-             "twintail2.L", "twintail2.R", "twintail3.L", "twintail3.R", "twintail4.L", "twintail4.R",
-             "twintail5.L", "twintail5.R", "foot.L", "foot.R")
+             "twintail4.L", "twintail4.R", "twintail5.L", "twintail5.R", "foot.L", "foot.R")
+# 双马尾写到第 3 节：静止姿势（飞行）里双马尾往后飘，停下来时要垂下来，不然像钢针一样立在半空（12-16 站长）
 POSE_MIN_DEG = 6.0   # 所有姿势里相对父骨头都转不到这么多的骨头不写（省引擎调用）
 
 

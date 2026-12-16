@@ -17,7 +17,7 @@ return {
     IdleDelay = 2.5,            -- 站多久开始绕着你飞
     IdleOrbitRadius = 95,
     IdleOrbitPeriod = 9.0,
-    IdleStyle = "perch",        -- perch（站久了落到你肩上歇着）/ orbit（一直绕着你飞）
+    IdleStyle = "float",        -- float（飘在你身边轻轻浮动，12-16 默认）/ perch（站久了落到你肩上歇着；人形宠物会和角色穿模）/ orbit（一直绕着你飞）
     PerchDelay = 7,             -- 站多久落肩（秒）
     -- 落地走路（只对导入的高清模型）：你在地上走或站着时，它落到你身边地上跟着走；一跑、一跳、一打架就起飞
     GroundWalk = false,         -- 12-14 实机：站在地形（草地）上时还看不见，先默认关（打开时日志有“落地走路检查”）
@@ -144,7 +144,9 @@ return {
     PetCharFill = "",           -- 把借来材质的其它贴图换成纯色，去掉主角衣服的布纹，例："Mix=1,0.5,0,1; MaskTex=0,0,0,0"
     PetAnimMode = "bones",      -- bones：Lua 每帧转骨头（默认）；anim：放包里的动作资源（12-14 实机会崩，别用）
     PoseForce = "",             -- 排查用：一直摆某个关键姿势（hover flyfast talk stand wave stretch scratch doze，rest＝静止姿势）；settings.txt 里也能改
-    PoseBlend = 0.45,           -- 人形宠物（有 pose_<名字>.lua 关键姿势表）换姿势用几秒平滑过去；12-16 放打包动作也会崩，所以用姿势表
+    PoseBlend = 0.9,            -- 人形宠物（有 pose_<名字>.lua 关键姿势表）换姿势用几秒平滑过去（12-16 站长：0.45 太快像机器人）
+    HumanSwayScale = 0.5,       -- 人形宠物整体摇摆是大肥鱼的几倍（12-16 站长：动作要轻、要柔）
+    HumanHairSway = 8,          -- 人形宠物双马尾左右轻摆的角度（度）
     PetAnimate = true,          -- false：只摆模型不放动作（排查用）。这两个也能在 settings.txt 里改
     HDModel = true,
     HDDoubleSided = true,       -- 正反两面都画（防止模型朝向约定不同时看起来是空的）

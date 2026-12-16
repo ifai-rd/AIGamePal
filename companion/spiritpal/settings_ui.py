@@ -1883,9 +1883,9 @@ class SettingsWindow(QWidget):
         self.s_height = LabeledSlider(40, 180, 85, 5, "{:.0f} cm")
         self.s_height.changed.connect(lambda v: self._game_set("HeightOffset", int(v)))
         c.lay.addWidget(row("飞多高", self.s_height))
-        self.seg_idle = Segmented([("perch", "落在肩上"), ("orbit", "绕着你飞")], "perch")
+        self.seg_idle = Segmented([("float", "飘在身边"), ("perch", "落在肩上"), ("orbit", "绕着你飞")], "float")
         self.seg_idle.changed.connect(lambda k: self._game_set("IdleStyle", k))
-        c.lay.addWidget(row("你站着不动时", self.seg_idle, "落在肩上：站 7 秒后落到你肩上收起翅膀歇着，一动就起飞，最不挡视线。"))
+        c.lay.addWidget(row("你站着不动时", self.seg_idle, "飘在身边（默认）：停在你身侧偏后的地方轻轻浮动。落在肩上：站 7 秒后落到你肩上歇着，一动就起飞（人形宠物会和角色穿模）。"))
         pg.add(c)
 
         c2 = Card("战斗中", "in combat")
@@ -2021,7 +2021,7 @@ class SettingsWindow(QWidget):
         self.s_height.set_value(g["HeightOffset"])
         self.seg_combat.set_value(g["CombatMode"])
         self.seg_boss.set_value(g.get("BossBehavior", "hide"))
-        self.seg_idle.set_value(g.get("IdleStyle", "perch"))
+        self.seg_idle.set_value(g.get("IdleStyle", "float"))
         self._reload_skins()
         self.first_run = not (self.store.app_dir / "config.local.toml").exists()
         if self.first_run:

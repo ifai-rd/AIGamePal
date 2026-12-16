@@ -452,8 +452,9 @@ function Body.partMotion(role, t, w, hs, cfg, act, wgt, walk)
     elseif kind == "ear" then
         r = side * (math.sin(t * pi2 * 0.3 + (side > 0 and 0 or 1.7)) * 5)
     elseif kind == "hair" then
-        r = math.sin(t * pi2 * 0.4 + 1.2) * 3
-        p = -3 * flap
+        local ha = cfg.HDHairSway or 3                             -- 人形宠物的双马尾摆得大一点（像被风吹）
+        r = math.sin(t * pi2 * 0.4 + 1.2) * ha
+        p = math.sin(t * pi2 * 0.27 + 0.3) * ha * 0.5 - 3 * flap
     end
     if walk and walk.w > 0 then
         -- 走路：两条腿一前一后迈，手反着摆，尾巴跟着甩
@@ -538,9 +539,23 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
         local P = self.uePet.poses
         local partsAct = actParts
         if P and actKey and P.lib.poses[actKey] then partsAct = nil end
+        -- 人形宠物（12-16 站长试玩）：手跟着翅膀扇的幅度一抖一抖，像机器人；说话时整个人跟着头部挤压一跳一跳。
+        -- 她没有翅膀：不拿扇翅角度和头部挤压驱动，整体摇摆减半，手脚只做慢慢的轻摆，双马尾摆得明显一点
+        local wingM, hsM, cfgM = wing, headScale, self.cfg
+        if P then
+            wingM, hsM = 0, nil
+            if not self.humanCfg or self.humanCfgOf ~= self.cfg then
+                self.humanCfgOf = self.cfg
+                self.humanCfg = setmetatable({}, { __index = self.cfg })
+            end
+            cfgM = self.humanCfg
+            -- 每帧重算（settings.txt 实时改了也跟得上）
+            cfgM.HDSwayDeg = (self.cfg.HDSwayDeg or 8) * (self.cfg.HumanSwayScale or 0.5)
+            cfgM.HDHairSway = self.cfg.HumanHairSway or 8
+        end
         require("uepet").pose(self.uePet, {
-            body = (Body.hdMotion(t_, wing, headScale, self.cfg, actBody, actW, walk)),
-            part = function(role) return Body.partMotion(role, t_, wing, headScale, self.cfg, partsAct, actW, walk) end,
+            body = (Body.hdMotion(t_, wingM, hsM, cfgM, actBody, actW, walk)),
+            part = function(role) return Body.partMotion(role, t_, wingM, hsM, cfgM, partsAct, actW, walk) end,
             -- 12-16 实机：说话时头部挤压一跳一跳，拿它判断“在说话”会每 0.1 秒变一次，说话姿势一直摆不出来；用跟随状态里的说话标记
             frame = self.hdFrame, dt = dt, st = st, talking = (st and st.talking ~= nil) and st.talking or talking,
             act = actKey, blend = self.cfg.PoseBlend, force = self.cfg.PoseForce,

@@ -90,7 +90,7 @@ GAME_DEFAULTS = {
     "LightIntensity": 900,
     "CombatMode": "hide",       # 战斗时飞走（站长：进战斗一定要飞走）。老键 CombatBehavior=dodge 不再认，免得旧设置把她留在画面里
     "BossBehavior": "hide",
-    "IdleStyle": "perch",
+    "IdleStyle": "float",
     "Skin": "ayin",
     "ShowBubble": True,
     "ShowName": False,          # 头顶名字（老键 ShowNameTag 不再认：站长要默认不显示）

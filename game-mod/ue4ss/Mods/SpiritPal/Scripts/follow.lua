@@ -188,8 +188,16 @@ function Follow:anchor(input)
     ax = ax + v.X * c.LeadSeconds
     ay = ay + v.Y * c.LeadSeconds
 
-    -- 站着不动一段时间后，切到绕着玩家飞的椭圆巡游
-    if self.idleBlend > 0.001 then
+    -- 站着不动一段时间后：float（默认）就在原来的位置（身侧偏后）轻轻飘，orbit / perch 切到绕着玩家飞的椭圆巡游
+    if self.idleBlend > 0.001 and (c.IdleStyle or "float") == "float" then
+        -- 12-16 站长：不要落肩（人形宠物会和角色穿模），站定时就飘在身侧或身后。慢慢地、小幅度地漂
+        local a = self.t * 2 * pi / (c.FloatPeriod or 11)
+        local R = c.FloatRadius or 14
+        local ib = self.idleBlend * (1 - self.walkBlend)
+        ax = ax + (fx * R * sin(a) + rx * R * 0.7 * sin(a * 0.63 + 1.1)) * ib
+        ay = ay + (fy * R * sin(a) + ry * R * 0.7 * sin(a * 0.63 + 1.1)) * ib
+        az = az + 8 * sin(a * 1.4 + 0.5) * ib
+    elseif self.idleBlend > 0.001 then
         local w = 2 * pi / c.IdleOrbitPeriod
         local a = self.t * w
         local R = c.IdleOrbitRadius
@@ -285,7 +293,7 @@ function Follow:step(dt, input)
     if self.walkBlend < 1e-3 then self.walkBlend = 0 end
 
     -- 落肩：站够 PerchDelay 秒才落；一动就立刻起飞（起飞比落下快）。能下地走路时就在地上待着，不落肩
-    local perchOn = (c.IdleStyle or "perch") == "perch" and wantWalk == 0 and self.walkBlend < 0.5
+    local perchOn = (c.IdleStyle or "float") == "perch" and wantWalk == 0 and self.walkBlend < 0.5
     local wantPerch = (perchOn and self.idleTime > (c.PerchDelay or 7) and not input.talking) and 1 or 0
     local prate = wantPerch > self.perchBlend and 1.0 or 6.0
     self.perchBlend = self.perchBlend + (wantPerch - self.perchBlend) * min(1, dt * prate)

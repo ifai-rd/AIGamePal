@@ -75,7 +75,7 @@ def test_engine_calls_only_while_switching():
     L.execute("PET = P.build(BODY, CFG)")
     nb = int(L.eval("#PET.poses.bones"))
     nroles = int(L.eval("#PET.roles"))
-    assert 6 <= nb <= 14, nb
+    assert 6 <= nb <= 20, nb
     # 跟飞（静止姿势）：一开始就是它，不用切换，每帧只有原来的骨头轮流摆
     steady = L.eval("RUN(PET, 60, { speed = 200 }, false, nil, 0)")
     assert steady <= 60 * (nroles // 2 + 1), steady
@@ -87,6 +87,7 @@ def test_engine_calls_only_while_switching():
     after = L.eval("RUN(PET, 60, { speed = 0 }, false, nil, 90)")
     assert after <= 60 * (nroles // 2 + 1), after
     per_frame_switch = switch / 30
+    assert per_frame_switch <= nroles // 2 + 1 + nb / 3 + 1, per_frame_switch
     print(f"平时每帧 {after / 60:.1f} 次，切换时每帧 {per_frame_switch:.1f} 次（{nb} 根骨头隔帧设）")
 
 

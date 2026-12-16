@@ -360,7 +360,7 @@ end
 -- （tools/ue_pet/rig_humanoid.py 生成 Scripts/pose_<名字>.lua：每根骨头相对静止姿势的转角），
 -- 这里按状态挑一个姿势，在 PoseBlend 秒里从当前姿势平滑转过去：
 --   停着悬停 hover、快飞 flyfast、说话 talk、落地站着/走 stand、小动作 wave stretch scratch doze；正常跟飞就是静止姿势（飞行姿势）。
--- 引擎调用：只在切换的那零点几秒里、隔一帧把表里的骨头（约 12 根）按父在前的顺序设一遍；切换完就不再调用，
+-- 引擎调用：只在切换的那一秒里、每帧轮流设表里三分之一的骨头（约 17 根，按父在前的顺序）；切换完就不再调用，
 -- 平时还是原来的“几根骨头轮流轻摆”。
 M.ID = { X = 0, Y = 0, Z = 0, W = 1 }
 
@@ -442,10 +442,12 @@ function M.poseStep(pet, P, m)
     end
     if P.t >= 1 then return done end
     P.t = math.min(1, P.t + (m.dt or 1 / 60) / math.max(0.05, m.blend or 0.45))
-    if P.t < 1 and ((m.frame or 0) % 2) == 1 then return done end   -- 隔一帧设一次，最后一下一定设
+    -- 姿势表约 17 根骨头（含双马尾三节）：切换中每帧轮流设三分之一，最后一下全设
+    local grp = P.t < 1 and ((m.frame or 0) % 3) or nil
     local k = P.t * P.t * (3 - 2 * P.t)
     local target = want and P.lib.poses[want] or {}
-    for _, b in ipairs(P.bones) do
+    for i, b in ipairs(P.bones) do
+      if not grp or (i % 3) == grp then
         local tq = target[b]
         tq = tq and { X = tq[1], Y = tq[2], Z = tq[3], W = tq[4] } or M.ID
         local q = M.slerp(P.from[b], tq, k)
@@ -454,6 +456,7 @@ function M.poseStep(pet, P, m)
         if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(M.poseSway(P, b, m.part(b))), base) end
         U.ok(pet.comp, "SetBoneRotationByName", FName(b), M.quatToRot(base), 1)
         done[b] = true
+      end
     end
     return done
 end
