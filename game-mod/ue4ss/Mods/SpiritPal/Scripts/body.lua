@@ -492,7 +492,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
         walk = { w = st.walk, step = st.step or 0, mv = math.min(1, (st.speed or 0) / 90) }
     end
     -- 待机小动作：平静时（没在使劲扇翅飞、没在说话）隔一阵做一个；纯 Lua 计算，不多调引擎
-    local actBody, actParts, actW
+    local actBody, actParts, actW, actKey, talking
     if self.hdPartCount > 0 or self.hasHD then
         if self.acts == nil then
             local roles = {}
@@ -510,7 +510,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             end
             self.acts = IA.new(acfg, IA.hasFrom(roles))
         end
-        local talking = headScale and math.abs((headScale.Z or 1) - 1) > 0.02
+        talking = headScale and math.abs((headScale.Z or 1) - 1) > 0.02
         -- 站着不动或落在肩上、不在战斗、不在说话时才做
         local calm = not talking
         if st then
@@ -519,6 +519,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
         end
         local key
         actBody, actParts, key, actW = self.acts:update(dt or 1 / 60, calm)
+        actKey = key
         if key and key ~= self.actLogged then
             self.actLogged = key
             U.log("小动作：" .. tostring(require("idleacts").CLIPS[key].name))
@@ -533,10 +534,14 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
     if self.uePet and self.uePet.mode == "bones" and self.cfg.HDAnimate ~= false then
         -- 转骨头：和导入模型的部件一样的算法，每帧整体 1 次 + 骨头轮流
         local t_ = self.hdTime or 0
+        -- 有关键姿势表（人形宠物）而且表里有这个小动作：手脚由姿势表摆，不再叠小动作原来的部件转角（那是给大肥鱼调的）
+        local P = self.uePet.poses
+        local partsAct = actParts
+        if P and actKey and P.lib.poses[actKey] then partsAct = nil end
         require("uepet").pose(self.uePet, {
             body = (Body.hdMotion(t_, wing, headScale, self.cfg, actBody, actW, walk)),
-            part = function(role) return Body.partMotion(role, t_, wing, headScale, self.cfg, actParts, actW, walk) end,
-            frame = self.hdFrame,
+            part = function(role) return Body.partMotion(role, t_, wing, headScale, self.cfg, partsAct, actW, walk) end,
+            frame = self.hdFrame, dt = dt, st = st, talking = talking, act = actKey, blend = self.cfg.PoseBlend,
         })
     end
     for pi_, p in ipairs(self.parts) do

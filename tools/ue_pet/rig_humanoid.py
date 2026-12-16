@@ -1,0 +1,790 @@
+"""Blender 脚本：给“人形”宠物（比如金发女王 Aurelia）加一套能柔和弯曲的骨骼，摆飞行姿势，出预览图。
+
+和 rig_pet.py 的区别：rig_pet.py 是每块整块跟一根骨头硬转（适合大肥鱼那种拆块模型）；
+这里是真正的蒙皮：肩、肘、膝、腰这些关节处的顶点按离骨头的远近分权重，弯起来是柔和的。
+另外给裙摆加 8 根骨头、每条双马尾加 5 节骨链，飞的时候能往后飘。
+
+    blender -b -P tools/ue_pet/rig_humanoid.py -- 输入.glb 输出文件夹 [--preview]
+    （也可以 pip install bpy 后直接 python rig_humanoid.py -- ...）
+
+做了什么：
+1. 读入模型，按“互不相连的部件”分组，再按位置认出是头、双马尾、身子、袖子、手臂、手指、裙子、腿、鞋。
+2. 补结构（12-16 检查发现衣服下面没有身体）：在裙子里补一个髋部（白色衬裤），腿往后弯时大腿根不会露出空洞。
+   手臂上端藏在袖子里，袖子和上臂绑在同一根骨头上，抬手时一起动，不会露缝。
+3. 加骨骼（关节位置在 JOINTS 里，按 Aurelia 量好的；换别的模型要重新量）。
+4. 算权重：每个顶点只在“它那类部件允许的骨头”里，按到骨头线段的距离分权重（距离 4 次方反比，最多 3 根）。
+   裙摆按高度从髋部渐变到裙摆骨头。
+5. 摆飞行姿势（参考站长给的 blonde_princess_fly_pose.png）：身体前倾、双臂往后张开、一条腿往后弯、双马尾往后飘。
+6. 做 14 段动作（名字和 rig_pet.py 一样：idle walk hover fly flyfast talk stretch look spin hop wag wave scratch doze），
+   飞行类动作都在第 5 步的姿势上加起伏；双马尾和裙摆带波浪，越往梢越慢半拍。
+7. 导出前（12-16 实机第一轮后改）：默认把飞行姿势做成静止姿势（--rest fly），因为游戏只能用 Lua 每帧转几根骨头，
+   放打包动作会崩；上臂、大腿、头、裙摆总根、双马尾总根用游戏认的名字（arm_l arm_r leg_l leg_r head skirt hair），
+   Lua 在飞行姿势上叠小幅摆动。导出时缩到 --height 厘米（默认 43，游戏里 PetScale=1）、转 --turn 度（默认 90，实机测定；游戏里 PetYaw=0）。
+   进虚幻打包时颜色用（12-16 实机三组对比选的 B 组）：
+   build_pet_pak.ps1 ... -Name Aurelia -WithMaterial -ExtraArgs '--vec="Albedo_Controls=1.2,0.9,1.3,0"'
+8. 关键姿势表 pose_<名字>.lua（12-16：游戏放打包动作必崩）：从动作里挑几帧，写每根骨头相对静止姿势的转角，
+   拷到 game-mod/ue4ss/Mods/SpiritPal/Scripts/，游戏里 uepet.lua 按状态在这几个姿势之间平滑切换。
+9. 输出：<名字>.fbx（骨骼模型 + 14 段动作，直接给 build_pet_pak.ps1）、rigged.blend、<名字>_rigged.glb，
+   --preview 时出 preview_rest.png、preview_fly.png（各四个角度）和 preview_actions.png（每段动作 4 帧）。
+"""
+import math
+import os
+import sys
+
+import bpy  # 必须在 bmesh 之前（用 pip 装的 bpy 时）
+import bmesh
+import numpy as np
+from mathutils import Matrix, Vector
+
+argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+if len(argv) < 2:
+    raise SystemExit("用法：rig_humanoid.py -- 输入.glb 输出文件夹 [--preview] [--size 512] [--height 43] [--rest fly|a] [--turn 90]")
+SRC, OUT = argv[0], argv[1]
+PREVIEW = "--preview" in argv
+SIZE = int(argv[argv.index("--size") + 1]) if "--size" in argv else 512
+# 导出高度（厘米）。12-16 实机：160 厘米原大要 PetScale=0.27 才和大肥鱼一样大（约 43 厘米）。导出时直接缩好，游戏里 PetScale=1
+HEIGHT_CM = float(argv[argv.index("--height") + 1]) if "--height" in argv else 43.0
+# 静止姿势：fly（默认）= 把飞行姿势做成模型的静止姿势。12-16 实机：游戏只能“Lua 每帧转几根骨头”（放打包动作会崩），
+# 静止姿势是 A 字站姿的话，她在游戏里就一直站着悬空。a = 保留原来的 A 字站姿（以后能放动作了再用）
+REST = argv[argv.index("--rest") + 1] if "--rest" in argv else "fly"
+# 导出前绕竖轴转几度（Blender 里逆时针为正；虚幻里相当于 PetYaw 取反）。
+# 12-16 实机第三轮：转 180 度导出后要 PetYaw=90 才对（跑远看到后脑勺、朝镜头跑看到脸），所以默认转 90 度，游戏里 PetYaw=0
+TURN_DEG = float(argv[argv.index("--turn") + 1]) if "--turn" in argv else 90.0
+NAME = os.path.splitext(os.path.basename(SRC))[0]
+os.makedirs(OUT, exist_ok=True)
+
+# ---------------- 关节位置（Blender 坐标：Z 朝上、脸朝 -Y、角色的左手在 +X），单位米，模型高 1.6
+# 按 Aurelia.glb 各部件的截面中心量出来的。左右对称，只写左边（+X），右边自动镜像。
+JOINTS = {
+    "pelvis": ((0, -0.025, 0.86), (0, -0.03, 1.00)),
+    "spine": ((0, -0.03, 1.00), (0, -0.025, 1.12)),
+    "chest": ((0, -0.025, 1.12), (0, -0.01, 1.24)),
+    "neck": ((0, -0.01, 1.24), (0, -0.01, 1.30)),
+    "head": ((0, -0.01, 1.30), (0, -0.01, 1.55)),
+    "upperarm.L": ((0.125, 0.015, 1.19), (0.19, 0.02, 1.0)),
+    "forearm.L": ((0.19, 0.02, 1.0), (0.245, 0.02, 0.855)),
+    "hand.L": ((0.245, 0.02, 0.855), (0.31, 0.02, 0.73)),
+    "thigh.L": ((0.068, -0.025, 0.86), (0.066, -0.01, 0.47)),
+    "shin.L": ((0.066, -0.01, 0.47), (0.056, 0.0, 0.09)),
+    "foot.L": ((0.056, 0.0, 0.09), (0.052, -0.085, 0.02)),
+}
+PARENT = {
+    "pelvis": None, "spine": "pelvis", "chest": "spine", "neck": "chest", "head": "neck",
+    "upperarm": "chest", "forearm": "upperarm", "hand": "forearm",
+    "thigh": "pelvis", "shin": "thigh", "foot": "shin",
+}
+# 双马尾骨链：从发圈往下沿发束中心
+TAIL_PTS = [(0.146, 0.078, 1.494), (0.182, 0.104, 1.407), (0.21, 0.121, 1.27),
+            (0.27, 0.165, 1.132), (0.298, 0.176, 1.007), (0.312, 0.171, 0.88)]
+# 裙摆：腰口（高 0.93、半径约 0.1）到下摆（高 0.61、半径约 0.26），8 个方向
+SKIRT_TOP, SKIRT_BOT, SKIRT_R0, SKIRT_R1, SKIRT_CY = 0.93, 0.61, 0.10, 0.26, -0.025
+SKIRT_N = 8
+
+
+# 游戏里 Lua 按名字找骨头来转（uepet.lua 的 BONE_ROLES：head arm_l arm_r leg_l leg_r skirt hair ……），
+# 这几根用游戏认的名字，其余照常。arm=上臂（前臂、手跟着动），leg=大腿，hair=两条双马尾的总根，skirt=裙摆总根
+GAME_NAMES = {"upperarm.L": "arm_l", "upperarm.R": "arm_r", "thigh.L": "leg_l", "thigh.R": "leg_r"}
+
+
+def N(name):
+    return GAME_NAMES.get(name, name)
+
+
+# 贴图修补（12-16 检查：后脑发片贴图上画了一道锯齿分缝，近看像头裂开）。
+# 每项 (上, 下, 左, 右)，像素坐标（2048 贴图、左上角为原点）：这几行用上下两行的颜色渐变盖掉。换模型要重新找
+TEXTURE_FIXES = [(1044, 1078, 440, 735)]
+
+
+def fix_texture():
+    for im in bpy.data.images:
+        w, h = im.size
+        if w == 0 or not TEXTURE_FIXES:
+            continue
+        px = np.array(im.pixels[:], dtype=np.float32).reshape(h, w, 4)[::-1]   # 翻成左上角原点
+        k = w / 2048.0
+        for y0, y1, x0, x1 in TEXTURE_FIXES:
+            y0, y1, x0, x1 = int(y0 * k), int(y1 * k), int(x0 * k), int(x1 * k)
+            top, bot = px[y0 - 1, x0:x1].copy(), px[y1, x0:x1].copy()
+            for y in range(y0, y1):
+                t = (y - y0 + 1) / (y1 - y0 + 1)
+                px[y, x0:x1] = top * (1 - t) + bot * t
+        im.pixels[:] = px[::-1].ravel()
+        im.pack()
+
+
+def mirror(p):
+    return (-p[0], p[1], p[2])
+
+
+# ---------------- 读入、分部件
+def load():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=SRC)
+    obj = [o for o in bpy.context.scene.objects if o.type == "MESH"][0]
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    fix_texture()
+    return obj
+
+
+def loose_parts(obj):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.verts.ensure_lookup_table()
+    seen, parts = set(), []
+    for v in bm.verts:
+        if v.index in seen:
+            continue
+        stack, comp = [v], []
+        seen.add(v.index)
+        while stack:
+            x = stack.pop()
+            comp.append(x.index)
+            for e in x.link_edges:
+                y = e.other_vert(x)
+                if y.index not in seen:
+                    seen.add(y.index)
+                    stack.append(y)
+        parts.append(comp)
+    bm.free()
+    return parts
+
+
+def classify(co, idx):
+    p = co[idx]
+    mn, mx, c = p.min(0), p.max(0), p.mean(0)
+    side = "L" if c[0] > 0 else "R"
+    if mx[2] < 0.11:
+        return "foot." + side
+    if mn[2] < 0.05 and mx[2] > 0.8:
+        return "leg." + side
+    if abs(c[0]) > 0.2 and mn[2] > 0.68 and mx[2] < 0.8:
+        return "finger." + side
+    if mx[2] < 0.96 and mn[2] > 0.55 and (mx[0] - mn[0]) > 0.3:
+        return "skirt"
+    if abs(c[0]) > 0.15 and mn[2] < 0.8 and mx[2] < 1.1:
+        return "arm." + side
+    if mn[2] < 1.2 and abs(c[0]) > 0.18 and c[1] > 0.05:
+        return "twintail." + side
+    if abs(c[0]) > 0.09 and 0.99 < c[2] < 1.25 and mx[2] < 1.24:
+        return "sleeve." + side
+    if c[2] < 1.28:
+        return "torso"
+    return "head"
+
+
+# ---------------- 补髋部：裙子里一个白色的椭球（衬裤），挡住大腿根
+def add_hips(obj, co, kinds, parts):
+    me = obj.data
+    uv = me.uv_layers.active.data
+    # 取长袜（腿部件靠上一点）的 UV，颜色是白的
+    leg = [i for i, k in zip(range(len(parts)), kinds) if k == "leg.L"][0]
+    legv = parts[leg]
+    ref_v = min(legv, key=lambda v: abs(co[v][2] - 0.7) + abs(co[v][1] - 0.04))
+    ref_uv = None
+    for loop in me.loops:
+        if loop.vertex_index == ref_v:
+            ref_uv = uv[loop.index].uv.copy()
+            break
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    n0 = len(bm.verts)
+    ret = bmesh.ops.create_uvsphere(bm, u_segments=16, v_segments=10, radius=1.0)
+    for v in ret["verts"]:
+        v.co = Vector((v.co.x * 0.135, v.co.y * 0.10 - 0.028, v.co.z * 0.075 + 0.875))
+    uvl = bm.loops.layers.uv.active
+    for f in {f for v in ret["verts"] for f in v.link_faces}:
+        f.material_index = 0
+        for loop in f.loops:
+            loop[uvl].uv = ref_uv
+    bm.to_mesh(me)
+    bm.free()
+    return list(range(n0, len(me.vertices)))
+
+
+# ---------------- 骨骼
+def build_armature():
+    arm = bpy.data.armatures.new(NAME + "_Skeleton")
+    rig = bpy.data.objects.new(NAME + "_Rig", arm)
+    bpy.context.scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = arm.edit_bones
+    root = eb.new("root")
+    root.head, root.tail = (0, 0, 0), (0, 0, 0.15)
+
+    def add(name, h, t, parent):
+        b = eb.new(N(name))
+        b.head, b.tail = h, t
+        b.parent = eb[N(parent)] if parent else root
+        b.use_connect = False
+        return b
+
+    for name, (h, t) in JOINTS.items():
+        base = name.split(".")[0]
+        par = PARENT[base]
+        if name.endswith(".L"):
+            add(name, h, t, par + ".L" if par in ("upperarm", "forearm", "thigh", "shin") else par)
+            add(name[:-2] + ".R", mirror(h), mirror(t),
+                par + ".R" if par in ("upperarm", "forearm", "thigh", "shin") else par)
+        else:
+            add(name, h, t, par)
+    add("hair", (0, 0.06, 1.47), (0, 0.13, 1.42), "head")       # 双马尾总根（后脑），没有权重，转它两条一起甩
+    add("skirt", (0, SKIRT_CY, SKIRT_TOP), (0, SKIRT_CY, SKIRT_BOT + 0.1), "pelvis")   # 裙摆总根
+    for side, f in (("L", lambda p: p), ("R", mirror)):
+        prev = "hair"
+        for i in range(len(TAIL_PTS) - 1):
+            nm = f"twintail{i + 1}.{side}"
+            add(nm, f(TAIL_PTS[i]), f(TAIL_PTS[i + 1]), prev)
+            prev = nm
+    for i in range(SKIRT_N):
+        a = 2 * math.pi * i / SKIRT_N
+        d = (math.sin(a), -math.cos(a))  # i=0 正前方（-Y）
+        h = (d[0] * SKIRT_R0, SKIRT_CY + d[1] * SKIRT_R0, SKIRT_TOP)
+        t = (d[0] * SKIRT_R1, SKIRT_CY + d[1] * SKIRT_R1, SKIRT_BOT)
+        add(f"skirt{i}", h, t, "skirt")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return rig
+
+
+def seg_dist(p, a, b):
+    ab = b - a
+    t = np.clip(((p - a) @ ab) / (ab @ ab), 0, 1)
+    return np.linalg.norm(p - (a + t[:, None] * ab), axis=1), t
+
+
+ALLOWED = {  # 写的是本脚本里的骨头名，用 N() 换成实际名字
+    "head": ["head"],
+    "torso": ["pelvis", "spine", "chest", "neck", "head"],
+    "sleeve": ["upperarm.{s}", "chest"],
+    "arm": ["upperarm.{s}", "forearm.{s}", "hand.{s}"],
+    "finger": ["hand.{s}"],
+    "leg": ["thigh.{s}", "shin.{s}", "foot.{s}"],
+    "foot": ["foot.{s}"],
+    "twintail": ["head"] + [f"twintail{i}.{{s}}" for i in range(1, len(TAIL_PTS))],
+    "hips": ["pelvis", "thigh.L", "thigh.R"],
+}
+BIAS = {"chest": 3.0, "head": 0.6}   # 袖子主要跟上臂；双马尾根部才跟头
+
+
+def skin(obj, rig, co, groups):
+    bones = {b.name: (np.array(b.head_local), np.array(b.tail_local)) for b in rig.data.bones}
+    vg = {n: obj.vertex_groups.new(name=n) for n in bones if n != "root"}
+    for kind, idx in groups.items():
+        idx = np.array(idx)
+        p = co[idx]
+        base, _, side = kind.partition(".")
+        if base == "skirt":
+            _skin_skirt(p, idx, bones, vg)
+            continue
+        names = [N(n.format(s=side)) for n in ALLOWED[base]]
+        d = np.stack([seg_dist(p, *bones[n])[0] * BIAS.get(n, 1.0) for n in names], 1)
+        w = 1.0 / (d + 0.004) ** 4
+        _assign(w, names, idx, vg)
+
+
+def _skin_skirt(p, idx, bones, vg):
+    names = [f"skirt{i}" for i in range(SKIRT_N)]
+    ang = np.arctan2(p[:, 0], -(p[:, 1] - SKIRT_CY))
+    w = []
+    for i in range(SKIRT_N):
+        a = 2 * math.pi * i / SKIRT_N
+        da = np.abs((ang - a + math.pi) % (2 * math.pi) - math.pi)
+        w.append(np.clip(1 - da / (2 * math.pi / SKIRT_N), 0, 1))
+    w = np.stack(w, 1)
+    t = np.clip((SKIRT_TOP - p[:, 2]) / (SKIRT_TOP - SKIRT_BOT), 0, 1) ** 0.8
+    w = w / w.sum(1, keepdims=True) * t[:, None]
+    w = np.concatenate([w, (1 - t)[:, None]], 1)
+    _assign(w, names + ["pelvis"], idx, vg)
+
+
+def _assign(w, names, idx, vg):
+    k = min(3, len(names))
+    top = np.argsort(-w, 1)[:, :k]
+    for row, vi in enumerate(idx):
+        ws = w[row, top[row]]
+        ws = ws / ws.sum()
+        for j, wt in zip(top[row], ws):
+            if wt > 0.01:
+                vg[names[j]].add([int(vi)], float(wt), "ADD")
+
+
+# ---------------- 摆姿势：在骨架空间里绕关节转（世界轴），从父到子依次做
+def rotate_bone(rig, name, axis, deg):
+    pb = rig.pose.bones[N(name)]
+    bpy.context.view_layer.update()
+    head = pb.matrix.to_translation()
+    r = Matrix.Rotation(math.radians(deg), 4, Vector(axis).normalized())
+    pb.matrix = Matrix.Translation(head) @ r @ Matrix.Translation(-head) @ pb.matrix
+    bpy.context.view_layer.update()
+
+
+X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+DEPTH = {}
+
+
+def bone_depth(rig, name):
+    if name not in DEPTH:
+        b, d = rig.data.bones[N(name)], 0
+        while b.parent:
+            b, d = b.parent, d + 1
+        DEPTH[name] = d
+    return DEPTH[name]
+
+
+def apply_pose(rig, ops, lift=0.0, turn=0.0):
+    """ops：[(骨头, 世界轴, 角度), ...]。先清空，再按“父在前”的顺序绕关节转；lift 整体抬高（米），turn 绕竖轴转（度）。"""
+    for pb in rig.pose.bones:
+        pb.matrix_basis = Matrix.Identity(4)
+    bpy.context.view_layer.update()
+    root = rig.pose.bones["root"]
+    root.matrix = Matrix.Translation((0, 0, lift)) @ Matrix.Rotation(math.radians(turn), 4, "Z") @ root.matrix
+    order = sorted(range(len(ops)), key=lambda i: (bone_depth(rig, ops[i][0]), i))
+    for i in order:
+        name, axis, deg = ops[i]
+        if abs(deg) > 1e-4:
+            rotate_bone(rig, name, axis, deg)
+
+
+def sides(fn):
+    return [op for s, sg in (("L", 1), ("R", -1)) for op in fn(s, sg)]
+
+
+def tails_ops(back, sway=0.0, wave=0.0, phase=0.0):
+    """双马尾：back 往后飘的程度（度/节），sway 左右甩，wave 沿发束传的波（越往梢越慢半拍）。"""
+    ops = []
+    for s, sg in (("L", 1), ("R", -1)):
+        for i in range(1, len(TAIL_PTS)):
+            w = wave * math.sin(phase - i * 0.7)
+            ops.append((f"twintail{i}.{s}", X, back * (0.5 + 0.1 * i) + w))
+            ops.append((f"twintail{i}.{s}", Y, -3 * sg + sway))
+    return ops
+
+
+def skirt_ops(back_flare, front_flare=-3.0, extra_left_back=0.0, ripple=0.0, phase=0.0):
+    ops = []
+    for i in range(SKIRT_N):
+        a = 2 * math.pi * i / SKIRT_N
+        back = -math.cos(a)
+        flare = front_flare * (1 - back) / 2 + back_flare * (1 + back) / 2
+        if math.sin(a) > 0.3 and back > 0.3:
+            flare += extra_left_back
+        flare += ripple * math.sin(phase + i * 2 * math.pi / SKIRT_N * 2)
+        ops.append((f"skirt{i}", (math.cos(a), math.sin(a), 0), -flare))
+    return ops
+
+
+def fly_ops(lean=24.0, arms_back=40.0, arms_out=12.0, knee=70.0, thigh=30.0, other_knee=22.0, tail_back=15.0,
+            skirt_back=7.0, head_up=None):
+    """飞行姿势（参考站长给的图）：身体前倾、双臂往后张开、左腿屈膝往后、双马尾往后飘。
+    角度都绕世界轴（右手定则）：绕 X 转正角度 = 朝下的骨头往后（+Y）摆、朝上的骨头往前（-Y）倒。"""
+    head_up = lean * 0.75 if head_up is None else head_up
+    ops = [("pelvis", X, lean), ("chest", X, -lean / 3), ("head", X, -head_up), ("head", Z, -8)]
+    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -arms_out * sg), (f"upperarm.{s}", X, arms_back),
+                                (f"forearm.{s}", X, arms_back * 0.3)])
+    ops += [("upperarm.R", Y, 14),
+            ("thigh.L", X, thigh), ("shin.L", X, knee), ("foot.L", X, 25),
+            ("thigh.R", X, thigh * 0.2), ("shin.R", X, other_knee), ("foot.R", X, 30)]
+    ops += tails_ops(tail_back)
+    ops += skirt_ops(skirt_back, 3.0, 6.0)
+    return ops
+
+
+def fly_pose(rig):
+    apply_pose(rig, fly_ops())
+
+
+# ---------------- 动作（30 帧/秒，原地，名字和 rig_pet.py 一样，游戏里 config 的 PetAnims 直接对得上）
+FPS = 30
+MODEL_H = 1.60   # 原模型高（米）
+s_, pi2 = math.sin, 2 * math.pi
+
+
+def bell(u, edge=0.2):
+    if u <= 0 or u >= 1:
+        return 0.0
+    a = min(1.0, u / edge, (1 - u) / edge)
+    return a * a * (3 - 2 * a)
+
+
+def stand_ops(breath=0.0, sway=0.0):
+    """站着：手臂比 A 字站姿收一点，自然下垂。"""
+    ops = [("pelvis", Y, sway), ("chest", X, -breath), ("head", X, breath * 0.5)]
+    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, 14 * sg), (f"forearm.{s}", X, -8)])
+    ops += tails_ops(0, sway * 0.5)
+    return ops
+
+
+def a_idle(u):
+    p = u * pi2
+    ops = stand_ops(1.5 * s_(p), 1.2 * s_(p + 1.3))
+    ops += [("head", Z, 6 * s_(p + 2.1)), ("head", Y, 3 * s_(p + 0.8))]
+    return ops, 0.0, 0.0
+
+
+def a_walk(u):
+    p = u * pi2
+    st = s_(p)
+    ops = [("pelvis", Z, st * 5), ("pelvis", X, 3), ("chest", Z, -st * 7)]
+    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, 12 * sg), (f"upperarm.{s}", X, -st * 22 * sg),
+                                (f"forearm.{s}", X, -12)])
+    ops += [("thigh.L", X, st * 26), ("thigh.R", X, -st * 26),
+            ("shin.L", X, max(0.0, -s_(p + 1.2)) * 40), ("shin.R", X, max(0.0, s_(p + 1.2)) * 40)]
+    ops += tails_ops(4, 0, 6, p * 2) + skirt_ops(2, 2, 0, 3, p * 2)
+    return ops, abs(st) * 0.012, 0.0
+
+
+def make_fly(lean, flutter, bob, tail, skirt, arms_back, knee):
+    def f(u):
+        p = u * pi2
+        ops = fly_ops(lean + 2 * s_(p), arms_back + 6 * s_(p + 0.5), 12, knee + flutter * s_(p * 2),
+                      28 + flutter * 0.4 * s_(p * 2 + 1), 22 + flutter * 0.5 * s_(p * 2 + 2.5),
+                      tail, skirt)
+        ops += tails_ops(0, 0, 4 + tail * 0.3, p * 2) + skirt_ops(0, 0, 0, 2 + skirt * 0.3, p * 2)
+        ops += [("head", Z, 4 * s_(p))]
+        return ops, bob * s_(p - 0.8), 0.0
+    return f
+
+
+def a_talk(u):
+    p = u * pi2
+    ops = fly_ops(10, 20, 10, 40, 14, 14, 6, 4)
+    ops += [("head", X, 6 * s_(p * 3)), ("head", Y, 4 * s_(p)),
+            ("upperarm.R", X, -50 - 10 * s_(p * 2)), ("forearm.R", X, -50)]   # 右手抬起来比划
+    return ops, 0.01 * s_(p), 0.0
+
+
+def a_stretch(u):
+    up = bell(u, 0.3)
+    ops = stand_ops() + [("chest", X, 10 * up), ("head", X, 18 * up)]
+    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -150 * up * sg)])
+    return ops, 0.02 * up, 0.0
+
+
+def a_look(u):
+    y = s_(u * pi2) * 40 * bell(u, 0.15)
+    return fly_ops(8, 15, 10, 35, 12, 10, 5, 3) + [("chest", Z, y * 0.3), ("head", Z, y)], 0.0, 0.0
+
+
+def a_spin(u):
+    sm = u * u * (3 - 2 * u)
+    hop = s_(u * math.pi)
+    ops = fly_ops(4, 10, 40 * hop + 10, 30, 10, 10, 30 * hop, 25 * hop)
+    return ops, 0.08 * hop, 360 * sm
+
+
+def a_hop(u):
+    k = (u * 2) % 1
+    up = max(0.0, s_(k * math.pi))
+    ops = stand_ops() + sides(lambda s, sg: [(f"upperarm.{s}", Y, -40 * up * sg)])
+    ops += [("thigh.L", X, -25 * up), ("thigh.R", X, -25 * up), ("shin.L", X, 50 * up), ("shin.R", X, 50 * up)]
+    ops += tails_ops(-15 * up) + skirt_ops(-6 * up, -6 * up)
+    return ops, 0.12 * up, 0.0
+
+
+def a_wag(u):
+    """没有尾巴：甩双马尾 + 裙摆转一圈。"""
+    b = bell(u, 0.15)
+    p = u * pi2 * 4
+    ops = fly_ops(8, 15, 10, 35, 12, 10, 5, 3) + [("pelvis", Z, 12 * s_(p) * b), ("head", Y, 8 * s_(p) * b)]
+    ops += tails_ops(0, 18 * s_(p - 0.6) * b, 10 * b, p) + skirt_ops(0, 0, 0, 8 * b, p)
+    return ops, 0.0, 0.0
+
+
+def a_wave(u):
+    b = bell(u, 0.2)
+    ops = fly_ops(8, 15, 10, 35, 12, 10, 5, 3)
+    ops += [("upperarm.R", Y, 130 * b), ("forearm.R", Y, (30 + 25 * s_(u * pi2 * 3)) * b), ("head", Y, -8 * b)]
+    return ops, 0.0, 0.0
+
+
+def a_scratch(u):
+    b = bell(u, 0.25)
+    ops = fly_ops(8, 15, 10, 35, 12, 10, 5, 3)
+    ops += [("upperarm.L", Y, -150 * b), ("forearm.L", Y, -(100 + 10 * s_(u * pi2 * 6)) * b), ("head", Y, 10 * b)]
+    return ops, 0.0, 0.0
+
+
+def a_doze(u):
+    sink = (u / 0.85) ** 2 if u < 0.85 else max(0.0, 1 - (u - 0.85) / 0.05)
+    jolt = s_((u - 0.85) / 0.12 * math.pi) if 0.85 < u < 0.97 else 0
+    ops = fly_ops(6, 10, 10, 30, 10, 10, 2, 2) + [("head", X, 28 * sink - 10 * jolt), ("head", Y, 6 * sink),
+                                                  ("chest", X, 6 * sink)]
+    return ops, -0.03 * sink + 0.03 * jolt, 0.0
+
+
+ACTIONS = [
+    ("idle", 60, a_idle), ("walk", 24, a_walk),
+    ("hover", 48, make_fly(10, 8, 0.02, 5, 3, 22, 40)),
+    ("fly", 36, make_fly(24, 12, 0.015, 15, 7, 40, 70)),
+    ("flyfast", 24, make_fly(36, 18, 0.01, 20, 12, 60, 85)),
+    ("talk", 30, a_talk),
+    ("stretch", 78, a_stretch), ("look", 90, a_look), ("spin", 48, a_spin), ("hop", 42, a_hop), ("wag", 66, a_wag),
+    ("wave", 72, a_wave), ("scratch", 66, a_scratch), ("doze", 120, a_doze),
+]
+
+
+def record_actions(rig):
+    """先按原来的 A 字静止姿势算出每段动作每一帧每根骨头的姿势（骨架空间矩阵），记下来；
+    换静止姿势以后再写关键帧，动作看起来不变。"""
+    rec = []
+    names = sorted((pb.name for pb in rig.pose.bones), key=lambda n: bone_depth(rig, n))
+    for name, frames, fn in ACTIONS:
+        fr = []
+        for f in range(frames + 1):
+            ops, lift, turn = fn(f / frames)
+            apply_pose(rig, ops, lift, turn)
+            fr.append({n: rig.pose.bones[n].matrix.copy() for n in names})
+        rec.append((name, frames, fr))
+    apply_pose(rig, [])
+    return names, rec
+
+
+def bake_actions(rig, names, rec):
+    rig.animation_data_create()
+    for pb in rig.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+    made = []
+    for name, frames, fr in rec:
+        act = bpy.data.actions.new(name)
+        act.use_fake_user = True
+        rig.animation_data.action = act
+        for f, mats in enumerate(fr):
+            for n in names:
+                rig.pose.bones[n].matrix = mats[n]
+                bpy.context.view_layer.update()
+            for pb in rig.pose.bones:
+                pb.keyframe_insert("rotation_quaternion", frame=f + 1)
+                pb.keyframe_insert("location", frame=f + 1)
+        made.append((name, frames))
+        tr = rig.animation_data.nla_tracks.new()
+        tr.name = name
+        tr.strips.new(name, 1, act)
+        tr.mute = True
+    rig.animation_data.action = None
+    sc = bpy.context.scene
+    sc.render.fps = FPS
+    sc.frame_start, sc.frame_end = 1, max(fr for _, fr in made) + 1
+    return made
+
+
+def turn_around(obj, rig, back=False):
+    """导出前把模型和骨架整个绕竖轴转 TURN_DEG 度（back=True 转回来），游戏里 PetYaw 用默认的 0。
+    只转静止姿势，动作是相对骨头的，不受影响。"""
+    r = Matrix.Rotation(math.radians(-TURN_DEG if back else TURN_DEG), 4, "Z")
+    obj.data.transform(r)
+    rig.data.transform(r)
+    bpy.context.view_layer.update()
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    rig.select_set(True)
+
+
+# ---------------- 给游戏 Lua 用的“关键姿势表”
+# 12-16 实机：游戏放打包动作必崩，只能 Lua 转骨头。所以从做好的动作里挑几帧当关键姿势，
+# 算出每根骨头相对静止姿势（飞行姿势）的转角，写成 Lua 表；游戏里 uepet.lua 按状态在这几个姿势之间平滑切换。
+# 姿势名: (取哪段动作, 取那段的第几成)
+POSE_FRAMES = {
+    "hover": ("hover", 0.0), "flyfast": ("flyfast", 0.0), "talk": ("talk", 0.25), "stand": ("idle", 0.0),
+    "wave": ("wave", 0.5), "stretch": ("stretch", 0.5), "scratch": ("scratch", 0.5), "doze": ("doze", 0.8),
+}
+# 裙摆 8 片、双马尾第 2 节以后、脚不写（太多根，游戏里由 skirt、hair 总根整体摆）
+POSE_SKIP = ("root", "skirt0", "skirt1", "skirt2", "skirt3", "skirt4", "skirt5", "skirt6", "skirt7",
+             "twintail2.L", "twintail2.R", "twintail3.L", "twintail3.R", "twintail4.L", "twintail4.R",
+             "twintail5.L", "twintail5.R", "foot.L", "foot.R")
+POSE_MIN_DEG = 6.0   # 所有姿势里相对父骨头都转不到这么多的骨头不写（省引擎调用）
+
+
+def export_pose_lib(rig, rec, path):
+    """转角换到虚幻组件空间：先按导出时转的 TURN_DEG 度转，再把 Blender 的 Y 翻过来（虚幻 = (X, -Y, Z)，
+    12-16 实机朝向测定和这个一致），四元数 (w,x,y,z) → (w,-x,y,-z)。游戏里：新朝向 = 转角 × 静止朝向（组件空间）。"""
+    t = Matrix.Rotation(math.radians(TURN_DEG), 3, "Z")
+    frames = {n: fr for n, _, fr in rec}
+    rest = {b.name: b.matrix_local.to_3x3() for b in rig.data.bones}
+    out, used = {}, set()
+    for pose, (act, u) in POSE_FRAMES.items():
+        fr = frames[act]
+        mats = fr[min(len(fr) - 1, round(u * (len(fr) - 1)))]
+        d = {}
+        for n, m in mats.items():
+            if n in POSE_SKIP:
+                continue
+            q = (t @ (m.to_3x3() @ rest[n].inverted()) @ t.inverted()).to_quaternion()
+            if q.w < 0:
+                q = -q
+            # 只写“相对父骨头”转了的骨头：游戏里骨头存的是相对父骨头的姿势，父骨头转了，子骨头自动跟着
+            par = rig.data.bones[n].parent
+            if par and par.name in mats:
+                lp = (mats[par.name].to_3x3().inverted() @ m.to_3x3())
+                lr = (rest[par.name].inverted() @ rest[n])
+                local = math.degrees((lp @ lr.inverted()).to_quaternion().angle)
+            else:
+                local = math.degrees(q.angle)
+            d[n] = (local, (-q.x, q.y, -q.z, q.w))   # 虚幻 FQuat 顺序 X Y Z W
+        out[pose] = d
+        used |= {n for n, (a, _) in d.items() if a >= POSE_MIN_DEG}
+    order = [b.name for b in sorted(rig.data.bones, key=lambda b: bone_depth(rig, b.name)) if b.name in used]
+    lines = ["-- 由 tools/ue_pet/rig_humanoid.py 生成，别手改。宠物 " + NAME + " 的关键姿势：",
+             "-- 每根骨头相对静止姿势的转角（虚幻组件空间四元数 X Y Z W）。bones 按父骨头在前排好。",
+             "return {", "    bones = { " + ", ".join(f'"{n}"' for n in order) + " },", "    poses = {"]
+    for pose in POSE_FRAMES:
+        lines.append(f"        {pose} = {{")
+        for n in order:
+            x, y, z, w = out[pose][n][1]
+            lines.append(f'            ["{n}"] = {{ {x:.4f}, {y:.4f}, {z:.4f}, {w:.4f} }},')
+        lines.append("        },")
+    lines += ["    },", "}", ""]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    print("关键姿势：", ", ".join(POSE_FRAMES), "；骨头：", " ".join(order))
+
+
+def make_fly_rest(obj, rig):
+    """把飞行姿势变成静止姿势：模型按飞行姿势变形后固定下来（权重不变），骨架的静止姿势也换成飞行姿势。"""
+    fly_pose(rig)
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.modifier_apply(modifier="Armature")
+    bpy.context.view_layer.objects.active = rig
+    rig.select_set(True)
+    bpy.ops.object.mode_set(mode="POSE")
+    bpy.ops.pose.armature_apply(selected=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    mod = obj.modifiers.new("Armature", "ARMATURE")
+    mod.object = rig
+
+
+# ---------------- 渲染预览
+def setup_render():
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.cycles.samples = 24
+    sc.cycles.use_denoising = True
+    sc.render.resolution_x = sc.render.resolution_y = SIZE
+    sc.render.film_transparent = False
+    sc.view_settings.view_transform = "Standard"
+    w = bpy.data.worlds.new("W")
+    w.use_nodes = True
+    w.node_tree.nodes["Background"].inputs[0].default_value = (1, 1, 1, 1)
+    w.node_tree.nodes["Background"].inputs[1].default_value = 0.9
+    sc.world = w
+    sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
+    sun.data.energy = 2.0
+    sun.rotation_euler = (math.radians(50), 0, math.radians(-30))
+    sc.collection.objects.link(sun)
+    cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+    cam.data.type = "ORTHO"
+    cam.data.ortho_scale = 1.9
+    sc.collection.objects.link(cam)
+    sc.camera = cam
+    return cam
+
+
+def shoot(cam, path, views):
+    from PIL import Image
+    tiles = []
+    for i, yaw in enumerate(views):
+        a = math.radians(yaw)
+        cam.location = (math.sin(a) * 4, -math.cos(a) * 4, 0.82)
+        cam.rotation_euler = (math.radians(90), 0, a)
+        bpy.context.scene.render.filepath = f"{path}_{i}.png"
+        bpy.ops.render.render(write_still=True)
+        tiles.append(Image.open(f"{path}_{i}.png").convert("RGB"))
+        os.remove(f"{path}_{i}.png")
+    sheet = Image.new("RGB", (SIZE * len(tiles), SIZE), "white")
+    for i, t in enumerate(tiles):
+        sheet.paste(t, (i * SIZE, 0))
+    sheet.save(path + ".png")
+
+
+def action_sheet(cam, rig, path, cols=4):
+    """每个动作截 cols 帧（斜前方 30 度），一行一个动作，左边写名字。"""
+    from PIL import Image, ImageDraw
+    cell = SIZE
+    sc = bpy.context.scene
+    sc.render.resolution_x = sc.render.resolution_y = cell
+    a = math.radians(-30)
+    cam.location = (math.sin(a) * 4, -math.cos(a) * 4, 0.85)
+    cam.rotation_euler = (math.radians(90), 0, a)
+    sheet = Image.new("RGB", (cell * cols + 90, cell * len(ACTIONS)), "white")
+    dr = ImageDraw.Draw(sheet)
+    for r, (name, frames, _) in enumerate(ACTIONS):
+        rig.animation_data.action = bpy.data.actions[name]
+        dr.text((8, r * cell + cell // 2), name, fill=(0, 0, 0))
+        for c in range(cols):
+            sc.frame_set(1 + round(frames * c / cols))
+            sc.render.filepath = path + "_tmp.png"
+            bpy.ops.render.render(write_still=True)
+            sheet.paste(Image.open(path + "_tmp.png").convert("RGB"), (90 + c * cell, r * cell))
+    os.remove(path + "_tmp.png")
+    sheet.save(path)
+    sc.render.resolution_x = sc.render.resolution_y = SIZE
+
+
+def main():
+    obj = load()
+    parts = loose_parts(obj)
+    co = np.array([v.co[:] for v in obj.data.vertices])
+    kinds = [classify(co, p) for p in parts]
+    groups = {}
+    for k, p in zip(kinds, parts):
+        groups.setdefault(k, []).extend(p)
+    print("部件分类：", {k: len(v) for k, v in sorted(groups.items())})
+    groups["hips"] = add_hips(obj, co, kinds, parts)
+    co = np.array([v.co[:] for v in obj.data.vertices])
+    rig = build_armature()
+    skin(obj, rig, co, groups)
+    obj.parent = rig
+    mod = obj.modifiers.new("Armature", "ARMATURE")
+    mod.object = rig
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "rigged.blend"))
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    rig.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, NAME + "_rigged.glb"), use_selection=True,
+                              export_animations=False)
+    names, rec = record_actions(rig)
+    if REST == "fly":
+        make_fly_rest(obj, rig)
+    made = bake_actions(rig, names, rec)
+    export_pose_lib(rig, rec, os.path.join(OUT, "pose_" + NAME.lower() + ".lua"))
+    for tr in rig.animation_data.nla_tracks:
+        tr.mute = False
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    rig.select_set(True)
+    turn_around(obj, rig)
+    fbx = os.path.join(OUT, NAME + ".fbx")
+    bpy.ops.export_scene.fbx(
+        filepath=fbx, use_selection=True, object_types={"ARMATURE", "MESH"},
+        apply_unit_scale=True, apply_scale_options="FBX_SCALE_UNITS", add_leaf_bones=False,
+        global_scale=HEIGHT_CM / 100.0 / MODEL_H,
+        bake_anim=True, bake_anim_use_all_actions=True, bake_anim_use_nla_strips=False,
+        bake_anim_force_startend_keying=True, bake_anim_simplify_factor=0.0,
+        path_mode="COPY", embed_textures=True, mesh_smooth_type="FACE",
+    )
+    turn_around(obj, rig, back=True)   # 转回来，预览图的相机按面朝 -Y 摆
+    for tr in rig.animation_data.nla_tracks:
+        tr.mute = True
+    print("动作：", ", ".join(f"{n}({f}帧)" for n, f in made))
+    print("导出：", fbx)
+    if PREVIEW:
+        cam = setup_render()
+        action_sheet(cam, rig, os.path.join(OUT, "preview_actions.png"))
+        rig.animation_data.action = None
+        apply_pose(rig, [])
+        views = [0, 90, 180, 35]
+        if REST == "fly":   # 静止姿势就是飞行姿势
+            shoot(cam, os.path.join(OUT, "preview_fly"), [0, 90, 180, -55])
+        else:
+            shoot(cam, os.path.join(OUT, "preview_rest"), views)
+            fly_pose(rig)
+            shoot(cam, os.path.join(OUT, "preview_fly"), [0, 90, 180, -55])
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "rigged_flypose.blend"))
+    print("完成：", OUT)
+
+
+main()

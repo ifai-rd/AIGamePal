@@ -1,0 +1,103 @@
+"""人形宠物的关键姿势（12-16 金发女王）：游戏放打包动作必崩，改成 Lua 按状态在几个关键姿势之间平滑切换。
+检查：能读到 pose_aurelia.lua、按状态选对姿势、只在切换时多调引擎、切换完平时调用不变多、四元数插值两头对。"""
+import math
+import pathlib
+
+from lupa import lua54
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "game-mod/ue4ss/Mods/SpiritPal/Scripts"
+
+
+def new_lua():
+    L = lua54.LuaRuntime(unpack_returned_tuples=True)
+    L.execute(f'package.path = [[{SCRIPTS.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end')
+    L.execute(r'''
+U = require("util")
+U.log = function() end
+SETS = {}
+local function obj(name, extra)
+  local o = { name = name, IsValid = function() return true end }
+  for k, v in pairs(extra or {}) do o[k] = v end
+  return o
+end
+MESH = obj("SK_Aurelia", { GetBounds = function() return { BoxExtent = { X = 14, Y = 13, Z = 19 } } end })
+LoadAsset = function(p) if p:find("SK_Aurelia") then return MESH end end
+StaticFindObject = function(p) return obj("cls") end
+COMP = obj("pose", {
+  SetSkinnedAssetAndUpdate = function() end, SetCollisionEnabled = function() end, SetCastShadow = function() end,
+  K2_SetRelativeTransform = function() end,
+  GetMaterial = function() return obj("MI_Aurelia", { GetFullName = function() return "/Game/AIGamePal/Aurelia/MI_Aurelia" end }) end,
+  GetNumMaterials = function() return 1 end,
+  GetBoneIndex = function(self, n) return 1 end,
+  GetBoneRotationByName = function(self, n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+  SetBoneRotationByName = function(self, n, r, sp) SETS[#SETS + 1] = n end,
+})
+BODY = { _addComponent = function() return COMP end }
+CFG = { PetAsset = "/Game/AIGamePal/Aurelia/SK_Aurelia.SK_Aurelia", PetAnimMode = "bones" }
+P = require("uepet")
+function RUN(pet, n, st, talking, act, f0)
+  local before = #SETS
+  for i = 1, n do
+    P.pose(pet, { part = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end, frame = (f0 or 0) + i,
+      dt = 1 / 60, st = st, talking = talking, act = act, blend = 0.45 })
+  end
+  return #SETS - before
+end
+''')
+    return L
+
+
+def test_pose_table_loads_and_picks():
+    L = new_lua()
+    pet, note = L.eval("P.build(BODY, CFG)")
+    print("虚幻模型：", note)
+    assert "关键姿势" in note and "hover" in note and "wave" in note
+    Pz = pet.poses
+    assert Pz is not None
+    pick = lambda st, talking=False, act=None: L.globals().P.posePick(Pz, L.eval(st), talking, act)  # noqa: E731
+    assert pick("{ speed = 0 }") == "hover"
+    assert pick("{ speed = 600 }") == "flyfast"
+    assert pick("{ speed = 200 }") is None, "正常跟飞就是静止姿势（飞行姿势）"
+    assert pick("{ speed = 0 }", True) == "talk"
+    assert pick("{ walk = 1, speed = 50 }") == "stand"
+    assert pick("{ speed = 0 }", False, "wave") == "wave"
+    assert pick("{ speed = 0 }", False, "spin") == "hover", "姿势表里没有的小动作照旧"
+
+
+def test_engine_calls_only_while_switching():
+    L = new_lua()
+    L.execute("PET = P.build(BODY, CFG)")
+    nb = int(L.eval("#PET.poses.bones"))
+    nroles = int(L.eval("#PET.roles"))
+    assert 6 <= nb <= 14, nb
+    # 跟飞（静止姿势）：一开始就是它，不用切换，每帧只有原来的骨头轮流摆
+    steady = L.eval("RUN(PET, 60, { speed = 200 }, false, nil, 0)")
+    assert steady <= 60 * (nroles // 2 + 1), steady
+    # 停下来悬停：0.45 秒内切过去，隔一帧设一遍姿势表的骨头
+    switch = L.eval("RUN(PET, 30, { speed = 0 }, false, nil, 60)")
+    assert switch > steady / 2, (switch, steady)
+    assert L.eval("PET.poses.t") == 1 and L.eval("PET.poses.to") == "hover"
+    # 切完以后又回到平时的调用量
+    after = L.eval("RUN(PET, 60, { speed = 0 }, false, nil, 90)")
+    assert after <= 60 * (nroles // 2 + 1), after
+    per_frame_switch = switch / 30
+    print(f"平时每帧 {after / 60:.1f} 次，切换时每帧 {per_frame_switch:.1f} 次（{nb} 根骨头隔帧设）")
+
+
+def test_slerp_ends():
+    L = new_lua()
+    q = L.eval("P.slerp(P.ID, { X = 0, Y = math.sin(0.5), Z = 0, W = math.cos(0.5) }, 1)")
+    assert abs(q.Y - math.sin(0.5)) < 1e-6 and abs(q.W - math.cos(0.5)) < 1e-6
+    q0 = L.eval("P.slerp(P.ID, { X = 0, Y = math.sin(0.5), Z = 0, W = math.cos(0.5) }, 0)")
+    assert abs(q0.W - 1) < 1e-6
+    # 反号的四元数是同一个朝向，插值要走近路
+    qh = L.eval("P.slerp({ X = 0, Y = 0, Z = 0, W = 1 }, { X = 0, Y = 0, Z = 0, W = -1 }, 0.5)")
+    assert abs(abs(qh.W) - 1) < 1e-6
+
+
+if __name__ == "__main__":
+    test_pose_table_loads_and_picks()
+    test_engine_calls_only_while_switching()
+    test_slerp_ends()
+    print("ok")

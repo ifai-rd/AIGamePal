@@ -247,6 +247,11 @@ function M.build(body, cfg)
             end
         end
         note = note .. "；转骨头动（" .. (#found > 0 and table.concat(found, " ") or "没找到能动的骨头") .. "）"
+        local P, pn = M.loadPoses(comp, path)
+        if P then
+            pet.poses = P
+            note = note .. "；关键姿势 " .. pn
+        end
     end
     if staleNote then note = note .. "；" .. staleNote end
     return pet, note
@@ -335,15 +340,104 @@ function M.pose(pet, m)
             Scale3D = { X = s * h.Scale3D.X, Y = s * h.Scale3D.Y, Z = s * h.Scale3D.Z },
         }, false, {}, true)
     end
+    local P = pet.poses
+    local done = M.poseStep(pet, P, m)
     local roles = pet.roles or {}
     local n = #roles
     for i, role in ipairs(roles) do
-        if n <= 2 or ((m.frame or 0) % 2) == (i % 2) then
+        if not done[role] and (n <= 2 or ((m.frame or 0) % 2) == (i % 2)) then
             local d = m.part(role)
-            local q = M.qmul(M.rotToQuat(d), pet.bones[role])
+            local base = pet.bones[role]
+            if P and P.cur[role] then base = M.qmul(P.cur[role], base) end
+            local q = M.qmul(M.rotToQuat(d), base)
             U.ok(pet.comp, "SetBoneRotationByName", FName(role), M.quatToRot(q), 1)
         end
     end
+end
+
+-- ---------------- 关键姿势（12-16 金发女王）
+-- 游戏放打包动作必崩（12-14 大肥鱼、12-16 金发女王都试过），所以人形宠物在 Blender 里先把动作挑几帧做成“关键姿势表”
+-- （tools/ue_pet/rig_humanoid.py 生成 Scripts/pose_<名字>.lua：每根骨头相对静止姿势的转角），
+-- 这里按状态挑一个姿势，在 PoseBlend 秒里从当前姿势平滑转过去：
+--   停着悬停 hover、快飞 flyfast、说话 talk、落地站着/走 stand、小动作 wave stretch scratch doze；正常跟飞就是静止姿势（飞行姿势）。
+-- 引擎调用：只在切换的那零点几秒里、隔一帧把表里的骨头（约 12 根）按父在前的顺序设一遍；切换完就不再调用，
+-- 平时还是原来的“几根骨头轮流轻摆”。
+M.ID = { X = 0, Y = 0, Z = 0, W = 1 }
+
+function M.loadPoses(comp, path)
+    local nm = path and (path:match("/SK_([%w_]+)%.") or path:match("/SK_([%w_]+)$"))
+    if not nm then return nil end
+    local ok, lib = pcall(require, "pose_" .. nm:lower())
+    if not ok or type(lib) ~= "table" or type(lib.bones) ~= "table" or type(lib.poses) ~= "table" then return nil end
+    local rest, bones = {}, {}
+    for _, b in ipairs(lib.bones) do
+        local idx = tonumber((U.call(comp, "GetBoneIndex", FName(b))))
+        local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(b), 1) or nil
+        if rot then
+            rest[b] = M.rotToQuat(rot)
+            bones[#bones + 1] = b
+        end
+    end
+    if #bones == 0 then return nil end
+    local names = {}
+    for k in pairs(lib.poses) do names[#names + 1] = k end
+    table.sort(names)
+    return { lib = lib, bones = bones, rest = rest, cur = {}, from = {}, to = false, t = 1 }, table.concat(names, " ")
+end
+
+-- 现在该摆哪个姿势（纯 Lua）。nil = 静止姿势
+function M.posePick(P, st, talking, act)
+    local poses = P.lib.poses
+    if act and poses[act] then return act end
+    local s = M.stateOf(st, talking)
+    if s == "walk" or s == "idle" then s = "stand" elseif s == "perch" then s = "hover" end
+    if poses[s] then return s end
+    return nil
+end
+
+function M.slerp(a, b, k)
+    local d = a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.W * b.W
+    local bx, by, bz, bw = b.X, b.Y, b.Z, b.W
+    if d < 0 then d, bx, by, bz, bw = -d, -bx, -by, -bz, -bw end
+    local ka, kb
+    if d > 0.9995 then
+        ka, kb = 1 - k, k
+    else
+        local th = math.acos(d)
+        local sn = math.sin(th)
+        ka, kb = math.sin((1 - k) * th) / sn, math.sin(k * th) / sn
+    end
+    local q = { X = a.X * ka + bx * kb, Y = a.Y * ka + by * kb, Z = a.Z * ka + bz * kb, W = a.W * ka + bw * kb }
+    local l = math.sqrt(q.X * q.X + q.Y * q.Y + q.Z * q.Z + q.W * q.W)
+    if l > 0 then q.X, q.Y, q.Z, q.W = q.X / l, q.Y / l, q.Z / l, q.W / l end
+    return q
+end
+
+-- 每帧调用：选姿势、切换中就把表里的骨头设一遍。返回这一帧已经设过的骨头 { 名字 = true }
+function M.poseStep(pet, P, m)
+    local done = {}
+    if not P then return done end
+    local want = M.posePick(P, m.st, m.talking, m.act) or false
+    if want ~= P.to then
+        for _, b in ipairs(P.bones) do P.from[b] = P.cur[b] or M.ID end
+        P.to, P.t = want, 0
+    end
+    if P.t >= 1 then return done end
+    P.t = math.min(1, P.t + (m.dt or 1 / 60) / math.max(0.05, m.blend or 0.45))
+    if P.t < 1 and ((m.frame or 0) % 2) == 1 then return done end   -- 隔一帧设一次，最后一下一定设
+    local k = P.t * P.t * (3 - 2 * P.t)
+    local target = want and P.lib.poses[want] or {}
+    for _, b in ipairs(P.bones) do
+        local tq = target[b]
+        tq = tq and { X = tq[1], Y = tq[2], Z = tq[3], W = tq[4] } or M.ID
+        local q = M.slerp(P.from[b], tq, k)
+        P.cur[b] = q
+        local base = M.qmul(q, P.rest[b])
+        if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(m.part(b)), base) end
+        U.ok(pet.comp, "SetBoneRotationByName", FName(b), M.quatToRot(base), 1)
+        done[b] = true
+    end
+    return done
 end
 
 -- 每帧调用：状态变了才放新的动作。act：待机小动作的代号（伸懒腰、挥手……有对应动作就放一次）
