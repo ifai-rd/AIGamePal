@@ -170,6 +170,8 @@ return {
     HumanFloatUp = 0.07,        -- 慢层上下飘多少（身高的比例）
     HumanFastBob = 0.03,        -- 快层身体起伏（身高的比例）
     HumanFastBobHz = 0.77,      -- 快层频率（约 1.3 秒一次）
+    HumanGlanceBody = 15,       -- 人形宠物“看一眼”角色或镜头时，上身最多转几度
+    HumanGlanceHead = 30,       -- 剩下的由头转，最多几度（再多就不看了）
     HumanYawDrift = 4,          -- 慢慢左右转身的角度
     HumanLayerSwayScale = 0.25, -- 分层漂浮时整体左右摇摆再收小
     HumanFlowAmp = 1.0,         -- 头发、裙摆飘荡幅度的倍数

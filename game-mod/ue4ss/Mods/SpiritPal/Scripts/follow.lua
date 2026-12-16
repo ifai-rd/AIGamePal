@@ -122,8 +122,9 @@ function Follow:_rand()
     return self.seed / 2147483648
 end
 
-function Follow:idleYaw(dt, camYaw, tdx, tdy, fixed)
+function Follow:idleYaw(dt, camYaw, tdx, tdy, fixed, gl)
     local c = self.cfg
+    self.glanceHeadWant = 0
     local toCam = camYaw + 180
     if c.IdleFace == "camera" then return fixed or toCam end   -- 旧行为：一直面朝镜头
     self.seed = self.seed or 20261212
@@ -147,12 +148,21 @@ function Follow:idleYaw(dt, camYaw, tdx, tdy, fixed)
             self.glance, self.glanceLeft = "player", 1.5 + self:_rand() * 1.5
         end
     end
+    local g
     if self.glance == "camera" then
-        want = toCam
+        g = toCam
     elseif self.glance == "player" and tdx * tdx + tdy * tdy > 100 then
-        want = math.deg(math.atan(tdy, tdx))
+        g = math.deg(math.atan(tdy, tdx))
     end
-    return want
+    if g and gl then
+        -- 人形宠物（12-16 实机第二十九轮）：她在角色右边，看一眼角色要整个人转 120~180°，露出后背 2 秒。
+        -- 改成上身最多转 gl.body 度，剩下的交给头（最多 gl.head 度），再多就不看了
+        local d = angleDelta(want, g)
+        local b = math.max(-gl.body, math.min(gl.body, d))
+        self.glanceHeadWant = math.max(-gl.head, math.min(gl.head, d - b))
+        return want + b
+    end
+    return g or want
 end
 
 -- 计算目标锚点。input 字段：
@@ -485,16 +495,19 @@ function Follow:step(dt, input)
     local wantYaw
     local pl = input.player
     local tdx, tdy = pl and (pl.X - p.X) or 0, pl and (pl.Y - p.Y) or 0
+    self.glanceHeadWant = 0
     if input.talking and (c.TalkFacePlayer ~= false) and tdx * tdx + tdy * tdy > 100 then
         wantYaw = math.deg(math.atan(tdy, tdx))
     elseif myspeed > 80 and not input.talking then
         wantYaw = math.deg(math.atan(vel.Y, vel.X))
     elseif self.perchBlend > 0.5 and self.faceYaw then
         -- 落肩时和玩家看同一个方向，稍微侧过来一点；也会偶尔看一眼
-        wantYaw = self:idleYaw(dt, camYaw, tdx, tdy, self.faceYaw + 35)
+        wantYaw = self:idleYaw(dt, camYaw, tdx, tdy, self.faceYaw + 35, input.glanceLimit)
     else
-        wantYaw = self:idleYaw(dt, camYaw, tdx, tdy)
+        wantYaw = self:idleYaw(dt, camYaw, tdx, tdy, nil, input.glanceLimit)
     end
+    -- 头慢慢转过去、转回来（约 0.3 秒），不一下跳到
+    self.glanceHead = (self.glanceHead or 0) + ((self.glanceHeadWant or 0) - (self.glanceHead or 0)) * min(1, dt * 4)
     local turn = min(1, dt * c.TurnRate)
     local dyaw = angleDelta(self.yaw, wantYaw) * turn
     local maxTurn = (c.MaxTurnSpeed or 300) * dt                  -- 转头再快也有个上限，大角度转身不会“甩”过去
@@ -583,7 +596,8 @@ function Follow:step(dt, input)
         combat = cb, gait = gname, tooClose = self.tooClose,
         teleported = self.teleported, speed = myspeed, idle = self.idleBlend, perch = self.perchBlend,
         walk = self.walkBlend, step = self.stepPhase,
-        talking = input.talking and true or false,   -- 在说话（整句话期间一直为真；头部挤压是一跳一跳的，不能拿来判断）
+        talking = input.talking and true or false,
+        glanceHead = self.glanceHead or 0,           -- 看一眼时头额外转的角度（人形宠物，见 idleYaw 的 gl）   -- 在说话（整句话期间一直为真；头部挤压是一跳一跳的，不能拿来判断）
     }
 end
 

@@ -447,8 +447,9 @@ def float_ops(bob=0.0, arm=0.0, leg=0.0):
     两条小腿往后收、一条弯得少（约 40°）一条弯得多（约 75°），不对称更自然；脚尖绷直。
     说话和闲着的小动作都在这上面做。bob/arm/leg：随时间的小幅变化，由 a_float 给（游戏里另有 Lua 叠加）。"""
     ops = [("pelvis", X, 5 + bob), ("chest", X, -1 - bob * 0.5), ("head", X, -4), ("head", Y, 2)]
-    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, (30 + arm) * sg), (f"upperarm.{s}", X, 6 - arm * 0.3),
-                                (f"forearm.{s}", X, -7 - arm)])
+    # 第二十九轮实机：手贴着身体被双马尾挡住、正面看不见。改成离身体约 45°（Y 取负是往外张），前臂再往外、往前一点，手离开身体和头发
+    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -(14 + arm) * sg), (f"upperarm.{s}", X, 4 - arm * 0.3),
+                                (f"forearm.{s}", Y, -10 * sg), (f"forearm.{s}", X, -12 - arm)])
     ops += [("thigh.L", X, -10 - leg), ("shin.L", X, 42 + leg * 1.5), ("foot.L", X, 38),
             ("thigh.R", X, -4 + leg * 0.6), ("shin.R", X, 75 - leg), ("foot.R", X, 32),
             ("thigh.L", Y, -3), ("thigh.R", Y, 3)]

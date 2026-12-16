@@ -602,7 +602,14 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
         end
         require("uepet").pose(self.uePet, {
             body = (Body.hdMotion(t_, wingM, hsM, cfgM, actBody, actW, walk)),
-            part = function(role) return Body.partMotion(role, t_, wingM, hsM, cfgM, partsAct, actW, walk) end,
+            part = function(role)
+                local r = Body.partMotion(role, t_, wingM, hsM, cfgM, partsAct, actW, walk)
+                -- 人形宠物看一眼角色或镜头：身体只转一点，头补上剩下的（follow.lua 算好的 glanceHead）
+                if P and role == "head" and st and st.glanceHead and st.glanceHead ~= 0 then
+                    r.Yaw = r.Yaw + st.glanceHead
+                end
+                return r
+            end,
             -- 12-16 实机：说话时头部挤压一跳一跳，拿它判断“在说话”会每 0.1 秒变一次，说话姿势一直摆不出来；用跟随状态里的说话标记
             frame = self.hdFrame, dt = dt, st = st, talking = (st and st.talking ~= nil) and st.talking or talking,
             act = actKey, blend = self.cfg.PoseBlend, force = self.cfg.PoseForce,

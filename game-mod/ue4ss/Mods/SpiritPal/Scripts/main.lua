@@ -390,6 +390,9 @@ local function frame()
             local h = 43 * (cfg.PetScale or 1)
             return { side = h * (cfg.HumanFloatSide or 0.10), up = h * (cfg.HumanFloatUp or 0.07), fwd = h * 0.03 }
         end)() or nil,
+        -- 人形宠物“看一眼”角色或镜头：上身最多转 HumanGlanceBody 度，头再转最多 HumanGlanceHead 度（不再整个人转过去露后背）
+        glanceLimit = (S.body.uePet and S.body.uePet.poses) and
+            { body = cfg.HumanGlanceBody or 15, head = cfg.HumanGlanceHead or 30 } or nil,
         fps = S.gameFps,
         player = ploc, playerVel = pvel, camYaw = yaw, camPitch = camPitch, camPos = camPos,
         combat = inCombat(), talking = talkingNow, emoteExcite = excite,
