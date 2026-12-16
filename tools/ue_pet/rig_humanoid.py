@@ -17,7 +17,10 @@
 5. 摆飞行姿势（参考站长给的 blonde_princess_fly_pose.png）：身体前倾、双臂往后张开、一条腿往后弯、双马尾往后飘。
 6. 做 14 段动作（名字和 rig_pet.py 一样：idle walk hover fly flyfast talk stretch look spin hop wag wave scratch doze），
    飞行类动作都在第 5 步的姿势上加起伏；双马尾和裙摆带波浪，越往梢越慢半拍。
-7. 输出：<名字>.fbx（骨骼模型 + 14 段动作，直接给 build_pet_pak.ps1）、rigged.blend、<名字>_rigged.glb，
+7. 导出前（12-16 实机第一轮后改）：默认把飞行姿势做成静止姿势（--rest fly），因为游戏只能用 Lua 每帧转几根骨头，
+   放打包动作会崩；上臂、大腿、头、裙摆总根、双马尾总根用游戏认的名字（arm_l arm_r leg_l leg_r head skirt hair），
+   Lua 在飞行姿势上叠小幅摆动。导出时缩到 --height 厘米（默认 43，游戏里 PetScale=1）、转 180 度（游戏里 PetYaw=0）。
+8. 输出：<名字>.fbx（骨骼模型 + 14 段动作，直接给 build_pet_pak.ps1）、rigged.blend、<名字>_rigged.glb，
    --preview 时出 preview_rest.png、preview_fly.png（各四个角度）和 preview_actions.png（每段动作 4 帧）。
 """
 import math
@@ -31,10 +34,15 @@ from mathutils import Matrix, Vector
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 if len(argv) < 2:
-    raise SystemExit("用法：rig_humanoid.py -- 输入.glb 输出文件夹 [--preview] [--size 512]")
+    raise SystemExit("用法：rig_humanoid.py -- 输入.glb 输出文件夹 [--preview] [--size 512] [--height 43] [--rest fly|a]")
 SRC, OUT = argv[0], argv[1]
 PREVIEW = "--preview" in argv
 SIZE = int(argv[argv.index("--size") + 1]) if "--size" in argv else 512
+# 导出高度（厘米）。12-16 实机：160 厘米原大要 PetScale=0.27 才和大肥鱼一样大（约 43 厘米）。导出时直接缩好，游戏里 PetScale=1
+HEIGHT_CM = float(argv[argv.index("--height") + 1]) if "--height" in argv else 43.0
+# 静止姿势：fly（默认）= 把飞行姿势做成模型的静止姿势。12-16 实机：游戏只能“Lua 每帧转几根骨头”（放打包动作会崩），
+# 静止姿势是 A 字站姿的话，她在游戏里就一直站着悬空。a = 保留原来的 A 字站姿（以后能放动作了再用）
+REST = argv[argv.index("--rest") + 1] if "--rest" in argv else "fly"
 NAME = os.path.splitext(os.path.basename(SRC))[0]
 os.makedirs(OUT, exist_ok=True)
 
@@ -64,6 +72,15 @@ TAIL_PTS = [(0.146, 0.078, 1.494), (0.182, 0.104, 1.407), (0.21, 0.121, 1.27),
 # 裙摆：腰口（高 0.93、半径约 0.1）到下摆（高 0.61、半径约 0.26），8 个方向
 SKIRT_TOP, SKIRT_BOT, SKIRT_R0, SKIRT_R1, SKIRT_CY = 0.93, 0.61, 0.10, 0.26, -0.025
 SKIRT_N = 8
+
+
+# 游戏里 Lua 按名字找骨头来转（uepet.lua 的 BONE_ROLES：head arm_l arm_r leg_l leg_r skirt hair ……），
+# 这几根用游戏认的名字，其余照常。arm=上臂（前臂、手跟着动），leg=大腿，hair=两条双马尾的总根，skirt=裙摆总根
+GAME_NAMES = {"upperarm.L": "arm_l", "upperarm.R": "arm_r", "thigh.L": "leg_l", "thigh.R": "leg_r"}
+
+
+def N(name):
+    return GAME_NAMES.get(name, name)
 
 
 def mirror(p):
@@ -168,9 +185,9 @@ def build_armature():
     root.head, root.tail = (0, 0, 0), (0, 0, 0.15)
 
     def add(name, h, t, parent):
-        b = eb.new(name)
+        b = eb.new(N(name))
         b.head, b.tail = h, t
-        b.parent = eb[parent] if parent else root
+        b.parent = eb[N(parent)] if parent else root
         b.use_connect = False
         return b
 
@@ -183,8 +200,10 @@ def build_armature():
                 par + ".R" if par in ("upperarm", "forearm", "thigh", "shin") else par)
         else:
             add(name, h, t, par)
+    add("hair", (0, 0.06, 1.47), (0, 0.13, 1.42), "head")       # 双马尾总根（后脑），没有权重，转它两条一起甩
+    add("skirt", (0, SKIRT_CY, SKIRT_TOP), (0, SKIRT_CY, SKIRT_BOT + 0.1), "pelvis")   # 裙摆总根
     for side, f in (("L", lambda p: p), ("R", mirror)):
-        prev = "head"
+        prev = "hair"
         for i in range(len(TAIL_PTS) - 1):
             nm = f"twintail{i + 1}.{side}"
             add(nm, f(TAIL_PTS[i]), f(TAIL_PTS[i + 1]), prev)
@@ -194,7 +213,7 @@ def build_armature():
         d = (math.sin(a), -math.cos(a))  # i=0 正前方（-Y）
         h = (d[0] * SKIRT_R0, SKIRT_CY + d[1] * SKIRT_R0, SKIRT_TOP)
         t = (d[0] * SKIRT_R1, SKIRT_CY + d[1] * SKIRT_R1, SKIRT_BOT)
-        add(f"skirt{i}", h, t, "pelvis")
+        add(f"skirt{i}", h, t, "skirt")
     bpy.ops.object.mode_set(mode="OBJECT")
     return rig
 
@@ -205,7 +224,7 @@ def seg_dist(p, a, b):
     return np.linalg.norm(p - (a + t[:, None] * ab), axis=1), t
 
 
-ALLOWED = {
+ALLOWED = {  # 写的是本脚本里的骨头名，用 N() 换成实际名字
     "head": ["head"],
     "torso": ["pelvis", "spine", "chest", "neck", "head"],
     "sleeve": ["upperarm.{s}", "chest"],
@@ -229,7 +248,7 @@ def skin(obj, rig, co, groups):
         if base == "skirt":
             _skin_skirt(p, idx, bones, vg)
             continue
-        names = [n.format(s=side) for n in ALLOWED[base]]
+        names = [N(n.format(s=side)) for n in ALLOWED[base]]
         d = np.stack([seg_dist(p, *bones[n])[0] * BIAS.get(n, 1.0) for n in names], 1)
         w = 1.0 / (d + 0.004) ** 4
         _assign(w, names, idx, vg)
@@ -263,7 +282,7 @@ def _assign(w, names, idx, vg):
 
 # ---------------- 摆姿势：在骨架空间里绕关节转（世界轴），从父到子依次做
 def rotate_bone(rig, name, axis, deg):
-    pb = rig.pose.bones[name]
+    pb = rig.pose.bones[N(name)]
     bpy.context.view_layer.update()
     head = pb.matrix.to_translation()
     r = Matrix.Rotation(math.radians(deg), 4, Vector(axis).normalized())
@@ -277,7 +296,7 @@ DEPTH = {}
 
 def bone_depth(rig, name):
     if name not in DEPTH:
-        b, d = rig.data.bones[name], 0
+        b, d = rig.data.bones[N(name)], 0
         while b.parent:
             b, d = b.parent, d + 1
         DEPTH[name] = d
@@ -348,6 +367,7 @@ def fly_pose(rig):
 
 # ---------------- 动作（30 帧/秒，原地，名字和 rig_pet.py 一样，游戏里 config 的 PetAnims 直接对得上）
 FPS = 30
+MODEL_H = 1.60   # 原模型高（米）
 s_, pi2 = math.sin, 2 * math.pi
 
 
@@ -475,18 +495,35 @@ ACTIONS = [
 ]
 
 
-def bake_actions(rig):
+def record_actions(rig):
+    """先按原来的 A 字静止姿势算出每段动作每一帧每根骨头的姿势（骨架空间矩阵），记下来；
+    换静止姿势以后再写关键帧，动作看起来不变。"""
+    rec = []
+    names = sorted((pb.name for pb in rig.pose.bones), key=lambda n: bone_depth(rig, n))
+    for name, frames, fn in ACTIONS:
+        fr = []
+        for f in range(frames + 1):
+            ops, lift, turn = fn(f / frames)
+            apply_pose(rig, ops, lift, turn)
+            fr.append({n: rig.pose.bones[n].matrix.copy() for n in names})
+        rec.append((name, frames, fr))
+    apply_pose(rig, [])
+    return names, rec
+
+
+def bake_actions(rig, names, rec):
     rig.animation_data_create()
     for pb in rig.pose.bones:
         pb.rotation_mode = "QUATERNION"
     made = []
-    for name, frames, fn in ACTIONS:
+    for name, frames, fr in rec:
         act = bpy.data.actions.new(name)
         act.use_fake_user = True
         rig.animation_data.action = act
-        for f in range(frames + 1):
-            ops, lift, turn = fn(f / frames)
-            apply_pose(rig, ops, lift, turn)
+        for f, mats in enumerate(fr):
+            for n in names:
+                rig.pose.bones[n].matrix = mats[n]
+                bpy.context.view_layer.update()
             for pb in rig.pose.bones:
                 pb.keyframe_insert("rotation_quaternion", frame=f + 1)
                 pb.keyframe_insert("location", frame=f + 1)
@@ -500,6 +537,34 @@ def bake_actions(rig):
     sc.render.fps = FPS
     sc.frame_start, sc.frame_end = 1, max(fr for _, fr in made) + 1
     return made
+
+
+def turn_around(obj, rig):
+    """12-16 实机：面朝 -Y 导出的人形宠物在游戏里要 PetYaw=180 才和主角同向。导出前把模型和骨架整个绕竖轴转 180 度，
+    游戏里 PetYaw 用默认的 0。只转静止姿势，动作是相对骨头的，不受影响。"""
+    r = Matrix.Rotation(math.pi, 4, "Z")
+    obj.data.transform(r)
+    rig.data.transform(r)
+    bpy.context.view_layer.update()
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    rig.select_set(True)
+
+
+def make_fly_rest(obj, rig):
+    """把飞行姿势变成静止姿势：模型按飞行姿势变形后固定下来（权重不变），骨架的静止姿势也换成飞行姿势。"""
+    fly_pose(rig)
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.modifier_apply(modifier="Armature")
+    bpy.context.view_layer.objects.active = rig
+    rig.select_set(True)
+    bpy.ops.object.mode_set(mode="POSE")
+    bpy.ops.pose.armature_apply(selected=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    mod = obj.modifiers.new("Armature", "ARMATURE")
+    mod.object = rig
 
 
 # ---------------- 渲染预览
@@ -592,20 +657,26 @@ def main():
     rig.select_set(True)
     bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, NAME + "_rigged.glb"), use_selection=True,
                               export_animations=False)
-    made = bake_actions(rig)
+    names, rec = record_actions(rig)
+    if REST == "fly":
+        make_fly_rest(obj, rig)
+    made = bake_actions(rig, names, rec)
     for tr in rig.animation_data.nla_tracks:
         tr.mute = False
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     rig.select_set(True)
+    turn_around(obj, rig)
     fbx = os.path.join(OUT, NAME + ".fbx")
     bpy.ops.export_scene.fbx(
         filepath=fbx, use_selection=True, object_types={"ARMATURE", "MESH"},
         apply_unit_scale=True, apply_scale_options="FBX_SCALE_UNITS", add_leaf_bones=False,
+        global_scale=HEIGHT_CM / 100.0 / MODEL_H,
         bake_anim=True, bake_anim_use_all_actions=True, bake_anim_use_nla_strips=False,
         bake_anim_force_startend_keying=True, bake_anim_simplify_factor=0.0,
         path_mode="COPY", embed_textures=True, mesh_smooth_type="FACE",
     )
+    turn_around(obj, rig)   # 转回来，预览图的相机按面朝 -Y 摆
     for tr in rig.animation_data.nla_tracks:
         tr.mute = True
     print("动作：", ", ".join(f"{n}({f}帧)" for n, f in made))
@@ -616,9 +687,12 @@ def main():
         rig.animation_data.action = None
         apply_pose(rig, [])
         views = [0, 90, 180, 35]
-        shoot(cam, os.path.join(OUT, "preview_rest"), views)
-        fly_pose(rig)
-        shoot(cam, os.path.join(OUT, "preview_fly"), [0, 90, 180, -55])
+        if REST == "fly":   # 静止姿势就是飞行姿势
+            shoot(cam, os.path.join(OUT, "preview_fly"), [0, 90, 180, -55])
+        else:
+            shoot(cam, os.path.join(OUT, "preview_rest"), views)
+            fly_pose(rig)
+            shoot(cam, os.path.join(OUT, "preview_fly"), [0, 90, 180, -55])
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "rigged_flypose.blend"))
     print("完成：", OUT)
 
