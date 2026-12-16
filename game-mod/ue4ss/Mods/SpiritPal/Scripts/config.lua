@@ -173,7 +173,8 @@ return {
     HumanGlanceBody = 15,       -- 人形宠物“看一眼”角色或镜头时，上身最多转几度
     HumanGlanceHead = 30,       -- 剩下的由头转，最多几度（再多就不看了）
     HumanIdleTurnToCamera = 120, -- 人形宠物平时从角色朝向往镜头侧过来几度（50 时镜头里一直是后背；180 = 正对镜头）
-    HumanBubbleUp = 0.9,        -- 人形宠物说话气泡底边在她位置上方几倍身高（身高按 43 厘米 × PetScale；太低会盖住脸）
+    HumanBubbleUp = 1.3,        -- 人形宠物说话气泡底边高度 = 身高（43 厘米 × PetScale）× 这个倍数 + HumanBubbleOffset
+    HumanBubbleOffset = -34,    -- 见上（厘米）。实测 PetScale 1 时 21 厘米、PetScale 2 时 77 厘米正合适
     HumanTalkTurn = 20,         -- 人形宠物说话时身体往角色转几度（剩下的由头补），不再整个人侧过去
     HumanYawDrift = 4,          -- 慢慢左右转身的角度
     HumanLayerSwayScale = 0.25, -- 分层漂浮时整体左右摇摆再收小

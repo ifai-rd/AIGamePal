@@ -470,9 +470,11 @@ local function frame()
 
     -- 人形宠物（12-17 实机第三十一轮）：她比小精灵高，气泡正好盖在脸和胸口上，往上抬 HumanBubbleUp 倍身高
     -- 第三十九轮：原来是“32×Scale + 0.2 倍身高”，32 那一项不随 PetScale 变大，PetScale 2 时压到头顶。
-    -- 人形改成整个按身高算：气泡底边在精灵位置上方 HumanBubbleUp 倍身高（PetScale 1 和 2 实测都合适的是约 0.9）
+    -- 第四十轮实测：PetScale 1 合适的是 21 厘米，PetScale 2 是 77 厘米，不成正比（精灵位置不在脚底）。
+    -- 按直线算：HumanBubbleUp 倍身高 + HumanBubbleOffset 厘米（1.3 和 -34 两档都对得上）
     local human = S.body.uePet and S.body.uePet.poses
-    local up = human and 43 * (cfg.PetScale or 1) * (cfg.HumanBubbleUp or 0.9) or 32 * cfg.Scale
+    local up = human and math.max(5, 43 * (cfg.PetScale or 1) * (cfg.HumanBubbleUp or 1.3) + (cfg.HumanBubbleOffset or -34))
+        or 32 * cfg.Scale
     S.bubble:update(ctx.pc, ctx.world, { X = out.pos.X, Y = out.pos.Y, Z = out.pos.Z + up }, reason ~= nil)
 
     if S.bridge and now >= S.nextState then
