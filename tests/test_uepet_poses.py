@@ -101,6 +101,16 @@ def test_slerp_ends():
     assert abs(abs(qh.W) - 1) < 1e-6
 
 
+def test_arm_sway_damped_in_pose():
+    """摆着姿势时手的轻摆收小（手举起来时轻摆会让两只手往里收、一高一低）。"""
+    L = new_lua()
+    L.execute("PZ = { to = 'stretch' }; D = { Pitch = 10, Yaw = 0, Roll = -5 }")
+    a = L.eval("P.poseSway(PZ, 'arm_l', D)")
+    assert abs(a.Pitch - 10 * float(L.eval("P.POSE_ARM_SWAY"))) < 1e-9
+    assert L.eval("P.poseSway(PZ, 'head', D)").Pitch == 10, "头不收"
+    assert L.eval("P.poseSway({ to = false }, 'arm_l', D)").Pitch == 10, "不摆姿势时照旧"
+
+
 def test_talking_flag_from_follow():
     """说话时头部挤压一跳一跳，跟随状态里要有整句话期间都为真的 talking。"""
     src = (SCRIPTS / "follow.lua").read_text(encoding="utf-8")
@@ -110,6 +120,7 @@ def test_talking_flag_from_follow():
 
 
 if __name__ == "__main__":
+    test_arm_sway_damped_in_pose()
     test_talking_flag_from_follow()
     test_pose_table_loads_and_picks()
     test_engine_calls_only_while_switching()

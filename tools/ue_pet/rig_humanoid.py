@@ -451,7 +451,8 @@ def a_talk(u):
     p = u * pi2
     ops = fly_ops(10, 20, 10, 40, 14, 14, 6, 4)
     ops += [("head", X, 6 * s_(p * 3)), ("head", Y, 4 * s_(p)),
-            ("upperarm.R", X, -50 - 10 * s_(p * 2)), ("forearm.R", X, -50)]   # 右手抬起来比划
+            ("upperarm.R", X, -75 - 8 * s_(p * 2)), ("upperarm.R", Y, -22), ("forearm.R", X, -35)]
+    # 右手往前抬到胸口比划（12-16 实机：原来 -50 从正面看像往侧下方伸，加大往前、往里收一点）
     return ops, 0.01 * s_(p), 0.0
 
 

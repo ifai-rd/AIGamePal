@@ -346,7 +346,7 @@ function M.pose(pet, m)
     local n = #roles
     for i, role in ipairs(roles) do
         if not done[role] and (n <= 2 or ((m.frame or 0) % 2) == (i % 2)) then
-            local d = m.part(role)
+            local d = M.poseSway(P, role, m.part(role))
             local base = pet.bones[role]
             if P and P.cur[role] then base = M.qmul(P.cur[role], base) end
             local q = M.qmul(M.rotToQuat(d), base)
@@ -420,6 +420,17 @@ function M.slerp(a, b, k)
     return q
 end
 
+-- 摆着姿势时手的轻摆收小：轻摆是按“手垂着”调的（往外张、一前一后），手举起来时同样的转角会让两只手往里收、一高一低
+-- （12-16 实机：伸懒腰左手只到头顶高度、两手不对称）
+M.POSE_ARM_SWAY = 0.2
+function M.poseSway(P, role, d)
+    if P and P.to and d and role:match("^arm_") then
+        local k = M.POSE_ARM_SWAY
+        return { Pitch = (d.Pitch or 0) * k, Yaw = (d.Yaw or 0) * k, Roll = (d.Roll or 0) * k }
+    end
+    return d
+end
+
 -- 每帧调用：选姿势、切换中就把表里的骨头设一遍。返回这一帧已经设过的骨头 { 名字 = true }
 function M.poseStep(pet, P, m)
     local done = {}
@@ -440,7 +451,7 @@ function M.poseStep(pet, P, m)
         local q = M.slerp(P.from[b], tq, k)
         P.cur[b] = q
         local base = M.qmul(q, P.rest[b])
-        if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(m.part(b)), base) end
+        if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(M.poseSway(P, b, m.part(b))), base) end
         U.ok(pet.comp, "SetBoneRotationByName", FName(b), M.quatToRot(base), 1)
         done[b] = true
     end
