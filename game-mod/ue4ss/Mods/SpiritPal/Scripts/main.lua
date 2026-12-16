@@ -383,7 +383,13 @@ local function frame()
 
     local out = S.follow:step(dt, {
         clear = S.clear,
-        bobScale = (S.body.uePet and S.body.uePet.poses) and (cfg.HumanBobScale or 0.35) or 1,
+        -- 人形宠物：分层漂浮开着时，跟随里的上下起伏关掉（快层起伏在 body.lua 里做，不叠两份）
+        bobScale = (S.body.uePet and S.body.uePet.poses) and ((cfg.HumanFloatLayer or 1) > 0 and 0 or (cfg.HumanBobScale or 0.35)) or 1,
+        -- 人形宠物的分层漂浮（HumanFloatLayer=1，默认开）：慢层随机飘的幅度按她的身高（约 43 厘米 × PetScale）算
+        floatLayer = (S.body.uePet and S.body.uePet.poses and (cfg.HumanFloatLayer or 1) > 0) and (function()
+            local h = 43 * (cfg.PetScale or 1)
+            return { side = h * (cfg.HumanFloatSide or 0.10), up = h * (cfg.HumanFloatUp or 0.07), fwd = h * 0.03 }
+        end)() or nil,
         fps = S.gameFps,
         player = ploc, playerVel = pvel, camYaw = yaw, camPitch = camPitch, camPos = camPos,
         combat = inCombat(), talking = talkingNow, emoteExcite = excite,

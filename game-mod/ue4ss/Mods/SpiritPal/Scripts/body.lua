@@ -381,8 +381,12 @@ function Body.hdMotion(t, w, hs, cfg, act, wgt, walk)
     local b = math.sin(t * pi2 * 0.32)                        -- 呼吸：约 3 秒一次
     local roll = math.sin(t * pi2 * 0.23 + 1.3) * swayDeg * (0.75 + 0.5 * flap)
     local pitch = math.sin(t * pi2 * 0.17 + 0.4) * swayDeg * 0.35
-    local z = math.sin(t * pi2 * 0.45 + 0.7) * bob * (0.8 + 0.4 * flap)
+    local z = math.sin(t * pi2 * (cfg.HDBobHz or 0.45) + 0.7) * bob * (0.8 + 0.4 * flap)
     local yaw, dsx, dsz = 0, 0, 0
+    if cfg.HDYawDrift then
+        -- 人形宠物慢慢左右转一点身（两个正弦叠加，约 2.5 秒和 7 秒）
+        yaw = (math.sin(t * pi2 * 0.4 + 0.2) * 0.6 + math.sin(t * pi2 * 0.14 + 1.9) * 0.4) * cfg.HDYawDrift
+    end
     if walk and walk.w > 0 then
         -- 在地上：不再上下飘（脚要踩地），走起来一颠一颠、左右晃
         local mv = (walk.mv or 0) * walk.w
@@ -394,7 +398,7 @@ function Body.hdMotion(t, w, hs, cfg, act, wgt, walk)
         wgt = wgt or 1
         pitch = pitch + (act.pitch or 0) * wgt
         roll = roll + (act.roll or 0) * wgt
-        yaw = (act.yaw or 0) * wgt
+        yaw = yaw + (act.yaw or 0) * wgt
         z = z + (act.z or 0) * wgt
         dsx, dsz = (act.sx or 0) * wgt, (act.sz or 0) * wgt
     end
@@ -436,11 +440,23 @@ function Body.partMotion(role, t, w, hs, cfg, act, wgt, walk)
         -- 人形宠物（12-16 站长）：手不要绕肩膀画圈，只是自己轻轻上下飘，像在水里
         -- 12-16 晚：跟着整体上下浮动的节奏（BobHz）轻轻上下，比身体慢四分之一拍，两手稍微错开一点，不机械
         local hz = cfg.BobHz or 0.55
-        r = -side * (3 + 3 * math.sin(t * pi2 * hz - 1.57 + (side > 0 and 0 or 0.5)) + 0.8 * math.sin(t * pi2 * 0.13 + side))
+        if cfg.HumanLayer then
+            -- 分层漂浮：和身体起伏反着来（身体往上时手往里收、往下落，像被空气托着），±3.5°
+            local ph = t * pi2 * (cfg.HDBobHz or 0.77) + 0.7
+            r = -side * (3.5 * math.sin(ph + math.pi) + 0.6 * math.sin(t * pi2 * 0.13 + side))
+        else
+            r = -side * (3 + 3 * math.sin(t * pi2 * hz - 1.57 + (side > 0 and 0 or 0.5)) + 0.8 * math.sin(t * pi2 * 0.13 + side))
+        end
     elseif kind == "leg" and cfg.HumanLimbs then
         -- 小腿也跟着浮动轻轻前后荡，再晚一点，左右错开
         local hz = cfg.BobHz or 0.55
-        p = 2.5 * math.sin(t * pi2 * hz - 2.2 + (side > 0 and 0 or 0.6))
+        if cfg.HumanLayer then
+            -- 分层漂浮：腿比身体慢约 0.45 秒跟上，±5°，两条腿稍微错开
+            local bhz = cfg.HDBobHz or 0.77
+            p = 5 * math.sin(t * pi2 * bhz + 0.7 - pi2 * bhz * 0.45 + (side > 0 and 0 or 0.4))
+        else
+            p = 2.5 * math.sin(t * pi2 * hz - 2.2 + (side > 0 and 0 or 0.6))
+        end
     elseif kind == "arm" then
         local ph = side > 0 and 0 or math.pi                      -- 两只手一前一后
         p = math.sin(t * pi2 * 0.5 + ph) * (8 + 10 * flap)
@@ -572,6 +588,17 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             cfgM.HDHairSway = flowing and 0 or (self.cfg.HumanHairSway or 8)
             cfgM.HumanLimbs = true
             cfgM.HDBob = (self.cfg.HDBob or 4) * (self.cfg.HumanBobScale or 0.35)
+            cfgM.HDBobHz, cfgM.HDYawDrift, cfgM.HumanLayer = nil, nil, nil
+            if (self.cfg.HumanFloatLayer or 1) > 0 then
+                -- 分层漂浮的快层（12-16 晚，参考数字生命）：身体约 1.3 秒一次上下 ±3% 身高；手和身体反着来，腿慢半拍；
+                -- 整体摇摆收小，加一点慢慢的左右转身（±4°）
+                local h = 43 * (self.cfg.PetScale or 1)
+                cfgM.HumanLayer = true
+                cfgM.HDBob = h * (self.cfg.HumanFastBob or 0.03)
+                cfgM.HDBobHz = self.cfg.HumanFastBobHz or 0.77
+                cfgM.HDYawDrift = self.cfg.HumanYawDrift or 4
+                cfgM.HDSwayDeg = (self.cfg.HDSwayDeg or 8) * (self.cfg.HumanLayerSwayScale or 0.25)
+            end
         end
         require("uepet").pose(self.uePet, {
             body = (Body.hdMotion(t_, wingM, hsM, cfgM, actBody, actW, walk)),
@@ -579,7 +606,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             -- 12-16 实机：说话时头部挤压一跳一跳，拿它判断“在说话”会每 0.1 秒变一次，说话姿势一直摆不出来；用跟随状态里的说话标记
             frame = self.hdFrame, dt = dt, st = st, talking = (st and st.talking ~= nil) and st.talking or talking,
             act = actKey, blend = self.cfg.PoseBlend, force = self.cfg.PoseForce,
-            hold = self.cfg.PoseHold, t = t_, flowPerFrame = self.cfg.HumanFlowPerFrame, flowAmp = self.cfg.HumanFlowAmp, talkPose = (self.cfg.HumanTalkPose or 0) > 0, actPoses = (self.cfg.HumanActPoses or 0) > 0, flowDebug = (self.cfg.HumanFlowDebug or 0) > 0,
+            hold = self.cfg.PoseHold, t = t_, flowPerFrame = self.cfg.HumanFlowPerFrame, flowAmp = self.cfg.HumanFlowAmp, bobHz = cfgM.HumanLayer and cfgM.HDBobHz or nil, talkPose = (self.cfg.HumanTalkPose or 0) > 0, actPoses = (self.cfg.HumanActPoses or 0) > 0, flowDebug = (self.cfg.HumanFlowDebug or 0) > 0,
         })
     end
     for pi_, p in ipairs(self.parts) do

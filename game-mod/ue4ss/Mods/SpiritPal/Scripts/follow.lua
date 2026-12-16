@@ -210,12 +210,25 @@ function Follow:anchor(input)
     -- 站着不动一段时间后：float（默认）就在原来的位置（身侧偏后）轻轻飘，orbit / perch 切到绕着玩家飞的椭圆巡游
     if self.idleBlend > 0.001 and (c.IdleStyle or "float") == "float" then
         -- 12-16 站长：不要落肩（人形宠物会和角色穿模），站定时就飘在身侧或身后。慢慢地、小幅度地漂
-        local a = self.t * 2 * pi / (c.FloatPeriod or 11)
-        local R = c.FloatRadius or 14
         local ib = self.idleBlend * (1 - self.walkBlend)
-        ax = ax + (fx * R * sin(a) + rx * R * 0.7 * sin(a * 0.63 + 1.1)) * ib
-        ay = ay + (fy * R * sin(a) + ry * R * 0.7 * sin(a * 0.63 + 1.1)) * ib
-        az = az + 8 * (input.bobScale or 1) * sin(a * 1.4 + 0.5) * ib
+        local L = input.floatLayer
+        if L then
+            -- 12-16 晚（参考开源“数字生命”工程量的漂浮小伙伴数字）：慢层随机飘，三路周期不同、各自两个正弦叠加，看不出规律：
+            -- 左右 ±side（约 5 秒）、上下 ±up（约 6 秒）、前后 ±fwd（约 7 秒）。快层的身体起伏在 body.lua 里
+            local t, w = self.t, 2 * pi
+            local sd = (sin(t * w / 5.0 + 0.3) * 0.75 + sin(t * w / 2.9 + 1.7) * 0.25) * (L.side or 4)
+            local fw = (sin(t * w / 7.1 + 2.1) * 0.7 + sin(t * w / 3.7) * 0.3) * (L.fwd or 1.5)
+            local up = (sin(t * w / 6.0 + 0.9) * 0.75 + sin(t * w / 2.3 + 2.6) * 0.25) * (L.up or 3)
+            ax = ax + (fx * fw + rx * sd) * ib
+            ay = ay + (fy * fw + ry * sd) * ib
+            az = az + up * ib
+        else
+            local a = self.t * 2 * pi / (c.FloatPeriod or 11)
+            local R = c.FloatRadius or 14
+            ax = ax + (fx * R * sin(a) + rx * R * 0.7 * sin(a * 0.63 + 1.1)) * ib
+            ay = ay + (fy * R * sin(a) + ry * R * 0.7 * sin(a * 0.63 + 1.1)) * ib
+            az = az + 8 * (input.bobScale or 1) * sin(a * 1.4 + 0.5) * ib
+        end
     elseif self.idleBlend > 0.001 then
         local w = 2 * pi / c.IdleOrbitPeriod
         local a = self.t * w

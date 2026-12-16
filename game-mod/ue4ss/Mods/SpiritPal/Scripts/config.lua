@@ -165,6 +165,13 @@ return {
     HumanTalkPose = 0,          -- 1 = 说话时摆说话姿势（抬右手）。12-16 站长：不要，说话时保持漂浮
     HumanIdleActs = { "look" }, -- 人形宠物站着时做哪些小动作（HumanActPoses=0 时）；{} = 都不做
     HumanActPoses = 0,          -- 1 = 挥手、伸懒腰、挠头时摆抬手姿势。默认不摆，只保留一个待机漂浮姿势
+    HumanFloatLayer = 1,        -- 分层漂浮（12-16 晚，参考开源“数字生命”量的数字）：慢层随机飘 + 快层身体起伏，手反着、腿慢半拍；0 = 旧的
+    HumanFloatSide = 0.10,      -- 慢层左右飘多少（身高的比例）
+    HumanFloatUp = 0.07,        -- 慢层上下飘多少（身高的比例）
+    HumanFastBob = 0.03,        -- 快层身体起伏（身高的比例）
+    HumanFastBobHz = 0.77,      -- 快层频率（约 1.3 秒一次）
+    HumanYawDrift = 4,          -- 慢慢左右转身的角度
+    HumanLayerSwayScale = 0.25, -- 分层漂浮时整体左右摇摆再收小
     HumanFlowAmp = 1.0,         -- 头发、裙摆飘荡幅度的倍数
     FollowDebug = 0,            -- 排查跟随位置：1 = 每 0.2 秒把角色、目标点、她的相对位置写进日志（多一次引擎调用，平时别开）
     -- 生成宠物时改材质标量参数（下划线当空格，分号隔开；写空值关掉）；PetMatFade = 数 等于 "Fade=数"

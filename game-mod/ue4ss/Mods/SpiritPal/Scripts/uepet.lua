@@ -546,7 +546,7 @@ function M.poseSway(P, role, d)
 end
 
 -- 一根飘荡骨头现在的转角（组件空间四元数）。t：秒，amp：倍数
-function M.flowQuat(f, t, amp)
+function M.flowQuat(f, t, amp, bobHz)
     local pi2 = 2 * math.pi
     amp = amp or 1
     if f.kind == "tail" then
@@ -559,7 +559,13 @@ function M.flowQuat(f, t, amp)
         return M.qmul({ X = sx, Y = 0, Z = 0, W = math.cos(ax / 2) }, { X = 0, Y = sy, Z = 0, W = math.cos(ay / 2) })
     end
     -- 裙摆：一圈波浪绕着转，每片往外、往里轻轻扇（绕这片的切线转；Blender 的切线轴 (cos a, sin a, 0) 换到虚幻是 (sin a, cos a, 0)）
-    local th = -math.rad(3.5) * amp * math.sin(t * pi2 * 0.45 - f.i * pi2 / 8 * 2)
+    local th
+    if bobHz then
+        -- 分层漂浮：裙摆跟着身体起伏扇，比身体领先一点（约 35°），各片再错开一点像波浪（12-16 晚，参考数字生命的披风）
+        th = -math.rad(3.5) * amp * math.sin(t * pi2 * bobHz + 0.7 + 0.6 - f.i * 0.5)
+    else
+        th = -math.rad(3.5) * amp * math.sin(t * pi2 * 0.45 - f.i * pi2 / 8 * 2)
+    end
     local sn = math.sin(th / 2)
     return { X = math.sin(f.a) * sn, Y = math.cos(f.a) * sn, Z = 0, W = math.cos(th / 2) }
 end
@@ -592,7 +598,7 @@ function M.flowStep(pet, P, m, done)
         if not done[f.b] then
             local base = P.rest[f.b]
             if P.cur[f.b] then base = M.qmul(P.cur[f.b], base) end
-            base = M.qmul(M.flowQuat(f, m.t or 0, m.flowAmp), base)
+            base = M.qmul(M.flowQuat(f, m.t or 0, m.flowAmp, m.bobHz), base)
             U.ok(pet.comp, "SetBoneRotationByName", P.fname[f.b] or FName(f.b), M.quatToRot(base), 1)
             cnt = cnt + 1
         end
