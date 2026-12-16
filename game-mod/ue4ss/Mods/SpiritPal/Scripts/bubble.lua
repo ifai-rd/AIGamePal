@@ -197,6 +197,18 @@ function Bubble:update(pc, world, worldPos, hidden)
                     self.nextViewAt = now + 2
                     local vs = layout and U.vec2(layout:GetViewportSize(world))
                     if vs and vs.X > 0 then self.viewW, self.viewH = vs.X / scale, vs.Y / scale end
+                    -- 12-17 实机第三十四轮：2560×1440 屏幕上，按“视口大小 ÷ 缩放”算出 1920 宽，但气泡摆放用的单位里
+                    -- 整个屏幕只有约 1380 宽（她在 90% 处，日志却说 62%），所以从来没推。改成直接量气泡所在画布的大小，
+                    -- 它和 SetPosition 用的是同一套单位
+                    local okG, cs = pcall(function()
+                        local sl = U.find("/Script/UMG.Default__SlateBlueprintLibrary")
+                        return sl and U.vec2(sl:GetLocalSize(self.root:GetCachedGeometry()))
+                    end)
+                    if okG and cs and cs.X > 100 and cs.Y > 100 then
+                        self.canvasW, self.canvasH = cs.X, cs.Y
+                        self.viewW, self.viewH = cs.X, cs.Y
+                    end
+                    self.rawScreen, self.rawScale = screen.X, scale
                 end
             end
         end
@@ -226,9 +238,10 @@ function Bubble:update(pc, world, worldPos, hidden)
             if self.loggedMsg ~= self.message then
                 -- 每句话记一行（12-17 实机第三十三轮：靠边被切，要看屏幕大小、气泡大小量到没有）
                 self.loggedMsg = self.message
-                U.log(string.format("气泡位置：屏幕 %s×%s，气泡宽 %s（估 %.0f），精灵 x=%.0f → 气泡 x=%.0f",
+                U.log(string.format("气泡位置：屏幕 %s×%s（画布 %s，原始 x=%s，缩放 %s），气泡宽 %s（估 %.0f），精灵 x=%.0f → 气泡 x=%.0f",
                     tostring(self.viewW and math.floor(self.viewW)), tostring(self.viewH and math.floor(self.viewH)),
-                    tostring(self.bw and math.floor(self.bw)), okW and estW or -1, sx or -1, bx or -1))
+                    tostring(self.canvasW and math.floor(self.canvasW)), tostring(self.rawScreen and math.floor(self.rawScreen)),
+                    tostring(self.rawScale), tostring(self.bw and math.floor(self.bw)), okW and estW or -1, sx or -1, bx or -1))
             end
             self.border:SetVisibility(VIS_HIT_TEST_INVISIBLE)
         else
