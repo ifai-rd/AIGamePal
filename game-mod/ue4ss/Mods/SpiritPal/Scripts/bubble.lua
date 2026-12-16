@@ -145,9 +145,17 @@ function Bubble:_applyFont()
 end
 
 -- 气泡（底部中点对齐）推回屏幕里，四边各留 margin。纯计算，方便测试
-local function clampBubble(x, y, w, h, vw, vh, margin)
+local function clampBubble(x, y, w, h, vw, vh, margin, sideGap)
     margin = margin or 12
     w, h = w or 0, h or 0
+    if vh and vh > 0 and sideGap and vw and vw > 0 and y - h < margin then
+        -- 头顶放不下（12-17 实机第三十八轮：近景两行长句往下推，压住她的脸）：贴着屏幕顶，挪到她旁边（往屏幕中间那侧）
+        y = h + margin
+        local toLeft = x > vw / 2
+        x = toLeft and (x - w / 2 - sideGap) or (x + w / 2 + sideGap)
+        x = math.max(w / 2 + margin, math.min(vw - w / 2 - margin, x))
+        return x, y
+    end
     if vw and vw > 0 then
         x = math.max(w / 2 + margin, math.min(vw - w / 2 - margin, x))
     end
@@ -310,7 +318,12 @@ function Bubble:update(pc, world, worldPos, hidden)
             end
             local okW, estW = pcall(estimateWidth, wrapped, self.cfg.BubbleFontSize)
             local bw = math.max(self.bw or 0, okW and estW or 0)
-            local bx, by = clampBubble(sx, offscreen and sy or sy - 18, bw, self.bh, self.viewW, self.viewH)
+            -- 气泡高也按文字估（行数 × 行高 + 内边距），换话后第一次量不到时不至于当成 0
+            local lines = 1
+            for _ in tostring(wrapped):gmatch("\n") do lines = lines + 1 end
+            local bh = math.max(self.bh or 0, lines * (self.cfg.BubbleFontSize or 20) * 4 / 3 * 1.25 + 22)
+            local side = (not offscreen) and (self.cfg.BubbleSideGap or 70) or nil
+            local bx, by = clampBubble(sx, offscreen and sy or sy - 18, bw, bh, self.viewW, self.viewH, nil, side)
             self.slot:SetPosition({ X = bx, Y = by })
             if self.loggedMsg ~= self.message then
                 -- 每句话记一行（12-17 实机第三十三轮：靠边被切，要看屏幕大小、气泡大小量到没有）
