@@ -194,8 +194,13 @@ function Follow:anchor(input)
 
     -- 移动时轻微领先，跟得更“灵”
     local v = input.playerVel or { X = 0, Y = 0, Z = 0 }
-    ax = ax + v.X * c.LeadSeconds
-    ay = ay + v.Y * c.LeadSeconds
+    -- 领先最多 LeadMax 厘米（12-16 实机：冲刺时她跑到前方远处，画面里只剩一个小点）
+    local lx, ly = v.X * c.LeadSeconds, v.Y * c.LeadSeconds
+    local ll = len3(lx, ly, 0)
+    local lm = c.LeadMax or 60
+    if ll > lm then lx, ly = lx * lm / ll, ly * lm / ll end
+    ax = ax + lx
+    ay = ay + ly
 
     -- 站着不动一段时间后：float（默认）就在原来的位置（身侧偏后）轻轻飘，orbit / perch 切到绕着玩家飞的椭圆巡游
     if self.idleBlend > 0.001 and (c.IdleStyle or "float") == "float" then
@@ -362,7 +367,10 @@ function Follow:step(dt, input)
             if lateral < need then
                 -- 沿“离开画面中心”的方向推开；正好在中心线上就按跟随模式往右（或左）推
                 local ux, uy, uz
-                if lateral > 1 then
+                if (self.clear or 1) < 0.9 then
+                    -- 被墙、台阶挡着收到角色身边时只往上让：往旁边推会推到角色另一边去（12-16 实机：上台阶时跑到左边）
+                    ux, uy, uz = 0, 0, 1
+                elseif lateral > 1 then
                     ux, uy, uz = px / lateral, py / lateral, pz / lateral
                 else
                     local sgn = (self.mode == "shoulder_left") and -1 or 1

@@ -16,6 +16,7 @@ return {
     AvoidObstacles = true,      -- 从角色到她的位置打射线，挡着竹子、墙就往角色这边收（每秒约 7 次）
     AvoidLift = 60,             -- 挡住时还往上抬多少（厘米，台阶）
     RunSideScale = 0.65,        -- 跑起来时横向距离收到多少（离远了冲刺时容易出画面）
+    LeadMax = 60,               -- 跑动时最多往前领先多少厘米（冲刺时不跑到前方远处）
     LeadSeconds = 0.20,         -- 跑动时往前领先多少秒的位移
     SmoothTime = 0.18,          -- 跟随平滑时间，越小越紧
     IdleSmoothTime = 0.65,      -- 巡游时的平滑时间
