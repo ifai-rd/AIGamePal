@@ -62,6 +62,13 @@ def test_queen_titles_all_count():
     for t in ["你算什么女王", "你不是我主人", "这个怎么打"]:
         assert not r.called_right(t), t
     assert "女王大人" in p.get("system_prompt") and "都算叫对了" in p.get("system_prompt")
+    assert "不咒人死" in p.get("system_prompt")
+    # 查攻略时去掉句首称呼
+    assert r.strip_call("主人，这怎么打") == "这怎么打"
+    assert r.strip_call("女王大人，钥匙在哪") == "钥匙在哪"
+    assert r.strip_call("主人女王 帮我看看这个Boss") == "帮我看看这个Boss"
+    assert r.strip_call("主人") == "主人"
+    assert r.strip_call("这个女王Boss怎么打") == "这个女王Boss怎么打"
     # 罢工中“主人，我不会打”是服软求教，不是顶嘴
     r.on_user("这怎么打")
     r.on_user("快说")

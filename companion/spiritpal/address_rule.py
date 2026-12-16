@@ -87,6 +87,15 @@ class AddressRule:
                     return True
         return False
 
+    def strip_call(self, text: str) -> str:
+        """去掉句首的称呼（“主人，”“女王大人，”），查攻略时用（12-16 实机：搜索词成了“影之刃零 主人，这怎么打”）。"""
+        if not self.required:
+            return text
+        words = "|".join(re.escape(w) for w in sorted(self.required, key=len, reverse=True))
+        pat = re.compile(r"^\s*(?:(?:" + words + r")(?:大人|陛下|殿下)?[\s，,。.!！~、：:]*)+")
+        out = pat.sub("", text or "").strip()
+        return out or text
+
     def defiant(self, text: str) -> bool:
         t = re.sub(r"\s+", "", text or "")
         return any(w in t for w in self.defiance)
