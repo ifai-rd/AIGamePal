@@ -135,6 +135,7 @@ function M.build(body, cfg)
     local staleNote = M.clearStale(comp, mesh)
     U.ok(comp, "SetCastShadow", cfg.PetCastShadow ~= false)
     local matNote = "包里自带材质"
+    if (cfg.PetMatProbe or 0) > 0 then pcall(M.probeMaterial, comp) end
     -- PetMaterial：
     --   auto（默认）：模型槽上是包里带的材质实例（MI_<名字>，打包时用“替身母材质”接到游戏角色材质上、贴图烹好写死）就用它；
     --     不是的话（旧包）按 char 处理。12-15 实机：这样宠物有颜色、受光照，和游戏角色一个质感。
@@ -359,6 +360,55 @@ function M.pose(pet, m)
     end
 end
 
+-- 材质排查（PetMatProbe=1，默认关）：12-16 站长说她的衣服像半透明、背景从身后透过来。
+-- 生成宠物时把槽 0 材质的父链、混合模式、着色模型、所有标量/向量/贴图参数写进日志，只读，只在生成时做一次
+function M.probeMaterial(comp)
+    local function nm(o) return U.valid(o) and (U.str(U.call(o, "GetFullName")) or "?") or "无" end
+    local function fstr(f)
+        local ok, v = pcall(function() return f:ToString() end)
+        return ok and v or tostring(f)
+    end
+    local function prop(o, k)
+        local ok, v = pcall(function() return o[k] end)
+        if not ok or v == nil then return "?" end
+        if type(v) == "userdata" then
+            local ok2, n = pcall(function() return v:ToString() end)
+            if ok2 then return n end
+        end
+        return tostring(v)
+    end
+    local m = U.call(comp, "GetMaterial", 0)
+    local depth = 0
+    while U.valid(m) and depth < 8 do
+        local lines = { "材质排查 第" .. depth .. "层 " .. nm(m) }
+        for _, k in ipairs({ "BlendMode", "ShadingModel", "TwoSided", "bUsedWithSkeletalMesh", "DitheredLODTransition",
+                             "bScreenSpaceReflections", "OpacityMaskClipValue" }) do
+            lines[#lines + 1] = k .. "=" .. prop(m, k)
+        end
+        for _, arr in ipairs({ "ScalarParameterValues", "VectorParameterValues", "TextureParameterValues" }) do
+            pcall(function()
+                local a = m[arr]
+                if not a then return end
+                a:ForEach(function(_, e)
+                    local v = e:get()
+                    local n = fstr(v.ParameterInfo.Name)
+                    local val
+                    if arr == "ScalarParameterValues" then val = string.format("%.3f", v.ParameterValue)
+                    elseif arr == "VectorParameterValues" then
+                        local c = v.ParameterValue
+                        val = string.format("(%.2f,%.2f,%.2f,%.2f)", c.R, c.G, c.B, c.A)
+                    else val = nm(v.ParameterValue) end
+                    lines[#lines + 1] = arr:sub(1, 1) .. ":" .. n .. "=" .. val
+                end)
+            end)
+        end
+        U.log(table.concat(lines, "；"))
+        local ok, par = pcall(function() return m.Parent end)
+        if not ok or not U.valid(par) then break end
+        m, depth = par, depth + 1
+    end
+end
+
 -- ---------------- 关键姿势（12-16 金发女王）
 -- 游戏放打包动作必崩（12-14 大肥鱼、12-16 金发女王都试过），所以人形宠物在 Blender 里先把动作挑几帧做成“关键姿势表”
 -- （tools/ue_pet/rig_humanoid.py 生成 Scripts/pose_<名字>.lua：每根骨头相对静止姿势的转角），
@@ -562,14 +612,17 @@ function M.poseStep(pet, P, m)
         tq = tq and { X = tq[1], Y = tq[2], Z = tq[3], W = tq[4] } or M.ID
         local q = M.slerp(P.from[b], tq, k)
         P.cur[b] = q
+        local fl0 = P.flowOf and P.flowOf[b]
+        if fl0 and (m.flowPerFrame or 2) > 0 then
+            -- 飘荡骨头（双马尾、裙摆）这里只更新目标角度，由飘荡轮流去设（省引擎调用；
+            -- 12-16 站长说双马尾疯狂抖：原来这里设不带飘荡的角度、下一帧飘荡又设带飘荡的，来回跳）
+            goto continue
+        end
         local base = M.qmul(q, P.rest[b])
-        -- 12-16 站长：双马尾疯狂抖。切换姿势时这里设的是不带飘荡的角度，下一帧飘荡又设带飘荡的，两边差几度来回跳；
-        -- 飘荡骨头在这里也带上同一个飘荡角
-        local fl = P.flowOf and P.flowOf[b]
-        if fl and (m.flowPerFrame or 2) > 0 then base = M.qmul(M.flowQuat(fl, m.t or 0, m.flowAmp), base) end
         if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(M.poseSway(P, b, m.part(b))), base) end
         U.ok(pet.comp, "SetBoneRotationByName", P.fname[b] or FName(b), M.quatToRot(base), 1)
         done[b] = true
+        ::continue::
       end
     end
     return done

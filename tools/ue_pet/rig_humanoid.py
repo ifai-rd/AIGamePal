@@ -631,7 +631,8 @@ POSE_FRAMES = {
     "wave": ("wave", 0.5), "stretch": ("stretch", 0.5), "scratch": ("scratch", 0.5), "doze": ("doze", 0.8),
 }
 # 裙摆 8 片、双马尾第 4 节以后、脚不写（太多根，游戏里由 skirt、hair 总根整体摆）
-POSE_SKIP = ("root", "skirt0", "skirt1", "skirt2", "skirt3", "skirt4", "skirt5", "skirt6", "skirt7",
+# 12-16 晚：裙摆也写进去——静止姿势（飞行）里裙摆往后飘，停下来站着也像顶着风（第二十一轮实机）
+POSE_SKIP = ("root",
              "twintail4.L", "twintail4.R", "twintail5.L", "twintail5.R")   # 脚要写：漂浮时脚尖朝下
 # 双马尾写到第 3 节：静止姿势（飞行）里双马尾往后飘，停下来时要垂下来，不然像钢针一样立在半空（12-16 站长）
 POSE_MIN_DEG = 6.0   # 所有姿势里相对父骨头都转不到这么多的骨头不写（省引擎调用）

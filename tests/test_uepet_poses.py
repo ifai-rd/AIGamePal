@@ -78,7 +78,8 @@ def test_pose_table_loads_and_picks():
 def test_engine_calls_only_while_switching():
     L = new_lua()
     L.execute("PET = P.build(BODY, CFG)")
-    nb = int(L.eval("#PET.poses.bones"))
+    # 飘荡骨头（双马尾、裙摆）切换时不另外设，由飘荡轮流设；只数切换时真正要设的
+    nb = int(L.eval("(function() local n = 0; for _, b in ipairs(PET.poses.bones) do if not PET.poses.flowOf[b] then n = n + 1 end end; return n end)()"))
     nroles = int(L.eval("#PET.roles"))
     assert 6 <= nb <= 20, nb
     # 跟飞（静止姿势）：一开始就是它，不用切换，每帧只有原来的骨头轮流摆

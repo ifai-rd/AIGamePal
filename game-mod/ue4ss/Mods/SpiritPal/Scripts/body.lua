@@ -520,6 +520,10 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
                 for _, k in ipairs(IA.ORDER) do if self.uePet.anims[k] then only[#only + 1] = k end end
                 acfg = setmetatable({ HDActs = only }, { __index = self.cfg })
             end
+            if self.uePet and self.uePet.poses and (self.cfg.HumanActPoses or 0) <= 0 then
+                -- 人形宠物（12-16 站长：一个待机姿势做好就行）：不做挥手、伸懒腰、转圈这些，只留东张西望
+                acfg = setmetatable({ HDActs = self.cfg.HumanIdleActs or { "look" } }, { __index = acfg })
+            end
             self.acts = IA.new(acfg, IA.hasFrom(roles))
         end
         talking = headScale and math.abs((headScale.Z or 1) - 1) > 0.02
