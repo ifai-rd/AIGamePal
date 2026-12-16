@@ -342,6 +342,7 @@ function M.pose(pet, m)
     end
     local P = pet.poses
     local done = M.poseStep(pet, P, m)
+    if m.flowDebug and P and P.flowOf and P.flowOf["twintail3.L"] then M.flowDebug(pet, P, m, done) end
     local flowing = M.flowStep(pet, P, m, done) > 0 or (P and P.flow and #P.flow > 0 and (m.flowPerFrame or 2) > 0)
     local roles = pet.roles or {}
     local n = #roles
@@ -484,6 +485,23 @@ function M.flowQuat(f, t, amp)
     local th = -math.rad(3.5) * amp * math.sin(t * pi2 * 0.45 - f.i * pi2 / 8 * 2)
     local sn = math.sin(th / 2)
     return { X = math.sin(f.a) * sn, Y = math.cos(f.a) * sn, Z = 0, W = math.cos(th / 2) }
+end
+
+-- 排查双马尾抖动（HumanFlowDebug=1）：每 5 秒连着 30 帧，在设骨头之前读左发梢（twintail3.L）现在的位置、朝向，
+-- 和“想要的朝向”一起写进日志。能看出：位置有没有一帧一帧跳、朝向是不是被别处改掉
+function M.flowDebug(pet, P, m, done)
+    local t = m.t or 0
+    if t % 5 > 0.5 then return end
+    local b = "twintail3.L"
+    local fn = P.fname[b] or FName(b)
+    local loc = U.call(pet.comp, "GetBoneLocationByName", fn, 1)
+    local rot = U.call(pet.comp, "GetBoneRotationByName", fn, 1)
+    local want = M.qmul(M.flowQuat(P.flowOf[b], t, m.flowAmp), M.qmul(P.cur[b] or M.ID, P.rest[b]))
+    local w = M.quatToRot(want)
+    local function f(v) return v and string.format("%.2f", tonumber(v) or 0) or "?" end
+    U.log(string.format("飘荡排查 帧%d t=%.2f 位置(%s,%s,%s) 朝向(%s,%s,%s) 想要(%.2f,%.2f,%.2f)%s",
+        m.frame or 0, t, f(loc and loc.X), f(loc and loc.Y), f(loc and loc.Z),
+        f(rot and rot.Pitch), f(rot and rot.Yaw), f(rot and rot.Roll), w.Pitch, w.Yaw, w.Roll, done[b] and " 本帧姿势表设过" or ""))
 end
 
 -- 每帧轮流设 n 根飘荡骨头（切换姿势中设过的跳过）。返回设了几根
