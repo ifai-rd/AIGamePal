@@ -597,8 +597,9 @@ POSE_MIN_DEG = 6.0   # 所有姿势里相对父骨头都转不到这么多的骨
 
 
 def export_pose_lib(rig, rec, path):
-    """转角换到虚幻组件空间：先按导出时转的 TURN_DEG 度转，再把 Blender 的 Y 翻过来（虚幻 = (X, -Y, Z)，
-    12-16 实机朝向测定和这个一致），四元数 (w,x,y,z) → (w,-x,y,-z)。游戏里：新朝向 = 转角 × 静止朝向（组件空间）。"""
+    """转角换到虚幻组件空间：先按导出时转的 TURN_DEG 度转，四元数原样写（X Y Z W）。游戏里：新朝向 = 转角 × 静止朝向（组件空间）。
+    12-16 第一版按“虚幻 = (X, -Y, Z)”把 x、z 取反，实机第四轮看到左右反了：前后弯（绕左右轴）对，
+    手往两边抬（绕前后轴）却往身体里面抬——挠头变成右手、伸懒腰两只手交叉成一只。不取反就对上了。"""
     t = Matrix.Rotation(math.radians(TURN_DEG), 3, "Z")
     frames = {n: fr for n, _, fr in rec}
     rest = {b.name: b.matrix_local.to_3x3() for b in rig.data.bones}
@@ -621,7 +622,7 @@ def export_pose_lib(rig, rec, path):
                 local = math.degrees((lp @ lr.inverted()).to_quaternion().angle)
             else:
                 local = math.degrees(q.angle)
-            d[n] = (local, (-q.x, q.y, -q.z, q.w))   # 虚幻 FQuat 顺序 X Y Z W
+            d[n] = (local, (q.x, q.y, q.z, q.w))   # 虚幻 FQuat 顺序 X Y Z W（12-16 实机测定不用取反，见上）
         out[pose] = d
         used |= {n for n, (a, _) in d.items() if a >= POSE_MIN_DEG}
     order = [b.name for b in sorted(rig.data.bones, key=lambda b: bone_depth(rig, b.name)) if b.name in used]
