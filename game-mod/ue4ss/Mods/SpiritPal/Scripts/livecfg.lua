@@ -92,8 +92,11 @@ function M.apply(text, cfg, S)
                     S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin
                 end
                 n = n + 1
-            elseif STR[k] and v ~= "" then
-                cfg[k] = v
+            elseif STR[k] and (v ~= "" or REBUILD[k]) then
+                -- 第二十六轮：PetMatScalars 改了宠物不重新生成（这里原来不看 REBUILD）；写空值表示清掉
+                local nv = (v ~= "") and v or nil
+                if REBUILD[k] and cfg[k] ~= nv then S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin end
+                cfg[k] = nv
                 if k == "Mode" and S.follow then S.follow:setMode(v) end
                 if k == "Skin" and S.skinId ~= v then S.pendingSkin = v end
                 n = n + 1
