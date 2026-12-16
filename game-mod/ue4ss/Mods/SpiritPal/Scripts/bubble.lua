@@ -208,7 +208,19 @@ function Bubble:update(pc, world, worldPos, hidden)
                     if okG and cs and cs.X > 100 and cs.Y > 100 then
                         self.canvasW, self.canvasH = cs.X, cs.Y
                         self.viewW, self.viewH, self.viewSrc = cs.X, cs.Y, "画布"
-                    else
+                    end
+                    -- 第三十六轮：游戏设置里的分辨率读出来是 3840（可能是 Windows 显示缩放 150%），投影坐标却是 2560 宽。
+                    -- 投影用的是玩家控制器的视口，直接问它要宽高（整数输出参数），和投影一定是同一套像素
+                    local okP, pw, ph = pcall(function()
+                        local sxT, syT = {}, {}
+                        pc:GetViewportSize(sxT, syT)
+                        local function iv(t) return U.num(t) and t or (type(t) == "table" and (U.num(t[1]) and t[1] or U.num(t.SizeX) and t.SizeX or U.num(t.SizeY) and t.SizeY or U.num(t.Value) and t.Value)) or nil end
+                        return iv(sxT), iv(syT)
+                    end)
+                    self.pcVp = okP and (tostring(pw) .. "×" .. tostring(ph)) or "读不到"
+                    if self.viewSrc ~= "画布" and okP and pw and ph and pw > 100 and ph > 100 then
+                        self.viewW, self.viewH, self.viewSrc = pw / scale, ph / scale, "控制器视口"
+                    elseif self.viewSrc ~= "画布" then
                         -- 第三十五轮：画布量不到（nil）。视口大小读到 3840 宽（内部渲染分辨率），可投影坐标是真实屏幕 2560 宽的像素。
                         -- 用游戏设置里的屏幕分辨率（和投影是同一套像素）÷ 缩放
                         local okR, res = pcall(function()
@@ -244,10 +256,18 @@ function Bubble:update(pc, world, worldPos, hidden)
             local wrapped = U.wrap(self.message, self.cfg.BubbleMaxCharsPerLine, 6)
             self:_setText(self.text, wrapped, nil, "lastText")
             -- 实玩反馈：精灵飞高了气泡会出画。按气泡实际大小把它推回屏幕里（大小每 0.5 秒量一次）
+            if self.bwMsg ~= self.message and self.bw then
+                -- 换了一句话：上一句的大小不能再用（不然长句之后的短句会被推得太远），先按文字估
+                self.bw, self.nextSizeAt = nil, math.min(self.nextSizeAt or 0, now + 0.1)
+            end
             if now >= (self.nextSizeAt or 0) then
                 self.nextSizeAt = now + 0.5
                 local ds = U.vec2(U.call(self.border, "GetDesiredSize"))
-                if ds and ds.X > 0 then self.bw, self.bh = ds.X, ds.Y end
+                if ds and ds.X > 0 then
+                    -- 第三十六轮：刚换新话时量到的还是上一句的大小，晚一句；换话后第一次量的不算
+                    if self.bwMsg == self.message then self.bw, self.bh = ds.X, ds.Y end
+                    self.bwMsg = self.message
+                end
             end
             local okW, estW = pcall(estimateWidth, wrapped, self.cfg.BubbleFontSize)
             local bw = math.max(self.bw or 0, okW and estW or 0)
@@ -256,8 +276,8 @@ function Bubble:update(pc, world, worldPos, hidden)
             if self.loggedMsg ~= self.message then
                 -- 每句话记一行（12-17 实机第三十三轮：靠边被切，要看屏幕大小、气泡大小量到没有）
                 self.loggedMsg = self.message
-                U.log(string.format("气泡位置：屏幕 %s×%s（来自%s，画布 %s，原始 x=%s，缩放 %s），气泡宽 %s（估 %.0f），精灵 x=%.0f → 气泡 x=%.0f",
-                    tostring(self.viewW and math.floor(self.viewW)), tostring(self.viewH and math.floor(self.viewH)), tostring(self.viewSrc),
+                U.log(string.format("气泡位置：屏幕 %s×%s（来自%s，控制器视口 %s，画布 %s，原始 x=%s，缩放 %s），气泡宽 %s（估 %.0f），精灵 x=%.0f → 气泡 x=%.0f",
+                    tostring(self.viewW and math.floor(self.viewW)), tostring(self.viewH and math.floor(self.viewH)), tostring(self.viewSrc), tostring(self.pcVp),
                     tostring(self.canvasW and math.floor(self.canvasW)), tostring(self.rawScreen and math.floor(self.rawScreen)),
                     tostring(self.rawScale), tostring(self.bw and math.floor(self.bw)), okW and estW or -1, sx or -1, bx or -1))
             end
