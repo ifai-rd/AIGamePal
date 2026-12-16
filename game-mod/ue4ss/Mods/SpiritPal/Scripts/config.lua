@@ -234,6 +234,7 @@ return {
     ShowBubble = true,
     BubbleFontSize = 20,
     BubbleMaxCharsPerLine = 18,
+    BubbleScreenW = 0,          -- 气泡靠边被切时手动填真实屏幕宽（像素，比如 2560）；0 = 自动量
     BubbleMinSeconds = 2.5,
     ShowNameTag = false,        -- 头顶显示名字（站长：不用顶个名字）
     NameTag = "阿萤",

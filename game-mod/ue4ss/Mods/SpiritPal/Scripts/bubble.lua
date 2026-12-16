@@ -204,9 +204,27 @@ function Bubble:update(pc, world, worldPos, hidden)
                         local sl = U.find("/Script/UMG.Default__SlateBlueprintLibrary")
                         return sl and U.vec2(sl:GetLocalSize(self.root:GetCachedGeometry()))
                     end)
+                    self.viewSrc = "视口"
                     if okG and cs and cs.X > 100 and cs.Y > 100 then
                         self.canvasW, self.canvasH = cs.X, cs.Y
-                        self.viewW, self.viewH = cs.X, cs.Y
+                        self.viewW, self.viewH, self.viewSrc = cs.X, cs.Y, "画布"
+                    else
+                        -- 第三十五轮：画布量不到（nil）。视口大小读到 3840 宽（内部渲染分辨率），可投影坐标是真实屏幕 2560 宽的像素。
+                        -- 用游戏设置里的屏幕分辨率（和投影是同一套像素）÷ 缩放
+                        local okR, res = pcall(function()
+                            local gus = U.find("/Script/Engine.Default__GameUserSettings")
+                            local st = gus and gus:GetGameUserSettings()
+                            return st and U.vec2(st:GetScreenResolution())
+                        end)
+                        if okR and res and res.X > 100 and res.Y > 100 then
+                            self.viewW, self.viewH, self.viewSrc = res.X / scale, res.Y / scale, "分辨率"
+                        end
+                    end
+                    if (self.cfg.BubbleScreenW or 0) > 0 then
+                        -- 实在量不准时手动填：真实屏幕宽（像素），按缩放换算
+                        self.viewW = self.cfg.BubbleScreenW / scale
+                        self.viewH = (self.cfg.BubbleScreenH or self.cfg.BubbleScreenW * 9 / 16) / scale
+                        self.viewSrc = "手动"
                     end
                     self.rawScreen, self.rawScale = screen.X, scale
                 end
@@ -238,8 +256,8 @@ function Bubble:update(pc, world, worldPos, hidden)
             if self.loggedMsg ~= self.message then
                 -- 每句话记一行（12-17 实机第三十三轮：靠边被切，要看屏幕大小、气泡大小量到没有）
                 self.loggedMsg = self.message
-                U.log(string.format("气泡位置：屏幕 %s×%s（画布 %s，原始 x=%s，缩放 %s），气泡宽 %s（估 %.0f），精灵 x=%.0f → 气泡 x=%.0f",
-                    tostring(self.viewW and math.floor(self.viewW)), tostring(self.viewH and math.floor(self.viewH)),
+                U.log(string.format("气泡位置：屏幕 %s×%s（来自%s，画布 %s，原始 x=%s，缩放 %s），气泡宽 %s（估 %.0f），精灵 x=%.0f → 气泡 x=%.0f",
+                    tostring(self.viewW and math.floor(self.viewW)), tostring(self.viewH and math.floor(self.viewH)), tostring(self.viewSrc),
                     tostring(self.canvasW and math.floor(self.canvasW)), tostring(self.rawScreen and math.floor(self.rawScreen)),
                     tostring(self.rawScale), tostring(self.bw and math.floor(self.bw)), okW and estW or -1, sx or -1, bx or -1))
             end
