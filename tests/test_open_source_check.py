@@ -15,11 +15,16 @@ def test_repo_is_clean():
 
 
 def test_rules_catch_things():
+    # 拼出来的样例（源码里不直接写，免得这个测试文件自己被查出来）
+    sk = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"
+    users = "C:" + "\\Users\\" + "zhangsan"
+    mac = "/Us" + "ers/xiaoming"
+    pem = "-----BEGIN OPENSSH " + "PRIVATE KEY-----"
     samples = {
-        'api_key = "sk-abcdefghijklmnopqrstuvwxyz123456"': "密钥",
-        r"D:\x 放在 C:\Users\zhangsan\Desktop\a.glb": "个人路径",
-        "open /Users/xiaoming/Downloads/a.png": "个人路径",
-        "-----BEGIN OPENSSH PRIVATE KEY-----": "密钥",
+        f'api_key = "{sk}"': "密钥",
+        f"放在 {users}\\Desktop\\a.glb": "个人路径",
+        f"open {mac}/Downloads/a.png": "个人路径",
+        pem: "密钥",
     }
     for line, kind in samples.items():
         bad, _ = osc.scan_text("x.md", line)
