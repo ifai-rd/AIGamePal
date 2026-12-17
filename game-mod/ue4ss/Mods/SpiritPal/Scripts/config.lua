@@ -191,7 +191,7 @@ return {
     -- PetMaterial = "unlit" 时（试验）：借游戏里不受光的特效母材质，颜色不被光照压淡
     PetUnlitParent = "/PBZVFXPack/VFX/A_Materials/Template/Original/M_FX_ClipMaster_001.M_FX_ClipMaster_001",
     PetUnlitTexParam = "MainTex",   -- 母材质里贴图参数的名字
-    PetUnlitScalars = "",           -- 额外标量参数 "名=值;…"（下划线当空格）
+    PetUnlitScalars = "",           -- 额外标量参数 "名=值;…"（参数名原样写，带下划线）
     PetUnlitVectors = "Main_Color_0=1,1,1,1", -- 额外颜色参数 "名=R,G,B,A;…"
     PetMatVectors = "",         -- 运行时改材质颜色参数，比如 "Albedo_Controls=1.2,0.8,1.3,0"（R 饱和度、G 亮度、B 对比度）；空 = 用打包时的
     PetMatProbe = 0,            -- 排查材质发虚：1 = 生成宠物时把材质父链、混合模式、所有参数写进日志（只读，只做一次）

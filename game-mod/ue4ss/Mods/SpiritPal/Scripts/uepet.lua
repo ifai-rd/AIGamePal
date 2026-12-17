@@ -202,15 +202,15 @@ function M.build(body, cfg)
                 if U.valid(mid) then
                     okn = okn + 1
                     U.ok(mid, "SetTextureParameterValue", FName(cfg.PetUnlitTexParam or "MainTex"), tex)
-                    -- 额外参数：PetUnlitScalars = "名=值;…"，PetUnlitVectors = "名=R,G,B,A;…"（下划线当空格）
+                    -- 额外参数：PetUnlitScalars = "名=值;…"，PetUnlitVectors = "名=R,G,B,A;…"（特效材质的参数名本身带下划线，原样用）
                     for item in (cfg.PetUnlitScalars or ""):gmatch("[^;]+") do
                         local k, v = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*$")
-                        if k then U.ok(mid, "SetScalarParameterValue", FName((k:gsub("_", " "))), tonumber(v)) end
+                        if k then U.ok(mid, "SetScalarParameterValue", FName((k:gsub("%s+$", ""))), tonumber(v)) end
                     end
                     for item in (cfg.PetUnlitVectors or "Main_Color_0=1,1,1,1"):gmatch("[^;]+") do
                         local k, a, b, c_, d = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,?%s*([-%d%.]*)%s*$")
                         if k then
-                            U.ok(mid, "SetVectorParameterValue", FName((k:gsub("_", " "))),
+                            U.ok(mid, "SetVectorParameterValue", FName((k:gsub("%s+$", ""))),
                                 { R = tonumber(a), G = tonumber(b), B = tonumber(c_), A = tonumber(d) or 1 })
                         end
                     end
