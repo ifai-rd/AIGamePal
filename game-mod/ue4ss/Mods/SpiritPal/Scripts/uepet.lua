@@ -541,13 +541,13 @@ function M.blinkLevel(E, now, m)
     local every = math.max(0.5, m.blinkEvery or 4)
     -- 12-17 站长：说话时眨得勤一点。人说话时比安静时眨得多（约多一半），而且常在开口、转头看人的时候眨一下
     -- 第四十九轮实机：说话标记会抖（约 1.4 秒一跳），每跳一次都“开口眨一下”，结果一直眨。
-    -- 说话要稳 0.5 秒才算开口；开口、转头这种顺势眨一下，3 秒内最多一次
+    -- 说话要稳 0.5 秒才算开口；开口、转头这种顺势眨一下，5 秒内最多一次
     local talking = m.talking and true or false
     if talking ~= E.talkRaw then E.talkRaw, E.talkSince = talking, now end
     local talkOn = talking and (now - (E.talkSince or now)) >= 0.5
     if talkOn then every = every * (m.blinkTalkMul or 0.6) end
     local function nudge(delay)
-        if E.next and E.next - now > 0.3 and now - (E.nudged or -99) >= 3 then
+        if E.next and E.next - now > 0.3 and now - (E.nudged or -99) >= (m.blinkNudgeGap or 5) then
             E.next, E.nudged = now + delay, now
         end
     end
@@ -569,7 +569,12 @@ function M.blinkLevel(E, now, m)
     if d < 3 * q then return 0 end
     if d < 4 * q then return 0.5 end
     -- 下一次：平均 blinkEvery 秒，偶尔（约 15%）连眨两下
-    E.next = (math.random() < 0.15) and (now + 0.2) or (now + every * (0.5 + math.random()))
+    -- 第五十轮实机：安静时每分钟 23 次、出现三连眨。连眨的第二下不再接连眨；顺势眨的冷却从 3 秒加到 5 秒
+    if not E.dbl and math.random() < 0.15 then
+        E.next, E.dbl = now + 0.2, true
+    else
+        E.next, E.dbl = now + every * (0.5 + math.random()), false
+    end
     return 1
 end
 

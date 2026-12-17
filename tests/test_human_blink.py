@@ -68,6 +68,25 @@ def test_flickering_talk_flag_does_not_spam():
     assert n / 8 < 30, n / 8
 
 
+def test_no_triple_blink():
+    L = new_lua()
+    L.execute('math.randomseed(11); C = COMP({ eye_L = 1, eye_R = 2 }); A = { comp = C, eyes = P.findEyes(C) }')
+    gaps = L.eval(r'''(function()
+      local m, last, short, run, worst = { blinkEvery = 4 }, nil, 0, 0, 0
+      for i = 1, 600 * 60 do
+        m.t = i / 60
+        local before = A.eyes.level
+        P.blinkStep(A, m)
+        if before == 1 and A.eyes.level < 1 then
+          if last and m.t - last < 1 then run = run + 1 else run = 0 end
+          if run > worst then worst = run end
+          last = m.t
+        end
+      end
+      return worst end)()''')
+    assert gaps <= 1, gaps
+
+
 def test_doze_keeps_closed_and_off_switch():
     L = new_lua()
     L.execute('C = COMP({ ["eye.L"] = 1, ["eye.R"] = 2 }); PET = { comp = C, eyes = P.findEyes(C) }')
@@ -83,4 +102,5 @@ if __name__ == "__main__":
     test_doze_keeps_closed_and_off_switch()
     test_talking_blinks_more()
     test_flickering_talk_flag_does_not_spam()
+    test_no_triple_blink()
     print("ok")
