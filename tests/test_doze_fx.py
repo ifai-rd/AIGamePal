@@ -82,6 +82,7 @@ def test_doze_waits_for_long_calm():
     L.execute("for i = 1, 150 do A:update(1/60, false) end")
     assert L.eval("A.cur") is None, "真的动起来就醒"
     L.execute("A.cur = nil; A:play('doze'); A.t = 3.5")
+    assert L.eval("A.calmT") == 0, "睡醒重新计时"
     assert abs(L.eval("A:progress()") - 0.5) < 1e-6, "打瞌睡用 DozeDur 7 秒"
 
 

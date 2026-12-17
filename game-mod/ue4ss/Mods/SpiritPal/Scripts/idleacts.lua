@@ -143,6 +143,7 @@ function M:play(key)
     local c = M.CLIPS[key]
     if not c then return nil end
     self.cur, self.t, self.last, self.fade = key, 0, key, nil
+    if key == "doze" then self.calmT = 0 end   -- 睡醒了重新计时：下一次又要平静 DozeAfter 秒（不然之后每半分钟睡一次）
     return c.name
 end
 
