@@ -13,8 +13,9 @@ permissions:
   contents: write
 jobs:
   release:
-    # GitHub 自带的 runner 因账号付款问题停了（2026-12-17）：仓库变量 CI_RUNNER=gamepal-studio 时在 Mac Studio 的自托管 runner 上跑，删掉变量就回到 ubuntu-latest。
-    runs-on: ${{ vars.CI_RUNNER && fromJSON(format('["self-hosted","{0}"]', vars.CI_RUNNER)) || 'ubuntu-latest' }}
+    # GitHub 自带的 runner 因账号付款问题停了（2026-12-17），改在 Mac Studio 的自托管 runner（Lima 虚拟机 gamepal-studio-1）上跑。
+    # 恢复 GitHub 自带的机器：改回 runs-on: ubuntu-latest。仓库公开前要先把这里改回去，或在设置里要求 fork 的 PR 先批准再运行。
+    runs-on: [self-hosted, gamepal-studio]
     steps:
       - uses: actions/checkout@v4
       - name: 建虚拟环境（用机器自带的 Python 3.12；Studio 的 runner 和 ubuntu-latest 都是 3.12）
