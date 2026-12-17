@@ -785,6 +785,7 @@ function Follow:step(dt, input)
         pos = { X = p.X + sfx, Y = p.Y + sfy, Z = p.Z + bob + hopZ + liftZ },
         target = target,
         yaw = self.yaw, pitch = self.pitch - gp.lean, roll = self.roll,
+        camYaw = input.camYaw,                       -- 镜头朝向（打瞌睡的 Zzz 转向镜头用）
         wing = wing, scale = scale, glow = glow * (1 - (1 - (c.CombatLight or 0.35)) * cb),
         scaleMul = (1 - (1 - (c.CombatScale or 1)) * cb) * self.sizeMul,
         combat = cb, gait = gname, tooClose = self.tooClose,

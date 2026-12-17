@@ -101,6 +101,8 @@ function M:available()
     local only = self.cfg.HDActs   -- 可以在 config.lua 里只留几个，比如 { "look", "hop" }
     for _, k in ipairs(type(only) == "table" and only or M.ORDER) do
         local c = M.CLIPS[k]
+        -- 打瞌睡：设了 DozeAfter 的话，要平静够这么多秒才打（不会刚停下就睡）
+        if k == "doze" and self.cfg.DozeAfter and self.calmT < self.cfg.DozeAfter then c = nil end
         if c then
             local ok = #c.needs == 0
             for _, n in ipairs(c.needs) do if self.has[n] then ok = true end end
@@ -108,6 +110,18 @@ function M:available()
         end
     end
     return out
+end
+
+-- 某个动作要做多久（打瞌睡可以用 DozeDur 改长）
+function M:dur(key)
+    if key == "doze" and self.cfg.DozeDur then return self.cfg.DozeDur end
+    return M.CLIPS[key].dur
+end
+
+-- 现在这个动作做到哪了（0~1）；没在做返回 nil
+function M:progress()
+    if not self.cur then return nil end
+    return math.min(1, self.t / self:dur(self.cur))
 end
 
 function M:nextWait()
@@ -133,7 +147,7 @@ function M:update(dt, calm)
         self.t = self.t + dt
         if not calm and not self.fade then self.fade = 1 end
         if self.fade then self.fade = self.fade - dt / 0.3 end
-        local u = self.t / c.dur
+        local u = self.t / self:dur(self.cur)
         if u >= 1 or (self.fade and self.fade <= 0) then
             self.cur, self.fade = nil, nil
             self.wait = self:nextWait()
@@ -143,6 +157,7 @@ function M:update(dt, calm)
         return body, parts, self.cur, self.fade or 1
     end
     self.wait = self.wait or self:nextWait()
+    self.calmT = calm and (self.calmT + dt) or 0
     if calm then
         self.wait = self.wait - dt
         if self.wait <= 0 then
