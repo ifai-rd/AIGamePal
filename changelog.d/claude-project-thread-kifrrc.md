@@ -1,2 +1,0 @@
-- 新语音引擎“声音模型”：自己训练好的 VITS 中文声音模型（xxx.pth 加训练时的 xxx.json）放进 `companion\my_voices\vits`，设置页“声音”里选“声音模型”，每个角色各挑一个；没挑的角色还用 Kokoro。在 CPU 上跑，不占显卡，语速、音调滑块和快捷菜单的语速都对它有效。
-- 训练存档太大（约 450MB）可以用 `tools\vits_slim.py` 瘦身到约 60MB，听感不变。
