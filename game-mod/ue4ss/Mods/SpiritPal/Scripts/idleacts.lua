@@ -142,6 +142,14 @@ end
 function M:update(dt, calm)
     if self.cfg.HDIdleActs == false then return nil end
     dt = dt or 1 / 60
+    -- 平静了多久（打瞌睡要够 DozeAfter 秒）。做小动作时也算；站着时轻微飘动偶尔有一两帧不算平静，
+    -- 连续 1.5 秒不平静才清零（12-17 实机：一帧不平静就清零，站 6 分钟都没打过瞌睡）
+    if calm then
+        self.calmT, self.uncalm = self.calmT + dt, 0
+    else
+        self.uncalm = (self.uncalm or 0) + dt
+        if self.uncalm > 1.5 then self.calmT = 0 end
+    end
     if self.cur then
         local c = M.CLIPS[self.cur]
         self.t = self.t + dt
@@ -157,7 +165,6 @@ function M:update(dt, calm)
         return body, parts, self.cur, self.fade or 1
     end
     self.wait = self.wait or self:nextWait()
-    self.calmT = calm and (self.calmT + dt) or 0
     if calm then
         self.wait = self.wait - dt
         if self.wait <= 0 then

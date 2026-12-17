@@ -541,8 +541,12 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
                 local list = { table.unpack(self.cfg.HumanIdleActs or { "look" }) }
                 -- 12-17 站长：有鼻涕泡和 Zzz 的宠物（yolumo），站久了会打瞌睡（DozeAfter 秒都没事干才打，一次 DozeDur 秒）
                 if self.uePet.doze and (self.cfg.DozeFx or 1) > 0 then list[#list + 1] = "doze" end
-                acfg = setmetatable({ HDActs = list, DozeAfter = self.uePet.doze and self.cfg.DozeAfter or nil,
-                    DozeDur = self.uePet.doze and self.cfg.DozeDur or nil }, { __index = acfg })
+                -- DozeAfter、DozeDur 每次现读 cfg，settings.txt 里改了马上生效
+                local live, hasDoze = self.cfg, self.uePet.doze ~= nil
+                acfg = setmetatable({ HDActs = list }, { __index = function(_, k)
+                    if k == "DozeAfter" or k == "DozeDur" then return hasDoze and live[k] or nil end
+                    return acfg[k]
+                end })
             end
             self.acts = IA.new(acfg, IA.hasFrom(roles))
         end

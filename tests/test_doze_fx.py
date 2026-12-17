@@ -66,7 +66,16 @@ def test_doze_waits_for_long_calm():
     assert list(L.eval("A:available()").values()) == ["look"]
     L.execute("for i = 1, 41 * 60 do A.calmT = A.calmT + 1/60 end")
     assert "doze" in list(L.eval("A:available()").values())
-    L.execute("A:play('doze'); A.t = 3.5")
+    # 站着时偶尔一两帧不算平静、做东张西望时，都接着计时
+    L.execute("A.calmT = 0; A.wait = 1000")
+    L.execute("for i = 1, 45 * 60 do A:update(1/60, (i % 50) ~= 0) end")
+    assert L.eval("A.calmT") > 40
+    L.execute("A.calmT = 0; A.wait = 0")
+    L.execute("for i = 1, 45 * 60 do A:update(1/60, true) end")
+    assert L.eval("A.calmT") > 40, "做小动作时也计时"
+    L.execute("for i = 1, 120 do A:update(1/60, false) end")
+    assert L.eval("A.calmT") == 0, "真的动起来就清零"
+    L.execute("A.cur = nil; A:play('doze'); A.t = 3.5")
     assert abs(L.eval("A:progress()") - 0.5) < 1e-6, "打瞌睡用 DozeDur 7 秒"
 
 
