@@ -162,7 +162,10 @@ function M:update(dt, calm)
     if self.cur then
         local c = M.CLIPS[self.cur]
         self.t = self.t + dt
-        if not calm and not self.fade then self.fade = 1 end
+        -- 不平静了就淡出。站着轻微飘动时偶尔一两帧不算平静：要连续不平静一会儿才打断（打瞌睡 1.5 秒，别的 0.4 秒）
+        -- （12-17 实机：一帧不平静就打断，日志里在打瞌睡，画面上一直睁着眼）
+        local tol = self.cur == "doze" and 1.5 or 0.4
+        if not calm and not self.fade and (self.uncalm or 0) > tol then self.fade = 1 end
         if self.fade then self.fade = self.fade - dt / 0.3 end
         local u = self.t / self:dur(self.cur)
         if u >= 1 or (self.fade and self.fade <= 0) then
