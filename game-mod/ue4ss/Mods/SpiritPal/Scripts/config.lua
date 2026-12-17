@@ -196,6 +196,8 @@ return {
     HumanBubbleUp = 1.3,        -- 人形宠物说话气泡底边高度 = 身高（43 厘米 × PetScale）× 这个倍数 + HumanBubbleOffset
     HumanBubbleOffset = -34,    -- 见上（厘米）。实测 PetScale 1 时 21 厘米、PetScale 2 时 77 厘米正合适
     HumanTalkTurn = 20,         -- 人形宠物说话时身体往角色转几度（剩下的由头补），不再整个人侧过去
+    TalkWhileMovingFaceFwd = 1, -- 往前飞的时候说话：身体朝前不转向角色（12-17 站长：走路时朝前优先）；0 = 照旧转向角色
+    TalkMoveHead = 15,          -- 那时头最多往角色那边偏多少度
     HumanYawDrift = 4,          -- 慢慢左右转身的角度
     HumanLayerSwayScale = 0.25, -- 分层漂浮时整体左右摇摆再收小
     HumanFlowAmp = 1.0,         -- 头发、裙摆飘荡幅度的倍数

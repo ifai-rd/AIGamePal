@@ -529,7 +529,21 @@ function Follow:step(dt, input)
     local tdx, tdy = pl and (pl.X - p.X) or 0, pl and (pl.Y - p.Y) or 0
     self.glanceHeadWant = 0
     local gl = input.glanceLimit
-    if input.talking and (c.TalkFacePlayer ~= false) and tdx * tdx + tdy * tdy > 100 then
+    -- 12-17 站长：往前走的时候说话，不用转向角色，朝前飞优先。走着（速度过 80，降到 50 以下才算停）就朝前，
+    -- 说话时头最多往角色那边偏 TalkMoveHead 度
+    if self.movingFace then
+        if myspeed < 50 then self.movingFace = false end
+    elseif myspeed > 80 then
+        self.movingFace = true
+    end
+    if input.talking and self.movingFace and (c.TalkWhileMovingFaceFwd or 1) > 0 then
+        wantYaw = math.deg(math.atan(vel.Y, vel.X))
+        if gl and tdx * tdx + tdy * tdy > 100 then
+            local d = angleDelta(wantYaw, math.deg(math.atan(tdy, tdx)))
+            local h = c.TalkMoveHead or 15
+            self.glanceHeadWant = math.max(-h, math.min(h, d))
+        end
+    elseif input.talking and (c.TalkFacePlayer ~= false) and tdx * tdx + tdy * tdy > 100 then
         wantYaw = math.deg(math.atan(tdy, tdx))
         if gl and gl.talkBody and c.IdleFace ~= "camera" then
             -- 人形宠物说话（12-17 实机第三十轮）：整个人转 90° 朝角色，侧面对镜头 5~6 秒。
