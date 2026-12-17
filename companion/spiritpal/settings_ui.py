@@ -1053,9 +1053,9 @@ class SettingsWindow(QWidget):
         self.s_pet_contrast = LabeledSlider(0.7, 1.5, 1.0, 0.05, "{:.2f}")
         self.s_pet_contrast.changed.connect(lambda v: self._game_set("PetContrast", round(v, 2)))
         kc.lay.addWidget(row("模型对比度", self.s_pet_contrast, "往右更浓、明暗更分明（中间调会略暗一点）"))
-        self.s_pet_sat = LabeledSlider(0.6, 1.1, 1.0, 0.1, "{:.1f}")
+        self.s_pet_sat = LabeledSlider(0.5, 1.0, 0.7, 0.1, "{:.1f}")
         self.s_pet_sat.changed.connect(lambda v: self._game_set("PetSaturation", round(v, 2)))
-        kc.lay.addWidget(row("模型饱和度", self.s_pet_sat, "往右颜色更鲜艳，往左更灰（莫兰迪）。按档切换"))
+        kc.lay.addWidget(row("模型饱和度", self.s_pet_sat, "0.7 = 默认的淡莫兰迪色；往右更鲜艳，往左更灰。按档切换"))
         pg.add(kc)
 
         # ---- ④ 性格

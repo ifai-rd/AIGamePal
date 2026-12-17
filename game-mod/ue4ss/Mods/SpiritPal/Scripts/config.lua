@@ -210,7 +210,7 @@ return {
     PetBrightness = 1,          -- 设置页“模型亮度”（0.4～1.2），乘到不受光亮度上，改了马上重新生成
     PetUnlitTexture = "",       -- 不受光版的贴图从哪个包拿（包名，比如 AureliaR52M；空 = 模型自己的包）
     PetContrast = 1,            -- 设置页“对比度”（0.7～1.5），乘到不受光材质的 Tex_Color_Pow 上（对比、饱和一起升，中间调略暗）
-    PetSaturation = 1,          -- 设置页“饱和度”：在 PetUnlitSatLevels 里挑最近的一档贴图（1 = 100 档）
+    PetSaturation = 0.7,        -- 设置页“饱和度”：在 PetUnlitSatLevels 里挑最近的一档贴图（0.7 = 70 档，站长 12-17 定的 C）
     PetUnlitSatSet = "",        -- 分档贴图的包名前缀（比如 AureliaR53S，包名 AureliaR53S80…）；空 = 不分档，用 PetUnlitTexture
     PetUnlitSatLevels = "",     -- 有哪几档（百分数，比如 "60,70,80,90,100"）
     PetUnlitBrightness = 0.7,       -- 不受光版的亮度（1 = 贴图原色；12-17 站长：1 太亮，实机第四十六轮选 0.7）。换算成 Tex_Color_Pow = 1 + (1 - 亮度) × 1.5

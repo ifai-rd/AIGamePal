@@ -90,7 +90,7 @@ GAME_DEFAULTS = {
     "LightIntensity": 900,
     "PetBrightness": 1.0,       # 虚幻模型宠物（金发女王）的明暗，游戏里乘到材质亮度上
     "PetContrast": 1.0,         # 模型对比度（不受光材质 Tex_Color_Pow 的倍数）
-    "PetSaturation": 1.0,       # 模型饱和度（按档换贴图）
+    "PetSaturation": 0.7,       # 模型饱和度（按档换贴图；0.7 = 站长 12-17 定的 C 档莫兰迪）
     "CombatMode": "hide",       # 战斗时飞走（站长：进战斗一定要飞走）。老键 CombatBehavior=dodge 不再认，免得旧设置把她留在画面里
     "BossBehavior": "hide",
     "IdleStyle": "float",
