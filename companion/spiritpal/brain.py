@@ -1593,6 +1593,9 @@ class Brain:
 
     def _lookup_scored(self, query: str) -> tuple[str, bool]:
         """返回 (资料, 是否可信)。"""
+        rule = self.address()
+        if rule:
+            query = rule.strip_call(query)   # 搜索词里不要“主人，”这种称呼
         if self.ui:
             self.ui.status(f"查攻略：{query}")
         try:
