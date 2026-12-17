@@ -513,6 +513,33 @@ function Follow:step(dt, input)
     p.Y, vel.Y = smoothDamp(p.Y, target.Y, vel.Y, smooth, maxSpeed, max(dt, 1e-4))
     p.Z, vel.Z = smoothDamp(p.Z, target.Z, vel.Z, smooth * 0.8, maxSpeed, max(dt, 1e-4))
 
+    -- 不穿进角色身体（12-17 站长）：换位置、绕到另一侧、角色转身时，她飞的路线会从角色身上穿过去。
+    -- 角色身体当成一根竖着的圆柱（半径 BodyClearance，高度从脚到头顶），她进到里面就沿水平方向推出去，
+    -- 并去掉往里的速度。纯计算，不多调引擎。落肩、落地走路时不管（那时本来就贴着）
+    local pl0 = input.player
+    local bc = c.BodyClearance or 0
+    if bc > 0 and pl0 and self.perchBlend < 0.5 and self.walkBlend < 0.5 then
+        local dz = p.Z - pl0.Z
+        if dz > -(c.BodyBelow or 100) and dz < (c.BodyAbove or 95) then
+            local dx, dy = p.X - pl0.X, p.Y - pl0.Y
+            local d = sqrt(dx * dx + dy * dy)
+            if d < bc then
+                local ux, uy
+                if d > 1 then ux, uy = dx / d, dy / d
+                else
+                    -- 正好在中心：往目标那一侧推
+                    local tx, ty = target.X - pl0.X, target.Y - pl0.Y
+                    local tl = sqrt(tx * tx + ty * ty)
+                    if tl > 1 then ux, uy = tx / tl, ty / tl else ux, uy = 0, 1 end
+                end
+                p.X, p.Y = pl0.X + ux * bc, pl0.Y + uy * bc
+                local vin = vel.X * ux + vel.Y * uy
+                if vin < 0 then vel.X, vel.Y = vel.X - vin * ux, vel.Y - vin * uy end
+                self.bodyPushes = (self.bodyPushes or 0) + 1
+            end
+        end
+    end
+
     -- 情绪/说话的兴奋度
     local wantExcite = input.talking and 1 or (input.emoteExcite or 0)
     self.excite = self.excite + (wantExcite - self.excite) * min(1, dt * 4)
