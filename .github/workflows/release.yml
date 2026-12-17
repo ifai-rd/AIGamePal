@@ -13,7 +13,8 @@ permissions:
   contents: write
 jobs:
   release:
-    runs-on: ubuntu-latest
+    # GitHub 自带的 runner 因账号付款问题停了（2026-12-17）：仓库变量 CI_RUNNER=gamepal-studio 时在 Mac Studio 的自托管 runner 上跑，删掉变量就回到 ubuntu-latest。
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(format('["self-hosted","{0}"]', vars.CI_RUNNER)) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
