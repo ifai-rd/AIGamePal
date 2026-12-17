@@ -27,7 +27,7 @@ from .brain import BANTER_GROUPS
 from .persona_kit import (CALL_PRESETS, GREETING_MODES, SELF_PRESETS, STARTERS, TRAITS, compose_prompt,
                           default_greeting, fill)
 from .config import APP_DIR
-from .tts import kokoro_voices, vits_folder, vits_models
+from .tts import kokoro_voices
 from .settings_store import GAME_DEFAULTS, PERSONA_DIR, SettingsStore
 from . import skins as skinlib
 from .llm import REMOTE_PRESETS, is_remote
@@ -1407,7 +1407,7 @@ class SettingsWindow(QWidget):
     # ---------------------------------------------------------- 声音
     def _voice_card(self):
         c = Card("⑤ 声音", "voice")
-        self.seg_tts = Segmented([("kokoro", "Kokoro 本地"), ("qwen3tts", "Qwen3-TTS 高音质"), ("gptsovits", "克隆声音"), ("vits", "声音模型"), ("sapi", "Windows 语音"), ("none", "静音")], "kokoro")
+        self.seg_tts = Segmented([("kokoro", "Kokoro 本地"), ("qwen3tts", "Qwen3-TTS 高音质"), ("gptsovits", "克隆声音"), ("sapi", "Windows 语音"), ("none", "静音")], "kokoro")
         self.seg_tts.changed.connect(lambda k: (self._dirty(), self._voice_vis()))
         c.lay.addWidget(row("引擎", self.seg_tts, "Kokoro：默认，CPU 就能跑。Qwen3-TTS：更自然，但要占 2~4GB 显存，显卡紧张时别开。"))
         self.cb_kokoro = NoWheelCombo()
@@ -1422,25 +1422,6 @@ class SettingsWindow(QWidget):
         self.cb_qwen.currentTextChanged.connect(lambda _: self._dirty_if_user())
         self.row_qwen = row("Qwen 音色", self.cb_qwen, "Vivian：明亮少女音；Serena：温柔少女音")
         c.lay.addWidget(self.row_qwen)
-        # 自己训练好的 VITS 声音模型（my_voices/vits 里的 .pth + .json），每个角色挑一个
-        vw = QWidget()
-        vl = QHBoxLayout(vw)
-        vl.setContentsMargins(0, 0, 0, 0)
-        self.cb_vits = NoWheelCombo()
-        self.cb_vits.setEditable(False)
-        self.cb_vits.currentTextChanged.connect(lambda _: self._dirty_if_user())
-        vl.addWidget(self.cb_vits, 1)
-        b_vdir = QPushButton("打开文件夹")
-        b_vdir.setCursor(Qt.PointingHandCursor)
-        b_vdir.clicked.connect(self._open_vits_dir)
-        vl.addWidget(b_vdir)
-        b_vref = QPushButton("刷新")
-        b_vref.setCursor(Qt.PointingHandCursor)
-        b_vref.clicked.connect(lambda: self._fill_vits(self.cb_vits.currentData() or ""))
-        vl.addWidget(b_vref)
-        self.row_vits = row("声音模型", vw, "把训练好的 VITS 中文模型（xxx.pth 加训练时的 xxx.json）放进 my_voices\\vits 文件夹，"
-                                          "点“刷新”就能选。每个角色各选各的，没选的角色用 Kokoro。CPU 跑，不占显卡")
-        c.lay.addWidget(self.row_vits)
         # 克隆声音：拍了室友做成角色，再让他录 10 秒，角色就用他的声音说话（要先装好并启动 GPT-SoVITS）
         self.clone_audio = ""
         cw = QWidget()
@@ -1476,7 +1457,7 @@ class SettingsWindow(QWidget):
         c.lay.addWidget(row("语速", self.s_speed))
         self.s_pitch = LabeledSlider(-4, 6, 0, 0.5, "{:+.1f}")
         self.s_pitch.changed.connect(lambda _: self._dirty_if_user())
-        c.lay.addWidget(row("音调", self.s_pitch, "往右声音更尖、更像卡通角色（2~4 比较可爱，太高像花栗鼠）。对 Kokoro 和声音模型有效，不占显卡"))
+        c.lay.addWidget(row("音调", self.s_pitch, "往右声音更尖、更像卡通角色（2~4 比较可爱，太高像花栗鼠）。只对 Kokoro 有效，不占显卡"))
         self.s_vol = LabeledSlider(0.2, 1.5, 1.0, 0.05, "{:.0%}")
         self.s_vol.changed.connect(lambda _: self._dirty_if_user())
         c.lay.addWidget(row("音量", self.s_vol))
@@ -1497,35 +1478,6 @@ class SettingsWindow(QWidget):
         self.row_kokoro.setVisible(eng == "kokoro")
         self.row_qwen.setVisible(eng == "qwen3tts")
         self.row_clone.setVisible(eng == "gptsovits")
-        self.row_vits.setVisible(eng == "vits")
-
-    def _fill_vits(self, current: str = ""):
-        """下拉框列出 my_voices/vits 里的模型；第一项“不用”= 这个角色用 Kokoro。"""
-        vcfg = (self.store.get("tts", {}) or {}).get("vits", {}) or {}
-        names = vits_models(vcfg)
-        self.cb_vits.blockSignals(True)
-        self.cb_vits.clear()
-        self.cb_vits.addItem("不用（这个角色用 Kokoro）", "")
-        for n in names:
-            self.cb_vits.addItem(Path(n).stem, n)
-        if current and current not in names:   # 文件被挪走了也先留着，免得保存时悄悄清掉
-            self.cb_vits.addItem(f"{Path(current).stem}（文件找不到）", current)
-        i = self.cb_vits.findData(current or "")
-        self.cb_vits.setCurrentIndex(max(i, 0))
-        self.cb_vits.blockSignals(False)
-        if not names:
-            self._set_status(f"{vits_folder(vcfg)} 里还没有声音模型（要 .pth 和同名 .json）")
-
-    def _open_vits_dir(self):
-        import os
-        import subprocess
-
-        d = vits_folder((self.store.get("tts", {}) or {}).get("vits", {}) or {})
-        d.mkdir(parents=True, exist_ok=True)
-        if sys.platform == "win32":
-            os.startfile(str(d))  # noqa: S606
-        else:
-            subprocess.Popen(["xdg-open", str(d)])  # noqa: S603,S607
 
     def _clone_dest(self) -> Path:
         return APP_DIR / "my_voices" / f"{self.pkey}.wav"
@@ -1617,7 +1569,7 @@ class SettingsWindow(QWidget):
         voice.update(kokoro_voice=self.cb_kokoro.currentText(), qwen_speaker=self.cb_qwen.currentText(),
                      speed=round(self.s_speed.value(), 2), pitch=round(self.s_pitch.value(), 1),
                      clone_audio=self.clone_audio, clone_text=self.f_clone_text.text().strip(),
-                     clone_consent=self.cb_consent.isChecked(), vits_model=self.cb_vits.currentData() or "")
+                     clone_consent=self.cb_consent.isChecked())
         tts = copy.deepcopy(self.store.get("tts", {}))
         tts["engine"] = self.seg_tts.value()
         tts["volume"] = round(self.s_vol.value(), 2)
@@ -1641,7 +1593,7 @@ class SettingsWindow(QWidget):
                 from .tts import build_tts, clean_for_speech
 
                 key = (tts_cfg["engine"], voice.get("kokoro_voice"), voice.get("qwen_speaker"), voice.get("speed"), voice.get("pitch"),
-                       voice.get("clone_audio"), voice.get("clone_text"), voice.get("clone_consent"), voice.get("vits_model"))
+                       voice.get("clone_audio"), voice.get("clone_text"), voice.get("clone_consent"))
                 if getattr(self, "_tts_key", None) != key:
                     self._tts = build_tts(tts_cfg, voice)
                     self._tts_key = key
@@ -2089,7 +2041,6 @@ class SettingsWindow(QWidget):
         self.lb_clone.setText(Path(self.clone_audio).name if self.clone_audio else "还没有录音")
         self.f_clone_text.setText(voice.get("clone_text", "") or "")
         self.cb_consent.setChecked(bool(voice.get("clone_consent", False)))
-        self._fill_vits(voice.get("vits_model", "") or "")
         self.s_vol.set_value(st.get("tts.volume", 1.0))
         self._voice_vis()
 

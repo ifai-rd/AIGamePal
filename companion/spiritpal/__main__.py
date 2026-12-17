@@ -694,7 +694,7 @@ def main():
     global _CFG_PATH
     _CFG_PATH = args.config
     persona = load_persona(cfg["persona"].get("name", "ayin"))
-    if (cfg.get("tts", {}) or {}).get("engine", "kokoro") in ("kokoro", "vits") or (cfg.get("stt", {}) or {}).get("engine") == "whisper":
+    if (cfg.get("tts", {}) or {}).get("engine", "kokoro") == "kokoro" or (cfg.get("stt", {}) or {}).get("engine") == "whisper":
         from .config import ensure_hf_mirror
         from .tts import kokoro_local_dir
 
