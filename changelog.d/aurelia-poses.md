@@ -44,3 +44,6 @@
 - 金发女王在角色停步时不再往上冲一下：挡到镜头中线时主要往旁边让，少往上推（HumanAvoidUpScale）。
 - 金发女王的贴图打包前先调鲜艳一些（饱和度、对比度提高，亮部压一点），抵消游戏写实材质把颜色压得发白发灰（rig_humanoid.py --tex-vivid，0 关掉）。需要重新打包才生效。
 - 新增 PetMaterial="unlit"（试验）：宠物借游戏里不受光的特效材质，贴上包里的普通贴图，颜色不被光照压淡（PetUnlitParent / PetUnlitTexParam / PetUnlitScalars / PetUnlitVectors 可调）。
+- 金发女王默认用不受光材质（颜色准，不发灰发绿），亮度 PetUnlitBrightness 默认 0.8；想换回受光的写实材质，在 settings.txt 写 HumanMaterial=auto。
+- 金发女王走路、奔跑时不再变小。
+- 金发女王飞行加了前摇后摇：起步时往前冲一下，停下时往后仰一下再回正（HumanAccelLean、HumanLeanHz、HumanLeanDamp 可调）。

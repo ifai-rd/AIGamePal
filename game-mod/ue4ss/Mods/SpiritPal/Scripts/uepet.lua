@@ -177,6 +177,12 @@ function M.build(body, cfg)
     --   keep：不动模型槽上的材质；char：运行时借场景里角色身上的材质、换上我们的贴图（贴图参数要写到材质图层 0）；
     --   skin：不受光照的 Widget3DPassThrough（骨骼模型上不显示，留作对照）；也可以写包里某个材质的名字
     local want = cfg.PetMaterial
+    if (want == nil or want == "" or want == "auto") and (cfg.HumanMaterial or "") ~= "" then
+        -- 人形宠物（有姿势表 pose_<名字>.lua）默认用 HumanMaterial（12-17 站长：不受光版颜色对了；受光版留着切换用）
+        local nm = path and (path:match("/SK_([%w_]+)%.") or path:match("/SK_([%w_]+)$"))
+        local okp, lib = nm and pcall(require, "pose_" .. nm:lower())
+        if okp and type(lib) == "table" and lib.poses then want = cfg.HumanMaterial end
+    end
     if want == nil or want == "" or want == "auto" then
         local m0 = U.call(comp, "GetMaterial", 0)
         local full = U.valid(m0) and (U.str(U.call(m0, "GetFullName")) or "") or ""
@@ -207,7 +213,10 @@ function M.build(body, cfg)
                         local k, v = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*$")
                         if k then U.ok(mid, "SetScalarParameterValue", FName((k:gsub("%s+$", ""))), tonumber(v)) end
                     end
-                    for item in (cfg.PetUnlitVectors or "Main_Color_0=1,1,1,1"):gmatch("[^;]+") do
+                    -- 亮度（12-17 站长：不受光版有点太亮，和游戏光照不搭）：乘到 Main_Color_0 上
+                    local br = tonumber(cfg.PetUnlitBrightness) or 0.8
+                    U.ok(mid, "SetVectorParameterValue", FName("Main_Color_0"), { R = br, G = br, B = br, A = 1 })
+                    for item in (cfg.PetUnlitVectors or ""):gmatch("[^;]+") do
                         local k, a, b, c_, d = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,?%s*([-%d%.]*)%s*$")
                         if k then
                             U.ok(mid, "SetVectorParameterValue", FName((k:gsub("%s+$", ""))),

@@ -147,6 +147,7 @@ return {
     PetYaw = 0,                 -- 模型正面和游戏前方差几度（12-14 实机：tools/ue_pet 做的模型 0 就是正对前方）；settings.txt 里也能改
     PetFootOffset = 20,         -- 模型原点在脚底：从精灵中心往下挪多少厘米（大约是模型高度的一半）
     PetCastShadow = true,
+    HumanMaterial = "unlit",    -- 人形宠物（金发女王）用哪种材质：unlit = 不受光（颜色准）；auto = 借游戏写实材质（受光、会偏灰）。PetMaterial 写了别的就以它为准
     PetMaterial = "auto",       -- auto：包里带了 MI_<名字>（替身母材质打包）就用它，不然运行时借角色材质；keep / char / skin / 包里材质名
     PetCharMaterialSkip = 0,    -- 角色材质候选跳过前几个（第一个不好看时试下一个）
     PetCharMaterialMatch = "",  -- 只借名字里带这几个字的材质（比如 "face"、"skin"），写了就不管默认的跳过表
@@ -172,7 +173,11 @@ return {
     HumanFastBobHz = 0.77,      -- 快层频率（约 1.3 秒一次）
     HumanAnchorStill = 1,       -- 人形宠物：角色站着原地转镜头时，她留在原地不跟着绕（0 = 和小精灵一样跟镜头）
     AnchorTurnRate = 2.5,
-    HumanAvoidUpScale = 0.3,    -- 人形宠物挡镜头中线时，往上下让的比例（1 = 和小精灵一样；小了就主要往旁边让）
+    HumanAvoidUpScale = 0.3,
+    HumanAccelLean = 0.012,     -- 人形宠物：前倾里按加速度加的部分（起步往前冲、停下往后仰的“前摇后摇”）
+    HumanAccelLeanMul = 1.6,    -- 加上加速度后，前倾最多是 MaxLean 的几倍
+    HumanLeanHz = 1.1,          -- 前倾弹簧的快慢（次/秒）
+    HumanLeanDamp = 0.4,        -- 弹簧阻尼：小于 1 时停下会多仰一点再回正，越小晃得越多    -- 人形宠物挡镜头中线时，往上下让的比例（1 = 和小精灵一样；小了就主要往旁边让）
     LeadSmoothRate = 4,         -- 移动时领先量用的速度平滑快慢（越小越稳，角色步子的快慢起伏不会让精灵一顿一顿）
     FlyZLeadDead = 60,          -- 上下速度小于这个（厘米/秒）就不提前追高度，平路的小起伏不跟       -- 上面开着时，角色走起来后她转回镜头那一侧的快慢
     HumanGlanceBody = 15,       -- 人形宠物“看一眼”角色或镜头时，上身最多转几度
@@ -192,7 +197,8 @@ return {
     PetUnlitParent = "/PBZVFXPack/VFX/A_Materials/Template/Original/M_FX_ClipMaster_001.M_FX_ClipMaster_001",
     PetUnlitTexParam = "MainTex",   -- 母材质里贴图参数的名字
     PetUnlitScalars = "",           -- 额外标量参数 "名=值;…"（参数名原样写，带下划线）
-    PetUnlitVectors = "Main_Color_0=1,1,1,1", -- 额外颜色参数 "名=R,G,B,A;…"
+    PetUnlitBrightness = 0.8,       -- 不受光版的亮度（1 = 贴图原色；12-17 站长：1 太亮，和游戏不搭）
+    PetUnlitVectors = "",           -- 额外颜色参数 "名=R,G,B,A;…"（写了 Main_Color_0 会盖过上面的亮度）
     PetMatVectors = "",         -- 运行时改材质颜色参数，比如 "Albedo_Controls=1.2,0.8,1.3,0"（R 饱和度、G 亮度、B 对比度）；空 = 用打包时的
     PetMatProbe = 0,            -- 排查材质发虚：1 = 生成宠物时把材质父链、混合模式、所有参数写进日志（只读，只做一次）
     HumanFlowDebug = 0,         -- 排查双马尾抖动：1 = 每 5 秒连着 30 帧把左发梢的位置和朝向写进日志（多几次引擎调用，平时别开）

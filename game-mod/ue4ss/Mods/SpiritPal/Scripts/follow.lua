@@ -563,8 +563,24 @@ function Follow:step(dt, input)
     local latAcc = ax * rgtx + ay * rgty
     local wantPitch = clamp(-fwdSpeed * 0.025, -c.MaxLean, c.MaxLean) * (1 - 0.75 * self.walkBlend)   -- 走路不前倾
     local wantRoll = clamp(latAcc * 0.004, -c.MaxLean, c.MaxLean)
-    self.pitch = self.pitch + (wantPitch - self.pitch) * min(1, dt * 6)
-    self.roll = self.roll + (wantRoll - self.roll) * min(1, dt * 6)
+    if input.noFlap then
+        -- 人形宠物（12-17 站长：飞起来没有前摇后摇，像气球）：
+        -- 前倾跟着“加速度”走一部分（起步先猛地前冲、停下先往后一仰），再用欠阻尼弹簧过去（停下时多仰一点再回正）
+        local fwdAcc = ax * fwdx + ay * fwdy
+        self.accS = (self.accS or 0) + (fwdAcc - (self.accS or 0)) * min(1, dt * 8)
+        local lean = c.MaxLean * (c.HumanAccelLeanMul or 1.6)
+        wantPitch = clamp(wantPitch - self.accS * (c.HumanAccelLean or 0.012), -lean, lean)
+        local w = 2 * pi * (c.HumanLeanHz or 1.1)
+        local z = c.HumanLeanDamp or 0.4
+        self.pitchV = (self.pitchV or 0) + ((wantPitch - self.pitch) * w * w - 2 * z * w * (self.pitchV or 0)) * dt
+        self.pitch = self.pitch + self.pitchV * dt
+        local latA = clamp(latAcc * 0.004, -lean, lean)
+        self.rollV = (self.rollV or 0) + ((latA - self.roll) * w * w - 2 * z * w * (self.rollV or 0)) * dt
+        self.roll = self.roll + self.rollV * dt
+    else
+        self.pitch = self.pitch + (wantPitch - self.pitch) * min(1, dt * 6)
+        self.roll = self.roll + (wantRoll - self.roll) * min(1, dt * 6)
+    end
 
     -- 飞行姿态：按玩家水平速度选档，参数平滑混合
     local G = c.Gaits or DEFAULT_GAITS
@@ -629,6 +645,8 @@ function Follow:step(dt, input)
     local cb = self.combatBlend
     -- 跑起来稍微小一点（不挡前路），走路和站着是正常大小；慢慢变，不跳
     local wantSize = (gname == "dash" and (c.DashScale or 0.8)) or (gname == "run" and (c.RunScale or 0.88)) or 1
+    -- 12-17 站长：人形宠物走路、奔跑时不要变小（看起来一会儿大一会儿小）
+    if input.noFlap then wantSize = 1 end
     self.sizeMul = (self.sizeMul or wantSize) + (wantSize - (self.sizeMul or wantSize)) * min(1, dt * 1.5)
     return {
         pos = { X = p.X + sfx, Y = p.Y + sfy, Z = p.Z + bob + hopZ + liftZ },
