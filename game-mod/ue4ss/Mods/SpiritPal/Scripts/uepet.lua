@@ -223,7 +223,7 @@ function M.build(body, cfg)
                     end
                     -- 亮度（12-17 站长：不受光版有点太亮，和游戏光照不搭）。实机第四十六轮：Main_Color_0 的 RGB 调不暗，
                     -- A 通道是遮罩（必须 1）；唯一有效的是 Tex_Color_Pow（贴图颜色的幂，越大中间调越暗）。亮度 0.8 ≈ Pow 1.3
-                    local br = tonumber(cfg.PetUnlitBrightness) or 0.8
+                    local br = tonumber(cfg.PetUnlitBrightness) or 0.7
                     U.ok(mid, "SetScalarParameterValue", FName("Tex_Color_Pow"), 1 + (1 - br) * 1.5)
                     for item in (cfg.PetUnlitVectors or ""):gmatch("[^;]+") do
                         local k, a, b, c_, d = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,?%s*([-%d%.]*)%s*$")
