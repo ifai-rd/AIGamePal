@@ -16,7 +16,9 @@ description: 帮玩家在 Windows 上安装、配置、排错《影之刃零》A
 
 ## 0. 先诊断
 
-在项目根目录（有 `install_mod.bat` 的那个文件夹）运行：
+**玩家自己能双击的**：根目录的 `check_pc.bat`（只体检，结果存 `install-report.txt`）和 `install.bat`（体检完一步一步装，每步都问）。玩家已经跑过的话，先读 `install-report.txt`，里面有显卡、内存、硬盘、网络、游戏和 UE4SS 的情况，还有推荐的大模型。
+
+你要更细的信息（已下载的模型、最近的报错日志），在项目根目录（有 `install_mod.bat` 的那个文件夹）运行：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File skills\aigamepal-setup\scripts\diagnose.ps1
