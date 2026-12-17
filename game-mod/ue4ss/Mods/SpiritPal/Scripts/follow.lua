@@ -452,8 +452,14 @@ function Follow:step(dt, input)
         local yaw = rad(self.anchorYaw or input.camYaw or 0)   -- 和锚点同一个方向（人形原地转镜头时不跟镜头）
         local rx, ry = -sin(yaw), cos(yaw)
         local sg = self.mode == "shoulder_left" and -1 or 1
-        local ox = p.X + rx * (c.AvoidSide or 25) * sg
-        local oy = p.Y + ry * (c.AvoidSide or 25) * sg
+        -- 大个子（第五十八轮）：靠到 25 厘米就进了身体避让的圆柱里，她被顶在圆柱外边、目标却在里面，卡住不动。
+        -- 横向至少留到圆柱外面
+        local aside = c.AvoidSide or 25
+        if self.petGrow > 10 and (c.BodyClearance or 0) > 0 then
+            aside = max(aside, c.BodyClearance + self.petGrow * (c.SizeClearK or 0.55) + 5)
+        end
+        local ox = p.X + rx * aside * sg
+        local oy = p.Y + ry * aside * sg
         target = { X = lerp(target.X, ox, k), Y = lerp(target.Y, oy, k), Z = target.Z + k * (c.AvoidLift or 60) }
     end
 
@@ -533,6 +539,7 @@ function Follow:step(dt, input)
     -- 角色身体当成一根竖着的圆柱（半径 BodyClearance，高度从脚到头顶），她进到里面就沿水平方向推出去，
     -- 并去掉往里的速度。纯计算，不多调引擎。落肩、落地走路时不管（那时本来就贴着）
     local pl0 = input.player
+    self.bodyPushedNow = false
     local bc = c.BodyClearance or 0
     if bc > 0 then bc = bc + (self.petGrow or 0) * (c.SizeClearK or 0.55) end   -- 她变大了身子也宽
     if bc > 0 and pl0 and self.perchBlend < 0.5 and self.walkBlend < 0.5 then
@@ -549,10 +556,38 @@ function Follow:step(dt, input)
                     local tl = sqrt(tx * tx + ty * ty)
                     if tl > 1 then ux, uy = tx / tl, ty / tl else ux, uy = 0, 1 end
                 end
+                -- 目标在圆柱另一边（换肩）：光往外推会顶在原地不动（第五十八轮：大个子换肩卡 2 秒再猛冲过去）。
+                -- 沿圆柱绕过去，走离镜头远的那半圈（从角色身后绕，不从镜头前过）
+                local tx, ty = target.X - pl0.X, target.Y - pl0.Y
+                local tl = sqrt(tx * tx + ty * ty)
+                if tl > 1 and (tx * ux + ty * uy) / tl < 0.5 then
+                    local cx, cy = -uy, ux                                -- 逆时针切向
+                    local cpp = input.camPos
+                    local bx, by = 0, 0
+                    if cpp then bx, by = pl0.X - cpp.X, pl0.Y - cpp.Y end   -- 镜头 → 角色，指向“角色身后”
+                    -- 先按近的那半圈转向目标；近的那半圈要经过镜头这一侧（中点朝镜头）就走另一半圈；
+                    -- 正好在对面时走角色身后
+                    local txn, tyn = tx / tl, ty / tl
+                    local mx, my = ux + txn, uy + tyn
+                    local dir
+                    if mx * mx + my * my > 0.04 then
+                        dir = (cx * txn + cy * tyn) >= 0 and 1 or -1
+                        if mx * bx + my * by < 0 then dir = -dir end
+                    else
+                        dir = (bx * cx + by * cy) >= 0 and 1 or -1
+                    end
+                    cx, cy = cx * dir, cy * dir
+                    local ang = min(0.6, (200 + (self.petGrow or 0) * 4) / bc * dt)
+                    local ca, sa = cos(ang), sin(ang)
+                    local nx = ux * ca + cx * sa
+                    local ny = uy * ca + cy * sa
+                    ux, uy = nx, ny
+                end
                 p.X, p.Y = pl0.X + ux * bc, pl0.Y + uy * bc
                 local vin = vel.X * ux + vel.Y * uy
                 if vin < 0 then vel.X, vel.Y = vel.X - vin * ux, vel.Y - vin * uy end
                 self.bodyPushes = (self.bodyPushes or 0) + 1
+                self.bodyPushedNow = true
             end
         end
     end
@@ -563,7 +598,7 @@ function Follow:step(dt, input)
     -- 往目标点那一侧让，速度随身高加快。默认大小不管（grow 小于 10）
     local grow2 = self.petGrow or 0
     local cp2 = input.camPos
-    if grow2 > 10 and cp2 and pl0 and self.perchBlend < 0.5 then
+    if grow2 > 10 and cp2 and pl0 and self.perchBlend < 0.5 and not self.bodyPushedNow then
         local sx, sy = pl0.X - cp2.X, pl0.Y - cp2.Y
         local sl2 = sx * sx + sy * sy
         if sl2 > 100 then

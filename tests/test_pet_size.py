@@ -148,7 +148,36 @@ def test_big_pet_gets_out_of_camera_line_on_turn():
     assert secs < 0.25
 
 
+SWAP = r'''
+local petH, clear = ...
+local cfg = require("config")
+local F = require("follow")
+local f = F.new(cfg)
+local p = { X = 0, Y = 0, Z = 0 }
+local arrived, jump, prev = nil, 0, nil
+for i = 1, 60 * 8 do
+  local t = i / 60
+  if i == 180 then f:setMode("shoulder_left") end
+  f:step(1/60, { player = p, playerVel = { X = 0, Y = 0, Z = 0 }, camYaw = 0, camPitch = -10,
+      camPos = { X = -300, Y = 0, Z = 60 }, fps = 60, petH = petH, clear = (i >= 180) and clear or 1 })
+  if prev then jump = math.max(jump, math.sqrt((f.pos.X - prev.X)^2 + (f.pos.Y - prev.Y)^2)) end
+  prev = { X = f.pos.X, Y = f.pos.Y }
+  if i > 180 and not arrived and f.pos.Y < -50 then arrived = (i - 180) / 60 end
+end
+return arrived or 99, jump
+'''
+
+
+def test_big_pet_swaps_shoulder_smoothly():
+    for clear in (1, 0.2):
+        t, jump = new_lua().execute(SWAP, 120, clear)
+        print(f"1.2 米换肩（射线通畅度 {clear}）：{t:.2f} 秒到左边，每帧最多移动 {jump:.1f} 厘米")
+        assert t < 1.8, "换肩不卡住"
+        assert jump < 20, "不猛冲"
+
+
 if __name__ == "__main__":
+    test_big_pet_swaps_shoulder_smoothly()
     test_big_pet_gets_out_of_camera_line_on_turn()
     test_big_pet_not_between_camera_and_player()
     test_above_mode_falls_back_when_big()
