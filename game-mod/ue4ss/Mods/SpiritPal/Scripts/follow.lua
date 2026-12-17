@@ -178,7 +178,7 @@ end
 --   player {X,Y,Z}, playerVel {X,Y,Z}, camYaw（度）, combat(bool), talking(bool)
 function Follow:anchor(input)
     local c = self.cfg
-    local yaw = rad(input.camYaw or 0)
+    local yaw = rad(self.anchorYaw or input.camYaw or 0)
     local fx, fy = cos(yaw), sin(yaw)          -- 镜头前方（水平）
     local rx, ry = -sin(yaw), cos(yaw)         -- 镜头右方
     local side, back, up = c.SideOffset, c.BackOffset, c.HeightOffset
@@ -210,7 +210,10 @@ function Follow:anchor(input)
     -- 第十九轮实机：爬台阶时飞行高度落后约 20、她追目标又落后 20～30，加起来在腰的高度。爬的时候按爬升速度往前多算一点
     if self.vzS and not self.airT and (self.zNoLead or 0) <= 0 then
         local zl = c.FlyZLead or 0.3
-        pz = pz + clamp(self.vzS * zl, -(c.FlyZLeadMax or 70), c.FlyZLeadMax or 70) * min(1, abs(self.vzS) / 120)
+        -- 12-17：不平的路每一步都有一点上下速度，领先跟着一上一下。小于 FlyZLeadDead 的不算
+        local dz = c.FlyZLeadDead or 60
+        local vz = abs(self.vzS) > dz and (self.vzS - (self.vzS > 0 and dz or -dz)) or 0
+        pz = pz + clamp(vz * zl, -(c.FlyZLeadMax or 70), c.FlyZLeadMax or 70) * min(1, abs(vz) / 120)
     end
     local ax = p.X + rx * side - fx * back
     local ay = p.Y + ry * side - fy * back
@@ -218,6 +221,8 @@ function Follow:anchor(input)
 
     -- 移动时轻微领先，跟得更“灵”
     local v = input.playerVel or { X = 0, Y = 0, Z = 0 }
+    -- 12-17：角色走路每一步速度都有起伏，领先量跟着一前一后地顿。用平滑过的速度（step 里算）
+    if self.leadV then v = { X = self.leadV.X, Y = self.leadV.Y, Z = v.Z } end
     -- 领先最多 LeadMax 厘米（12-16 实机：冲刺时她跑到前方远处，画面里只剩一个小点）
     local lx, ly = v.X * c.LeadSeconds, v.Y * c.LeadSeconds
     local ll = len3(lx, ly, 0)
@@ -320,6 +325,21 @@ function Follow:step(dt, input)
     self.idleBlend = self.idleBlend + (wantIdle - self.idleBlend) * min(1, dt * 1.2)
     -- 记下玩家移动方向；站着时玩家一般面朝最后走的方向
     if speed > 60 then self.faceYaw = math.deg(math.atan(v.Y, v.X)) end
+    do
+        local k = min(1, dt * (c.LeadSmoothRate or 4))
+        self.leadV = self.leadV or { X = v.X, Y = v.Y }
+        self.leadV.X = self.leadV.X + (v.X - self.leadV.X) * k
+        self.leadV.Y = self.leadV.Y + (v.Y - self.leadV.Y) * k
+    end
+    -- 摆放她用的方向（anchorYaw）。12-17 站长：角色站着原地转镜头时，她跟着镜头绕着角色飘来飘去很怪。
+    -- input.anchorStill 时：角色不动就不跟镜头转；角色走起来才慢慢转到镜头方向（保证走路时还在画面里）
+    local camY = input.camYaw or 0
+    if not input.anchorStill or self.anchorYaw == nil then
+        self.anchorYaw = camY
+    else
+        local k = clamp((speed - 30) / 300, 0, 1) * (c.AnchorTurnRate or 2.5)
+        self.anchorYaw = self.anchorYaw + angleDelta(self.anchorYaw, camY) * min(1, dt * k)
+    end
     -- 落地走路：角色在地上走或站着、不在战斗时，落到身边地上跟着走；一跑、一跳、一打架就起飞。
     -- 脚下是空的、和角色脚底差太多（台阶太高、悬崖）、离得太远要追，也先飞着
     local wantWalk = 0
@@ -588,10 +608,11 @@ function Follow:step(dt, input)
     self.lastWing = wing
 
     -- 每扇一下身体被托起一点（下拍时）；奔跑时一窜一窜往前
-    local liftZ = gp.lift * max(0, sin(warped)) * (1 - pbw)
+    -- 12-17 站长：人形宠物没有翅膀，角色走路时她跟着扇翅节奏一颠一颠（每秒 3～4 下、2.5～4 厘米）。noFlap 时不托
+    local liftZ = input.noFlap and 0 or gp.lift * max(0, sin(warped)) * (1 - pbw)
     -- 走路的步子：按自己的水平速度推进，步长 GroundStride 厘米（一步走半个相位）
     self.stepPhase = (self.stepPhase + dt * myspeed / max(5, c.GroundStride or 22) * pi) % (2 * pi)
-    local surge = gp.surge * sin(ph) * (1 - self.walkBlend)
+    local surge = input.noFlap and 0 or gp.surge * sin(ph) * (1 - self.walkBlend)
     local sfx, sfy = 0, 0
     if myspeed > 1 then sfx, sfy = vel.X / myspeed * surge, vel.Y / myspeed * surge end
     -- 呼吸式缩放 + 说话时的“嘴巴”节奏（身体轻微挤压）

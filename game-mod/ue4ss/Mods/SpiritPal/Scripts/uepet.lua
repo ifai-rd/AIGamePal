@@ -142,12 +142,25 @@ function M.build(body, cfg)
     local scal = cfg.PetMatScalars
     if type(scal) ~= "string" or scal == "" then scal = nil end
     if tonumber(cfg.PetMatFade) then scal = (scal and scal .. ";" or "") .. "Fade=" .. tostring(cfg.PetMatFade) end
-    if scal then
+    -- 12-17 站长：衣服贴图很白很亮、又灰灰脏脏的。颜色（Albedo Controls：R 饱和度、G 亮度、B 对比度）原来打包时写死，
+    -- 现在也能在 settings.txt 里实时试：PetMatVectors = "Albedo_Controls=1.2,0.8,1.3,0"
+    local vecs = cfg.PetMatVectors
+    if type(vecs) ~= "string" or vecs == "" then vecs = nil end
+    if scal or vecs then
         pcall(function()
             local m0 = U.call(comp, "GetMaterial", 0)
             local mid = U.valid(m0) and U.call(comp, "CreateDynamicMaterialInstance", 0, m0, FName("None"))
             if not U.valid(mid) then U.log("材质参数：做不出动态材质实例"); return end
-            for item in scal:gmatch("[^;]+") do
+            for item in (vecs or ""):gmatch("[^;]+") do
+                local k, a, b, c_, d = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,?%s*([-%d%.]*)%s*$")
+                if k then
+                    k = k:gsub("_", " "):gsub("%s+$", "")
+                    local col = { R = tonumber(a), G = tonumber(b), B = tonumber(c_), A = tonumber(d) or 0 }
+                    local ok = U.ok(mid, "SetVectorParameterValue", FName(k), col)
+                    U.log(string.format("材质颜色参数：%s 设成 %s,%s,%s,%s（%s）", k, a, b, c_, tostring(col.A), ok and "成功" or "失败"))
+                end
+            end
+            for item in (scal or ""):gmatch("[^;]+") do
                 local k, v = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*$")
                 if k and tonumber(v) then
                     k = k:gsub("_", " "):gsub("%s+$", "")

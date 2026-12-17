@@ -391,6 +391,9 @@ local function frame()
             return { side = h * (cfg.HumanFloatSide or 0.10), up = h * (cfg.HumanFloatUp or 0.07), fwd = h * 0.03 }
         end)() or nil,
         -- 人形宠物“看一眼”角色或镜头：上身最多转 HumanGlanceBody 度，头再转最多 HumanGlanceHead 度（不再整个人转过去露后背）
+        -- 人形宠物：没有翅膀，不跟扇翅节奏上下颠、前后窜；角色站着时不跟镜头转
+        noFlap = (S.body.uePet and S.body.uePet.poses) and true or nil,
+        anchorStill = (S.body.uePet and S.body.uePet.poses) and (cfg.HumanAnchorStill or 1) > 0 or nil,
         glanceLimit = (S.body.uePet and S.body.uePet.poses) and
             { body = cfg.HumanGlanceBody or 15, head = cfg.HumanGlanceHead or 30,
               toCam = cfg.HumanIdleTurnToCamera or 120, talkBody = cfg.HumanTalkTurn or 20 } or nil,

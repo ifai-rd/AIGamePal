@@ -10,17 +10,17 @@ local NUM = {
     LightIntensity = { 0, 5000 }, LightRadius = { 50, 800 }, BubbleFontSize = { 12, 40 },
     WingAmplitude = { 0.3, 1.8 }, IdleOrbitRadius = { 40, 250 },
     PerchDelay = { 2, 60 }, PerchSide = { 0, 80 }, PerchHeight = { 20, 140 },
-    FlyZDeadband = { 0, 200 }, FlyZFollow = { 0.1, 10 }, FlyZCenter = { 0, 5 }, FlyZAirSpeed = { 50, 1000 }, FlyZAirHold = { 0, 5 }, HumanLeanScale = { 0, 1 }, HumanBobScale = { 0, 2 }, HumanFlowPerFrame = { 0, 6 }, HumanFlowAmp = { 0, 3 }, HumanFlowDebug = { 0, 1 }, FollowDebug = { 0, 1 }, AvoidCenterMaxPush = { 0, 300 }, FlyZLead = { 0, 1 }, HumanTalkPose = { 0, 1 }, HumanActPoses = { 0, 1 }, PetMatProbe = { 0, 1 }, HumanFloatLayer = { 0, 1 }, HumanFloatSide = { 0, 0.5 }, HumanFloatUp = { 0, 0.5 }, HumanFastBob = { 0, 0.2 }, HumanFastBobHz = { 0.1, 3 }, HumanYawDrift = { 0, 30 }, HumanGlanceBody = { 0, 180 }, HumanGlanceHead = { 0, 80 }, HumanIdleTurnToCamera = { 0, 180 }, HumanTalkTurn = { 0, 180 }, HumanBubbleUp = { 0, 3 }, HumanBubbleOffset = { -200, 200 }, BubbleScreenW = { 0, 10000 }, BubbleSideGap = { 0, 400 }, HumanLayerSwayScale = { 0, 1 }, PetMatFade = { -5, 5 }, FlyZLeadMax = { 0, 200 }, PoseHold = { 0, 3 },
+    FlyZDeadband = { 0, 200 }, FlyZFollow = { 0.1, 10 }, FlyZCenter = { 0, 5 }, FlyZAirSpeed = { 50, 1000 }, FlyZAirHold = { 0, 5 }, HumanLeanScale = { 0, 1 }, HumanBobScale = { 0, 2 }, HumanFlowPerFrame = { 0, 6 }, HumanFlowAmp = { 0, 3 }, HumanFlowDebug = { 0, 1 }, FollowDebug = { 0, 1 }, AvoidCenterMaxPush = { 0, 300 }, FlyZLead = { 0, 1 }, HumanTalkPose = { 0, 1 }, HumanActPoses = { 0, 1 }, PetMatProbe = { 0, 1 }, HumanFloatLayer = { 0, 1 }, HumanFloatSide = { 0, 0.5 }, HumanFloatUp = { 0, 0.5 }, HumanFastBob = { 0, 0.2 }, HumanFastBobHz = { 0.1, 3 }, HumanYawDrift = { 0, 30 }, HumanGlanceBody = { 0, 180 }, HumanGlanceHead = { 0, 80 }, HumanAnchorStill = { 0, 1 }, AnchorTurnRate = { 0, 10 }, LeadSmoothRate = { 0.5, 30 }, FlyZLeadDead = { 0, 300 }, HumanIdleTurnToCamera = { 0, 180 }, HumanTalkTurn = { 0, 180 }, HumanBubbleUp = { 0, 3 }, HumanBubbleOffset = { -200, 200 }, BubbleScreenW = { 0, 10000 }, BubbleSideGap = { 0, 400 }, HumanLayerSwayScale = { 0, 1 }, PetMatFade = { -5, 5 }, FlyZLeadMax = { 0, 200 }, PoseHold = { 0, 3 },
     PoseBlend = { 0.1, 3 }, HumanSwayScale = { 0, 2 }, HumanHairSway = { 0, 30 },
     PetScale = { 0.01, 200 }, PetCharMaterialSkip = { 0, 20 }, PetYaw = { -180, 180 }, PetFootOffset = { -100, 200 },
 }
 -- 改了这些键要把精灵重新生成一遍才看得到（虚幻打包的宠物：模型、大小、朝向、脚底高度）
-local REBUILD = { PetAsset = true, PetScale = true, PetYaw = true, PetFootOffset = true, PetAnimate = true, PetMaterial = true, PetAnimMode = true, PetCharMaterialSkip = true, PetCharFill = true, PetCharTexture = true, PetCharMaterialMatch = true, PetCharScalar = true, PetCharSource = true, PetCharVector = true, PetMatScalars = true, PetMatFade = true }
+local REBUILD = { PetAsset = true, PetScale = true, PetYaw = true, PetFootOffset = true, PetAnimate = true, PetMaterial = true, PetAnimMode = true, PetCharMaterialSkip = true, PetCharFill = true, PetCharTexture = true, PetCharMaterialMatch = true, PetCharScalar = true, PetCharSource = true, PetCharVector = true, PetMatScalars = true, PetMatFade = true, PetMatVectors = true }
 -- 头顶名字换了个键（ShowName）：老的 settings.txt 里存着 ShowNameTag = 1，默认改成不显示后不能被它顶回去
 local BOOL = { ShowBubble = true, HideInCombat = true, PetAnimate = true }
 local ALIAS = { ShowName = "ShowNameTag" }
 local COLOR = { BodyColor = "body", WingColor = "wing", AccentColor = "accent", HairColor = "hair" }
-local STR = { Mode = true, NameTag = true, BossBehavior = true, IdleStyle = true, Skin = true, PoseForce = true, PetMatScalars = true }
+local STR = { Mode = true, NameTag = true, BossBehavior = true, IdleStyle = true, Skin = true, PoseForce = true, PetMatScalars = true, PetMatVectors = true }
 
 local function parseColor(s)
     local r, g, b = (s or ""):match("^%s*([%d%.]+)%s*,%s*([%d%.]+)%s*,%s*([%d%.]+)")
