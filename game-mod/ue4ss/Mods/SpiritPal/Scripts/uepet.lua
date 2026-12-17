@@ -673,9 +673,27 @@ function M.loadPoses(comp, path)
     end
     local note = table.concat(names, " ") .. "（" .. #bones .. " 根骨头，飘荡 " .. #flow .. " 根"
         .. (#missing > 0 and ("，找不到 " .. table.concat(missing, " ")) or "") .. "）"
-    local flowOf = {}
-    for _, f in ipairs(flow) do flowOf[f.b] = f end
-    return { lib = lib, bones = bones, rest = rest, fname = fname, flow = flow, flowOf = flowOf, flowAt = 0, cur = {}, from = {}, to = false, t = 1 }, note
+    local flowOf, tailFlow, skirtFlow = {}, {}, {}
+    for _, f in ipairs(flow) do
+        flowOf[f.b] = f
+        if f.kind == "tail" then tailFlow[#tailFlow + 1] = f else skirtFlow[#skirtFlow + 1] = f end
+    end
+    -- 迎风扬起的方向（12-17 站长：起飞往前冲时两条长发也要飘起来）：用姿势表里快飞和站立两个姿势的差，
+    -- 正负号、轴向都从做好的姿势里来，不用猜虚幻的坐标轴
+    local wind = {}
+    local pf, ps = lib.poses.flyfast, lib.poses.stand
+    if pf and ps then
+        for _, f in ipairs(tailFlow) do
+            local a, b = pf[f.b], ps[f.b]
+            if a and b then
+                local qa = { X = a[1], Y = a[2], Z = a[3], W = a[4] }
+                local qb = { X = -b[1], Y = -b[2], Z = -b[3], W = b[4] }   -- 站立姿势取逆
+                wind[f.b] = M.qmul(qa, qb)
+            end
+        end
+    end
+    return { lib = lib, bones = bones, rest = rest, fname = fname, flow = flow, flowOf = flowOf, tailFlow = tailFlow,
+        skirtFlow = skirtFlow, wind = wind, flowAt = 0, tailAt = 0, skirtAt = 0, cur = {}, from = {}, to = false, t = 1 }, note
 end
 
 -- 现在该摆哪个姿势（纯 Lua）。nil = 静止姿势
@@ -742,9 +760,22 @@ function M.poseSway(P, role, d)
 end
 
 -- 一根飘荡骨头现在的转角（组件空间四元数）。t：秒，amp：倍数
-function M.flowQuat(f, t, amp, bobHz)
+function M.flowQuat(f, t, amp, bobHz, H)
     local pi2 = 2 * math.pi
     amp = amp or 1
+    if f.kind == "tail" and H and (H.lift or 0) > 0.02 then
+        -- 迎风飘（12-17 站长：往前飞时长发要扬起来、快速摆，要像有空气流动）。像旗子：
+        -- 频率随风速升高（相位是累加出来的，变速时不跳）；一道波从发根传到发梢（越往后越晚半拍），越往发梢摆得越大；
+        -- 左右两束错开一点，不同步
+        local L = math.min(1.3, H.lift)
+        local ph = (H.ph or 0) - f.k * 1.1 + (f.side > 0 and 0 or 1.9)
+        local quiet = math.max(0, 1 - L)
+        local ax = (math.rad(3 + 1.5 * f.k) * quiet + math.rad(H.flapDeg or 6) * (0.4 + 0.35 * f.k) * L) * amp * math.sin(ph)
+        local ay = (math.rad(2.5 + 1 * f.k) * quiet + math.rad((H.flapDeg or 6) * 0.6) * (0.4 + 0.3 * f.k) * L) * amp
+            * math.sin(ph * 0.83 + 1.3)
+        local sx, sy = math.sin(ax / 2), math.sin(ay / 2)
+        return M.qmul({ X = sx, Y = 0, Z = 0, W = math.cos(ax / 2) }, { X = 0, Y = sy, Z = 0, W = math.cos(ay / 2) })
+    end
     if f.kind == "tail" then
         -- 双马尾：越往发梢摆得越大、越慢半拍，左右两束错开
         -- 12-16 实机第十一轮：发尾摆得偏快（连拍有运动模糊），频率和幅度都降一点
@@ -753,6 +784,24 @@ function M.flowQuat(f, t, amp, bobHz)
         local ay = math.rad(2.5 + 1 * f.k) * amp * math.sin(ph * 0.73 + 1.3)  -- 左右
         local sx, sy = math.sin(ax / 2), math.sin(ay / 2)
         return M.qmul({ X = sx, Y = 0, Z = 0, W = math.cos(ax / 2) }, { X = 0, Y = sy, Z = 0, W = math.cos(ay / 2) })
+    end
+    if f.kind == "skirt" and H and (H.lift or 0) > 0.02 and (H.skirt or 0) > 0 then
+        -- 迎风裙摆（12-17 站长：飞的时候裙摆也要快速摆，要符合物理）。往前飞时风从前面来：
+        -- 前片被风压向腿（往里收一点），后片被兜起来往外掀（掀得最多），两侧居中；
+        -- 再叠一层拍打：波从前片往后片传（后片晚半拍），后缘像旗尾摆得最大，频率比头发低（裙片面积大、更重）。
+        -- 掀起角度有上限（SkirtWindMaxDeg），不会翻上去穿模
+        local L = math.min(1.3, H.lift)
+        local back = (1 - math.cos(f.a)) / 2          -- 0 = 正前，1 = 正后
+        local side = math.sin(f.a) >= 0 and 0 or 0.6  -- 左右两边错开一点，不对称才像风
+        local mx = math.rad(H.skirtMax or 22)
+        local flare = math.rad(H.skirtDeg or 16) * L * (back * 1.0 - (1 - back) * 0.35)
+        local ph = (H.ph or 0) * 0.62 - back * 2.2 + side
+        local flap = math.rad(H.skirtFlapDeg or 5) * L * (0.35 + 0.65 * back) * math.sin(ph)
+        local quiet = math.max(0, 1 - L)
+        local th0 = -math.rad(3.5) * amp * quiet * math.sin(t * pi2 * 0.45 - f.i * pi2 / 8 * 2)
+        local th = math.max(-mx, math.min(mx, (flare + flap) * amp)) + th0
+        local sn = math.sin(th / 2)
+        return { X = math.sin(f.a) * sn, Y = math.cos(f.a) * sn, Z = 0, W = math.cos(th / 2) }
     end
     -- 裙摆：一圈波浪绕着转，每片往外、往里轻轻扇（绕这片的切线转；Blender 的切线轴 (cos a, sin a, 0) 换到虚幻是 (sin a, cos a, 0)）
     local th
@@ -783,18 +832,67 @@ function M.flowDebug(pet, P, m, done)
         f(rot and rot.Pitch), f(rot and rot.Yaw), f(rot and rot.Roll), w.Pitch, w.Yaw, w.Roll, done[b] and " 本帧姿势表设过" or ""))
 end
 
+-- 迎风扬起（纯 Lua，每帧一次）：H.lift 0～1 跟着她自己的速度走，用欠阻尼弹簧（头发有惯性）：
+-- 起飞时头发慢半拍才扬起，停下时落下来还会往下多甩一点再回来（后摇）。H.ph 是摆动相位，频率随风速升高
+function M.hairWind(P, m)
+    local H = P.hair or { lift = 0, v = 0, ph = 0 }
+    P.hair = H
+    local dt = math.min(0.1, m.dt or 1 / 60)
+    local sp = (m.st and m.st.speed) or 0
+    local want = 0
+    if (m.hairWind or 1) > 0 then
+        want = math.max(0, math.min(1, (sp - (m.hairWindFrom or 80)) / math.max(1, (m.hairWindFull or 520) - (m.hairWindFrom or 80))))
+        want = want ^ 0.8
+    end
+    -- 风不是一下子就有的：她加速要时间，气流也要建立，先过一层 0.15 秒的平滑，再给弹簧
+    H.wind = (H.wind or 0) + (want - (H.wind or 0)) * math.min(1, dt / (m.hairWindTau or 0.15))
+    want = H.wind
+    local w = 2 * math.pi * (m.hairHz or 1.1)
+    local z = m.hairDamp or 0.3
+    H.v = H.v + ((want - H.lift) * w * w - 2 * z * w * H.v) * dt
+    H.lift = math.max(-0.35, math.min(1.3, H.lift + H.v * dt))
+    -- 摆动频率：静风时 0.2 赫兹（原来的轻飘），满风速约 2.6 赫兹
+    local hz = 0.2 + (m.hairFlapHz or 2.4) * math.max(0, H.lift)
+    H.ph = (H.ph + dt * 2 * math.pi * hz) % (2 * math.pi * 1000)
+    H.flapDeg = m.hairFlapDeg or 6
+    H.skirt = m.skirtWind or 1
+    H.skirtDeg, H.skirtFlapDeg, H.skirtMax = m.skirtWindDeg or 16, m.skirtFlapDeg or 5, m.skirtWindMax or 22
+    return H
+end
+
 -- 每帧轮流设 n 根飘荡骨头（切换姿势中设过的跳过）。返回设了几根
 function M.flowStep(pet, P, m, done)
     if not P or not P.flow or #P.flow == 0 then return 0 end
+    local H = M.hairWind(P, m)
     local n = math.min(#P.flow, m.flowPerFrame or 2)
     local cnt = 0
-    for _ = 1, n do
-        P.flowAt = P.flowAt % #P.flow + 1
-        local f = P.flow[P.flowAt]
+    -- 迎风时摆得快：只轮流设双马尾（6 根，每 3 帧轮一遍，约 20 次/秒，跟得上 2～3 赫兹的摆动），裙摆在飞行姿势里本来就往后飘
+    -- 真快飞时（扬起过半，约 330 以上）裙摆也迎风（SkirtWind=1），每帧再多设一片裙摆；平常跟飞不多调：2 根头发 + 1 片裙摆，裙片每 8 帧轮一遍（约 7 次/秒，跟得上 1.5 赫兹的拍打）
+    local list, fast = P.flow, (H.lift > 0.2) and P.tailFlow and #P.tailFlow > 0
+    if fast then list = P.tailFlow end
+    local sk = fast and H.lift > 0.5 and (m.skirtWind or 1) > 0 and P.skirtFlow and #P.skirtFlow > 0
+    if sk then n = n + 1 end
+    for j = 1, n do
+        local f
+        if sk and j == n then
+            P.skirtAt = (P.skirtAt or 0) % #P.skirtFlow + 1
+            f = P.skirtFlow[P.skirtAt]
+        elseif fast then
+            P.tailAt = P.tailAt % #list + 1
+            f = list[P.tailAt]
+        else
+            P.flowAt = P.flowAt % #list + 1
+            f = list[P.flowAt]
+        end
         if not done[f.b] then
             local base = P.rest[f.b]
             if P.cur[f.b] then base = M.qmul(P.cur[f.b], base) end
-            base = M.qmul(M.flowQuat(f, m.t or 0, m.flowAmp, m.bobHz), base)
+            local wq = P.wind and P.wind[f.b]
+            if wq and H.lift ~= 0 then
+                -- 往后扬：快飞姿势里的扬起角度（约 20°）乘 hairWindMul（默认 1.8，满风速再扬约 35°）
+                base = M.qmul(M.slerp(M.ID, wq, H.lift * (m.hairWindMul or 1.8)), base)
+            end
+            base = M.qmul(M.flowQuat(f, m.t or 0, m.flowAmp, m.bobHz, H), base)
             U.ok(pet.comp, "SetBoneRotationByName", P.fname[f.b] or FName(f.b), M.quatToRot(base), 1)
             cnt = cnt + 1
         end

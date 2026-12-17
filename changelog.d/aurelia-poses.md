@@ -55,3 +55,5 @@
 - 设置页加“模型对比度”“模型饱和度”滑块（PetContrast 乘到 Tex_Color_Pow；PetSaturation 在分档烘好的贴图里挑最近的一档）
 - 角色原地跳时宠物不再往角色身上靠（空中不重新打避障射线）
 - 往前飞的时候说话，身体朝前不转向角色（头最多偏 15°）
+- 人形宠物往前快飞时，两条长马尾会迎风往后上方扬起，比腿慢半拍；飞得越快摆得越快越密，波从发根传到发梢。停下时头发落回来会多甩一下再静下来。设置项 HairWind、HairWindMul、HairFlapHz、HairFlapDeg、HairSpringHz、HairSpringDamp。
+- 快飞时裙摆也迎风：后片兜风往外掀、前片贴腿，叠一层从前往后传的拍打（后缘最大），角度有上限防穿模。设置项 SkirtWind、SkirtWindDeg、SkirtFlapDeg、SkirtWindMaxDeg。快飞时每帧多调一次引擎（2 根头发 + 1 片裙摆），SkirtWind=0 可关。
