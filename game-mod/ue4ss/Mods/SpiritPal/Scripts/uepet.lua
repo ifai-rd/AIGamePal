@@ -726,7 +726,12 @@ function M.poseStep(pet, P, m)
     local tl = math.max(0, math.min(1, (P.t - lag) / (1 - lag)))
     local kLate = tl * tl * (3 - 2 * tl)
     local kLeg, kBody = kLate, k
-    if P.legFirst then kLeg, kBody = k, kLate end
+    if P.legFirst then
+        -- 第四十七轮实机：落停时腿照常速垂、要 1.2 秒，身子的前倾（跟随的前倾弹簧）0.6 秒就回正了，看着是身子先回正。
+        -- 落停时腿提前垂完（用前 1 - legLag 的时间），身子晚一点
+        local te = math.min(1, P.t / (1 - lag))
+        kLeg, kBody = te * te * (3 - 2 * te), kLate
+    end
     local target = want and P.lib.poses[want] or {}
     for i, b in ipairs(P.bones) do
       if not grp or (i % 3) == grp then
