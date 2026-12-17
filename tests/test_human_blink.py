@@ -53,6 +53,21 @@ def test_talking_blinks_more():
     assert talk > quiet * 1.3, (quiet, talk)
 
 
+def test_flickering_talk_flag_does_not_spam():
+    """第四十九轮实机：说话标记约 1.4 秒一跳，原来每跳一次都眨，75 秒眨了 68 次。"""
+    L = new_lua()
+    L.execute('math.randomseed(7); C = COMP({ eye_L = 1, eye_R = 2 }); A = { comp = C, eyes = P.findEyes(C) }')
+    n = L.eval(r'''(function()
+      local n0, m = #CALLS, { blinkEvery = 4 }
+      for i = 1, 75 * 60 do
+        m.t = i / 60
+        m.talking = (m.t % 1.43) < 0.1
+        P.blinkStep(A, m)
+      end
+      return #CALLS - n0 end)()''')
+    assert n / 8 < 30, n / 8
+
+
 def test_doze_keeps_closed_and_off_switch():
     L = new_lua()
     L.execute('C = COMP({ ["eye.L"] = 1, ["eye.R"] = 2 }); PET = { comp = C, eyes = P.findEyes(C) }')
@@ -67,4 +82,5 @@ if __name__ == "__main__":
     test_blinks_a_few_times()
     test_doze_keeps_closed_and_off_switch()
     test_talking_blinks_more()
+    test_flickering_talk_flag_does_not_spam()
     print("ok")

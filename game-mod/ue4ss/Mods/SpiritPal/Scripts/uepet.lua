@@ -540,16 +540,25 @@ function M.blinkLevel(E, now, m)
     if m.eyesClosed then return 0 end
     local every = math.max(0.5, m.blinkEvery or 4)
     -- 12-17 站长：说话时眨得勤一点。人说话时比安静时眨得多（约多一半），而且常在开口、转头看人的时候眨一下
+    -- 第四十九轮实机：说话标记会抖（约 1.4 秒一跳），每跳一次都“开口眨一下”，结果一直眨。
+    -- 说话要稳 0.5 秒才算开口；开口、转头这种顺势眨一下，3 秒内最多一次
     local talking = m.talking and true or false
-    if talking then every = every * (m.blinkTalkMul or 0.6) end
-    if talking ~= (E.wasTalking or false) then
-        E.wasTalking = talking
-        if talking and E.next and E.next - now > 0.3 then E.next = now + 0.15 end   -- 开口时眨一下
+    if talking ~= E.talkRaw then E.talkRaw, E.talkSince = talking, now end
+    local talkOn = talking and (now - (E.talkSince or now)) >= 0.5
+    if talkOn then every = every * (m.blinkTalkMul or 0.6) end
+    local function nudge(delay)
+        if E.next and E.next - now > 0.3 and now - (E.nudged or -99) >= 3 then
+            E.next, E.nudged = now + delay, now
+        end
+    end
+    if talkOn ~= (E.wasTalking or false) then
+        E.wasTalking = talkOn
+        if talkOn then nudge(0.1) end   -- 开口时眨一下
     end
     local turning = math.abs(m.glanceHead or 0) > 8
     if turning ~= (E.wasTurning or false) then
         E.wasTurning = turning
-        if turning and E.next and E.next - now > 0.3 then E.next = now + 0.05 end   -- 转头看人时眨一下
+        if turning then nudge(0.05) end   -- 转头看人时眨一下
     end
     E.next = E.next or (now + every * (0.5 + math.random()))
     local d = now - E.next
@@ -808,7 +817,8 @@ function M.poseStep(pet, P, m)
     if P.legFirst then
         -- 第四十七轮实机：落停时腿照常速垂、要 1.2 秒，身子的前倾（跟随的前倾弹簧）0.6 秒就回正了，看着是身子先回正。
         -- 落停时腿提前垂完（用前 1 - legLag 的时间），身子晚一点
-        local te = math.min(1, P.t / (1 - lag))
+        -- 第四十九轮：腿用前 65% 还是和身子转正差不多同时，再快点：前 40% 垂完
+        local te = math.min(1, P.t / math.max(0.2, m.landLegFrac or 0.4))
         kLeg, kBody = te * te * (3 - 2 * te), kLate
     end
     local target = want and P.lib.poses[want] or {}

@@ -611,7 +611,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
                 return r
             end,
             -- 12-16 实机：说话时头部挤压一跳一跳，拿它判断“在说话”会每 0.1 秒变一次，说话姿势一直摆不出来；用跟随状态里的说话标记
-            frame = self.hdFrame, dt = dt, st = st, talking = (st and st.talking ~= nil) and st.talking or talking,
+            frame = self.hdFrame, dt = dt, st = st, talking = (function() if st and st.talking ~= nil then return st.talking end return talking end)(),  -- 原来 st.talking 为 false 时会落回会抖的 talking
             act = actKey, blend = self.cfg.PoseBlend, force = self.cfg.PoseForce,
             hold = self.cfg.PoseHold, t = t_, flyBlend = self.cfg.PoseFlyBlend, legLag = self.cfg.PoseLegLag,
             flyEnter = self.cfg.HumanFlyEnter, flyExit = self.cfg.HumanFlyExit, blink = self.cfg.HumanBlink, blinkEvery = self.cfg.BlinkEvery, blinkTime = self.cfg.BlinkTime, blinkAxis = self.cfg.BlinkAxis, blinkTalkMul = self.cfg.BlinkTalkMul, glanceHead = st and st.glanceHead, blinkClosed = self.cfg.BlinkClosed,
