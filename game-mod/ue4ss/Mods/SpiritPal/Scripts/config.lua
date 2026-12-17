@@ -197,8 +197,8 @@ return {
     PetUnlitParent = "/PBZVFXPack/VFX/A_Materials/Template/Original/M_FX_ClipMaster_001.M_FX_ClipMaster_001",
     PetUnlitTexParam = "MainTex",   -- 母材质里贴图参数的名字
     PetUnlitScalars = "",           -- 额外标量参数 "名=值;…"（参数名原样写，带下划线）
-    PetUnlitBrightness = 0.8,       -- 不受光版的亮度（1 = 贴图原色；12-17 站长：1 太亮，和游戏不搭）
-    PetUnlitVectors = "",           -- 额外颜色参数 "名=R,G,B,A;…"（写了 Main_Color_0 会盖过上面的亮度）
+    PetUnlitBrightness = 0.8,       -- 不受光版的亮度（1 = 贴图原色；12-17 站长：1 太亮）。换算成 Tex_Color_Pow = 1 + (1 - 亮度) × 1.5
+    PetUnlitVectors = "",           -- 额外颜色参数 "名=R,G,B,A;…"（A 是遮罩，要写 1）
     PetMatVectors = "",         -- 运行时改材质颜色参数，比如 "Albedo_Controls=1.2,0.8,1.3,0"（R 饱和度、G 亮度、B 对比度）；空 = 用打包时的
     PetMatProbe = 0,            -- 排查材质发虚：1 = 生成宠物时把材质父链、混合模式、所有参数写进日志（只读，只做一次）
     HumanFlowDebug = 0,         -- 排查双马尾抖动：1 = 每 5 秒连着 30 帧把左发梢的位置和朝向写进日志（多几次引擎调用，平时别开）
