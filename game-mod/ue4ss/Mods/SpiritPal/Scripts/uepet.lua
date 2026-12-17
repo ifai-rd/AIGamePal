@@ -722,7 +722,7 @@ function M.posePick(P, st, talking, act, force, opts)
         -- 停下后她还在飘、被防遮挡推开、补位，速度可能一直在出飞行线上面。所以再看角色：
         -- 角色站定超过 landStill 秒、她也离自己的位置不远（lag 小于 landLag，不是在追），就一定落停，不管她自己的速度；
         -- 这种时候也不准再起飞（除非离得远了要追）
-        local settled = (st.still or 0) > (opts.landStill or 0.6) and (st.lag or 0) < (opts.landLag or 120)
+        local settled = st ~= nil and (st.still or 0) > (opts.landStill or 0.6) and (st.lag or 0) < (opts.landLag or 120) or false
         if P.flying then
             if sp < (opts.flyExit or 120) or settled then P.flying = false end
         elseif sp > (opts.flyEnter or 150) and not settled then

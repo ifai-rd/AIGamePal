@@ -245,4 +245,6 @@ def pet_height_cm(pet_scale, scale) -> float:
 
 def pet_scale_for_height(cm, scale) -> float:
     cm = max(PET_HEIGHT_MIN, min(PET_HEIGHT_MAX, float(cm)))
-    return cm / (PET_MODEL_CM * max(0.05, float(scale or 1.0)))
+    ps = cm / (PET_MODEL_CM * max(0.05, float(scale or 1.0)))
+    # 滑条按整厘米走，拖回默认那一格时差 1～2%（36 厘米 0.985、37 厘米 1.012），就近对齐到 1
+    return 1.0 if abs(ps - 1.0) < 0.02 else ps

@@ -16,6 +16,7 @@ def test_height_conversion():
     assert abs(ps - 3.283) < 0.01, ps            # 实机试过 3.3 合适
     assert abs(pet_height_cm(ps, 0.85) - 120) < 0.01
     assert abs(pet_height_cm(pet_scale_for_height(300, 0.85), 0.85) - 120) < 0.01, "最大 1.2 米"
+    assert pet_scale_for_height(36, 0.85) == 1.0 and pet_scale_for_height(37, 0.85) == 1.0, "拖回默认那一格就是正好 1"
 
 
 RUN = r'''
@@ -70,7 +71,49 @@ def test_foot_offset_only_for_bones_pets():
     assert 'cfg.PetAnimMode == "bones"' in src and "SizeFootK" in src
 
 
+TOWARD = r'''
+local petH, mode = ...
+local cfg = require("config")
+local F = require("follow")
+local f = F.new(cfg)
+if mode then f:setMode(mode) end
+local p = { X = 0, Y = 0, Z = 0 }
+local worst, n = 1e9, 0
+local hz = 0
+for i = 1, 60 * 5 do
+  -- 镜头在 -X 方向 300 厘米、朝 +X；角色朝镜头跑（-X），镜头跟着退
+  local sp = i > 60 and -600 or 0
+  p = { X = p.X + sp / 60, Y = 0, Z = 0 }
+  f:step(1/60, { player = p, playerVel = { X = sp, Y = 0, Z = 0 }, camYaw = 0, camPitch = -10,
+      camPos = { X = p.X - 300, Y = 0, Z = 60 }, fps = 60, petH = petH })
+  if i > 120 then
+    -- 她在镜头和角色之间、而且离镜头到角色这条线很近 = 挡住角色
+    local along = f.pos.X - (p.X - 300)
+    if along > 0 and along < 300 then worst = math.min(worst, math.abs(f.pos.Y - p.Y)) end
+    hz = math.max(hz, f.pos.Z - p.Z)
+  end
+end
+return worst, hz
+'''
+
+
+def test_big_pet_not_between_camera_and_player():
+    L = new_lua()
+    worst, _ = L.execute(TOWARD, 120, None)
+    print(f"1.2 米、角色朝镜头跑：在镜头和角色之间时离中线最近 {worst:.0f} 厘米")
+    assert worst > 100
+
+
+def test_above_mode_falls_back_when_big():
+    small = new_lua().execute(TOWARD, None, "above")[1]
+    big = new_lua().execute(TOWARD, 120, "above")[1]
+    print(f"头顶模式最高：默认 {small:.0f}，1.2 米 {big:.0f}")
+    assert big < small - 60, "大个子不飞到头顶上"
+
+
 if __name__ == "__main__":
+    test_big_pet_not_between_camera_and_player()
+    test_above_mode_falls_back_when_big()
     test_height_conversion()
     test_follow_scales_with_size()
     test_big_pet_does_not_lead_on_run()

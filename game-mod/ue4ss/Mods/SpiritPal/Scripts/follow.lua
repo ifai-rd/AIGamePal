@@ -193,17 +193,23 @@ function Follow:anchor(input)
         local pv = input.playerVel or { X = 0, Y = 0 }
         local run = math.min(1, math.max(0, (len3(pv.X or 0, pv.Y or 0, 0) - 250) / 400))
         side = side * (1 - (1 - (c.RunSideScale or 0.65)) * run * (1 - gk))
-        back = back + grow * (c.SizeRunBackK or 0.6) * run
+        -- 往“跑的方向的后面”让（不是往镜头这边：12-17 实机第五十六轮，角色朝镜头跑时她被拉到镜头和角色之间）
+        local pl = len3(pv.X or 0, pv.Y or 0, 0)
+        if pl > 1 then self.runBack = { X = -(pv.X or 0) / pl * grow * (c.SizeRunBackK or 0.6) * run,
+                                        Y = -(pv.Y or 0) / pl * grow * (c.SizeRunBackK or 0.6) * run }
+        else self.runBack = nil end
     end
+    -- 头顶模式：大个子（比默认高出 25 厘米以上）在头顶上会飞出画面（第五十六轮：1.2 米时只看得到腿），退回肩膀模式
+    local above = self.mode == "above" and grow < 25
     if self.mode == "shoulder_left" then side = -side
-    elseif self.mode == "above" then side, back, up = 0, c.BackOffset * 0.3, c.HeightOffset + 70 end
+    elseif above then side, back, up = 0, c.BackOffset * 0.3, c.HeightOffset + 70 end
     local cb = self.combatBlend
     if cb > 0 then
         -- 战斗：飞到右上方（左肩模式就是左上方），往远离镜头的方向躲
         up = up + (c.CombatExtraHeight or 55) * cb
         back = back - (c.CombatForward or 60) * cb
         side = side * (1 + ((c.CombatSideScale or 1.3) - 1) * cb)
-        if self.mode == "above" then side = side + (c.SideOffset or 70) * 0.8 * cb end
+        if above then side = side + (c.SideOffset or 70) * 0.8 * cb end
     end
     if input.talking then
         -- 说话时往镜头这侧靠一点，保证玩家看得到它
@@ -222,8 +228,8 @@ function Follow:anchor(input)
         local vz = abs(self.vzS) > dz and (self.vzS - (self.vzS > 0 and dz or -dz)) or 0
         pz = pz + clamp(vz * zl, -(c.FlyZLeadMax or 70), c.FlyZLeadMax or 70) * min(1, abs(vz) / 120)
     end
-    local ax = p.X + rx * side - fx * back
-    local ay = p.Y + ry * side - fy * back
+    local ax = p.X + rx * side - fx * back + (self.runBack and self.runBack.X or 0)
+    local ay = p.Y + ry * side - fy * back + (self.runBack and self.runBack.Y or 0)
     local az = pz + up
 
     -- 移动时轻微领先，跟得更“灵”
@@ -464,7 +470,8 @@ function Follow:step(dt, input)
         if along > 1 then
             local px, py, pz = dx - fx * along, dy - fy * along, dz - fz * along
             local lateral = len3(px, py, pz)
-            local need = along * math.tan(rad(c.AvoidCenterDeg or 14))
+            -- 她变大了，身子在画面里也宽：要离开中心线更远（第五十六轮：1.2 米时从镜头前穿过、挡住角色半秒）
+            local need = along * math.tan(rad(c.AvoidCenterDeg or 14)) + (self.petGrow or 0) * (c.SizeAvoidK or 0.5)
             if lateral < need then
                 -- 沿“离开画面中心”的方向推开；正好在中心线上就按跟随模式往右（或左）推
                 -- 第十八轮实机：爬台阶时镜头仰着，目标点在画面中心线偏左一点，“离开中心”就把她推到了角色左边约 1 米。
@@ -479,7 +486,7 @@ function Follow:step(dt, input)
                 else
                     push = need - sideNow                                  -- 在另一侧或正中：横着推回这一侧
                 end
-                push = min(c.AvoidCenterMaxPush or 90, max(0, push)) * (1 - self.perchBlend) -- 落在肩上时和玩家重叠，不另外让开
+                push = min((c.AvoidCenterMaxPush or 90) + (self.petGrow or 0) * (c.SizeAvoidK or 0.5) * 2, max(0, push)) * (1 - self.perchBlend) -- 落在肩上时和玩家重叠，不另外让开
                 -- 被墙、台阶挡着、已经靠到右肩上方时不再让镜头（12-16 实机：往旁边推会推到角色另一边，往上推又窜到很高很远）
                 push = push * max(0, ((self.clear or 1) - 0.6) / 0.4)
                 -- 12-17 实机第四十二轮：角色停步时她跟到画面中线附近，被这里往上推了 17～40 厘米，像往上冲一下。
