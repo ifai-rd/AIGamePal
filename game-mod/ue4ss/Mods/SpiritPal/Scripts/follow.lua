@@ -434,7 +434,7 @@ function Follow:step(dt, input)
         -- 挡住了（12-16 实机：上台阶时右边是木栏，跟随点在栏杆外）：不沿射线往回收（会收到角色身后、另一边），
         -- 而是往“右肩正上方”靠：横向缩到 AvoidSide、再抬高 AvoidLift。挡得越多靠得越多
         local k = min(1, (1 - self.clear) / 0.7)
-        local yaw = rad(input.camYaw or 0)
+        local yaw = rad(self.anchorYaw or input.camYaw or 0)   -- 和锚点同一个方向（人形原地转镜头时不跟镜头）
         local rx, ry = -sin(yaw), cos(yaw)
         local sg = self.mode == "shoulder_left" and -1 or 1
         local ox = p.X + rx * (c.AvoidSide or 25) * sg
@@ -472,6 +472,9 @@ function Follow:step(dt, input)
                 push = min(c.AvoidCenterMaxPush or 90, max(0, push)) * (1 - self.perchBlend) -- 落在肩上时和玩家重叠，不另外让开
                 -- 被墙、台阶挡着、已经靠到右肩上方时不再让镜头（12-16 实机：往旁边推会推到角色另一边，往上推又窜到很高很远）
                 push = push * max(0, ((self.clear or 1) - 0.6) / 0.4)
+                -- 12-17 实机第四十二轮：角色停步时她跟到画面中线附近，被这里往上推了 17～40 厘米，像往上冲一下。
+                -- 人形宠物（noFlap）往上下推得少，主要往旁边让
+                if input.noFlap then uz = uz * (c.HumanAvoidUpScale or 0.3) end
                 -- 在地上时只往旁边让，不往上下推（推下去就钻进地里了）
                 target = { X = target.X + ux * push, Y = target.Y + uy * push, Z = target.Z + uz * push * (1 - self.walkBlend) }
             end
