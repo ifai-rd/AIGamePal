@@ -15,7 +15,7 @@ local NUM = {
     PetScale = { 0.01, 200 }, PetCharMaterialSkip = { 0, 20 }, PetYaw = { -180, 180 }, PetFootOffset = { -100, 200 },
 }
 -- 改了这些键要把精灵重新生成一遍才看得到（虚幻打包的宠物：模型、大小、朝向、脚底高度）
-local REBUILD = { PetAsset = true, PetScale = true, PetYaw = true, PetFootOffset = true, PetAnimate = true, PetMaterial = true, PetAnimMode = true, PetCharMaterialSkip = true, PetCharFill = true, PetCharTexture = true, PetCharMaterialMatch = true, PetCharScalar = true, PetCharSource = true, PetCharVector = true, PetMatScalars = true, PetMatFade = true, PetMatVectors = true, PetUnlitBrightness = true }
+local REBUILD = { PetAsset = true, PetScale = true, PetYaw = true, PetFootOffset = true, PetAnimate = true, PetMaterial = true, PetAnimMode = true, PetCharMaterialSkip = true, PetCharFill = true, PetCharTexture = true, PetCharMaterialMatch = true, PetCharScalar = true, PetCharSource = true, PetCharVector = true, PetMatScalars = true, PetMatFade = true, PetMatVectors = true, PetUnlitBrightness = true, PetUnlitParent = true, PetUnlitTexParam = true, PetUnlitScalars = true, PetUnlitVectors = true, HumanMaterial = true }
 -- 头顶名字换了个键（ShowName）：老的 settings.txt 里存着 ShowNameTag = 1，默认改成不显示后不能被它顶回去
 local BOOL = { ShowBubble = true, HideInCombat = true, PetAnimate = true }
 local ALIAS = { ShowName = "ShowNameTag" }

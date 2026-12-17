@@ -180,8 +180,16 @@ function M.build(body, cfg)
     if (want == nil or want == "" or want == "auto") and (cfg.HumanMaterial or "") ~= "" then
         -- 人形宠物（有姿势表 pose_<名字>.lua）默认用 HumanMaterial（12-17 站长：不受光版颜色对了；受光版留着切换用）
         local nm = path and (path:match("/SK_([%w_]+)%.") or path:match("/SK_([%w_]+)$"))
-        local okp, lib = nm and pcall(require, "pose_" .. nm:lower())
-        if okp and type(lib) == "table" and lib.poses then want = cfg.HumanMaterial end
+        local okp, lib = false, "模型路径里找不到 SK_<名字>"
+        if nm then okp, lib = pcall(require, "pose_" .. nm:lower()) end
+        local isHuman = okp and type(lib) == "table" and lib.poses ~= nil
+        if isHuman then want = cfg.HumanMaterial end
+        -- 12-17 实机第四十六轮：默认 HumanMaterial=unlit 没生效（还是写实材质），打一行日志查是哪一步没成立
+        U.log(string.format("材质选择：PetMaterial=%s，HumanMaterial=%s，姿势表 pose_%s：%s → 用 %s",
+            tostring(cfg.PetMaterial), tostring(cfg.HumanMaterial), tostring(nm and nm:lower()),
+            isHuman and "有" or ("没有（" .. tostring(okp and "没有 poses" or lib) .. "）"), tostring(want)))
+    else
+        U.log(string.format("材质选择：PetMaterial=%s，HumanMaterial=%s", tostring(want), tostring(cfg.HumanMaterial)))
     end
     if want == nil or want == "" or want == "auto" then
         local m0 = U.call(comp, "GetMaterial", 0)

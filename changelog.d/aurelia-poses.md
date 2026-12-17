@@ -47,3 +47,4 @@
 - 金发女王默认用不受光材质（颜色准，不发灰发绿），亮度 PetUnlitBrightness 默认 0.8；想换回受光的写实材质，在 settings.txt 写 HumanMaterial=auto。
 - 金发女王走路、奔跑时不再变小。
 - 金发女王飞行加了前摇后摇：起步时往前冲一下，停下时往后仰一下再回正（HumanAccelLean、HumanLeanHz、HumanLeanDamp 可调）。
+- 人形宠物选材质时在日志里写一行“材质选择：…”，方便查默认不受光材质为什么没生效；改不受光材质的几个参数会马上重建宠物
