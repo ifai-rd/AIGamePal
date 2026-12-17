@@ -125,7 +125,7 @@ def test_custom_joints_file_and_errors():
         st = model_kit.split(src, td / "s.glb", model_kit.load_joints(td / "j.json"))
         assert st["parts"].get("head", 0) > 0
         assert "hair" not in st["parts"]          # 那里没有三角形：命令行会提示“一个都没分到”
-        bad = dict(j, parts={"paimon": {"a": [0, 0, 0], "b": [0, 0, 1]}})
+        bad = dict(j, parts={"tentacle": {"a": [0, 0, 0], "b": [0, 0, 1]}})
         try:
             model_kit.validate_joints(bad)
             raise AssertionError("不认识的部件名要报错")
