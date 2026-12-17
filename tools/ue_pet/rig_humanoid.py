@@ -1288,13 +1288,6 @@ def finish(obj, rig):
     print("动作：", ", ".join(f"{n}({f}帧)" for n, f in made))
     print("导出：", fbx)
     if PREVIEW:
-        try:
-            import PIL  # noqa: F401
-        except ImportError:
-            # Blender 5.3 自带的 Python 没有 Pillow：预览图要拼图，跳过（不影响导出的模型和姿势表）
-            print("没有 Pillow（PIL），跳过预览图。要预览图：给 Blender 的 Python 装 Pillow，或者用 pip 版 bpy 跑")
-            print("完成：", OUT)
-            return
         cam = setup_render()
         action_sheet(cam, rig, os.path.join(OUT, "preview_actions.png"))
         pose_sheet(cam, rig, os.path.join(OUT, "preview_poses.png"))
