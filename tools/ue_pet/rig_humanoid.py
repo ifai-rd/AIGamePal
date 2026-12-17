@@ -57,7 +57,7 @@ WARM_WHITES = float(argv[argv.index("--warm-whites") + 1]) if "--warm-whites" in
 # 12-17 对比（DigitalLife 的卡通材质 vs 游戏借来的写实材质）：同一张贴图在写实材质下被光照和色调映射压淡，
 # 发白发灰。打包前先在贴图上补回来：饱和度、对比度提高，亮部压一点。--tex-vivid 0 关掉，1 是默认强度
 TEX_VIVID = float(argv[argv.index("--tex-vivid") + 1]) if "--tex-vivid" in argv else 1.0
-# 12-17 站长：不受光版又黄又亮，要莫兰迪那种不那么亮的颜色。--tex-morandi 饱和度,明度,灰度混合（比如 0.58,0.80,0.14），
+# 12-17 站长：不受光版又黄又亮，要莫兰迪那种不那么亮的颜色。--tex-morandi 饱和度,明度,灰度混合[,对比度]（比如 0.70,0.88,0.10），
 # 给不受光版单独出一个包用（配 --tex-vivid 0）；游戏里 PetUnlitTexture 写这个包的名字，写实版仍用原来的包
 TEX_MORANDI = ([float(x) for x in argv[argv.index("--tex-morandi") + 1].split(",")]
                if "--tex-morandi" in argv else None)
@@ -135,12 +135,13 @@ def vivid(px, amount):
     return float(np.abs(out - rgb).mean())
 
 
-def morandi(px, sat, val, mix, grey=(0.62, 0.58, 0.56)):
-    """莫兰迪调色：饱和度乘 sat、整体乘 val，再往暖灰里混 mix。返回平均改动。"""
+def morandi(px, sat, val, mix, contrast=1.0, grey=(0.62, 0.58, 0.56)):
+    """莫兰迪调色：饱和度乘 sat、整体乘 val，再往暖灰里混 mix，最后以 0.45 为中心对比度乘 contrast。返回平均改动。"""
     rgb = px[..., :3].copy()
     lum = (rgb * np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)).sum(-1, keepdims=True)
     out = (lum + (rgb - lum) * sat) * val
     out = out * (1 - mix) + np.array(grey, dtype=np.float32) * mix * val
+    out = 0.45 * val + (out - 0.45 * val) * contrast
     px[..., :3] = np.clip(out, 0, 1)
     return float(np.abs(px[..., :3] - rgb).mean())
 
@@ -156,7 +157,7 @@ def fix_texture():
         if TEX_VIVID > 0:
             print(f"贴图调鲜艳（抵消游戏写实材质的压淡）：{im.name} 平均改动 {vivid(px, TEX_VIVID):.3f}")
         if TEX_MORANDI:
-            print(f"贴图调成莫兰迪色：{im.name} 平均改动 {morandi(px, *TEX_MORANDI[:3]):.3f}")
+            print(f"贴图调成莫兰迪色：{im.name} 平均改动 {morandi(px, *TEX_MORANDI[:4]):.3f}")
         k = w / 2048.0
         for y0, y1, x0, x1 in TEXTURE_FIXES:
             y0, y1, x0, x1 = int(y0 * k), int(y1 * k), int(x0 * k), int(x1 * k)
