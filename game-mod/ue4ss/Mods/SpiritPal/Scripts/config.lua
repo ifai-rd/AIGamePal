@@ -193,7 +193,7 @@ return {
     BlinkEvery = 4,             -- 平均几秒眨一次（每次在 0.5～1.5 倍之间随机，偶尔连眨两下）
     BlinkTime = 0.16,           -- 一次眨眼多久（秒，半闭 → 闭 → 半闭 → 睁）
     BlinkTalkMul = 0.6,         -- 说话时眨眼间隔乘这个（越小眨得越勤）；开口、转头看人时也会眨一下
-    BlinkClosed = 0.1,          -- 闭眼时眼睛压扁到原来的多少
+    BlinkClosed = 0.1,          -- 闭眼时眼睛压扁到原来的多少（姿势表 pose_<名字>.lua 里写了 blinkClosed 的宠物用它自己的，比如 yolumo 0.02）
     BlinkAxis = "Y",            -- 沿哪根轴压扁（X / Y / Z / all）。骨头朝上，Blender 里是 Y；游戏里要是压错方向就换一个试
     HumanFlowPerFrame = 2,      -- 人形宠物头发、裙摆飘荡：每帧轮流设几根骨头（多了更顺，但每帧多调引擎）
     HumanTalkPose = 0,          -- 1 = 说话时摆说话姿势（抬右手）。12-16 站长：不要，说话时保持漂浮
