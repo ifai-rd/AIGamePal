@@ -43,3 +43,4 @@
 - 新增 PetMatVectors：可以在 settings.txt 里实时调宠物的颜色参数（比如饱和度、亮度、对比度），方便现场对比。
 - 金发女王在角色停步时不再往上冲一下：挡到镜头中线时主要往旁边让，少往上推（HumanAvoidUpScale）。
 - 金发女王的贴图打包前先调鲜艳一些（饱和度、对比度提高，亮部压一点），抵消游戏写实材质把颜色压得发白发灰（rig_humanoid.py --tex-vivid，0 关掉）。需要重新打包才生效。
+- 新增 PetMaterial="unlit"（试验）：宠物借游戏里不受光的特效材质，贴上包里的普通贴图，颜色不被光照压淡（PetUnlitParent / PetUnlitTexParam / PetUnlitScalars / PetUnlitVectors 可调）。

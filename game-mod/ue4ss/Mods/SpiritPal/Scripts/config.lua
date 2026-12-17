@@ -188,6 +188,11 @@ return {
     -- 生成宠物时改材质标量参数（下划线当空格，分号隔开；写空值关掉）；PetMatFade = 数 等于 "Fade=数"
     -- 12-16 第二十六轮：粗糙度下限 0.85 时竹林里身上的绿色反光少一点、看着更实（1 会让头发发闷）
     PetMatScalars = "Roughness_Min=0.85",
+    -- PetMaterial = "unlit" 时（试验）：借游戏里不受光的特效母材质，颜色不被光照压淡
+    PetUnlitParent = "/PBZVFXPack/VFX/A_Materials/Template/Original/M_FX_ClipMaster_001.M_FX_ClipMaster_001",
+    PetUnlitTexParam = "MainTex",   -- 母材质里贴图参数的名字
+    PetUnlitScalars = "",           -- 额外标量参数 "名=值;…"（下划线当空格）
+    PetUnlitVectors = "Main_Color_0=1,1,1,1", -- 额外颜色参数 "名=R,G,B,A;…"
     PetMatVectors = "",         -- 运行时改材质颜色参数，比如 "Albedo_Controls=1.2,0.8,1.3,0"（R 饱和度、G 亮度、B 对比度）；空 = 用打包时的
     PetMatProbe = 0,            -- 排查材质发虚：1 = 生成宠物时把材质父链、混合模式、所有参数写进日志（只读，只做一次）
     HumanFlowDebug = 0,         -- 排查双马尾抖动：1 = 每 5 秒连着 30 帧把左发梢的位置和朝向写进日志（多几次引擎调用，平时别开）

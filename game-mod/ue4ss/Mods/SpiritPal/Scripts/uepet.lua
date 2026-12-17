@@ -182,7 +182,44 @@ function M.build(body, cfg)
         local full = U.valid(m0) and (U.str(U.call(m0, "GetFullName")) or "") or ""
         want = (full:find("/AIGamePal/", 1, true) and full:find("MI_", 1, true)) and "keep" or "char"
     end
-    if want == "char" or want == "skin" then
+    if want == "unlit" then
+        -- 12-17（对比 DigitalLife 卡通材质）：借来的写实角色材质被光照和色调映射压得发灰发绿。
+        -- 改借游戏里不受光的特效母材质（默认 M_FX_ClipMaster_001，遮罩、MainTex 贴图），贴上包里的普通贴图 T_<名字>
+        local parent = U.load(cfg.PetUnlitParent or
+            "/PBZVFXPack/VFX/A_Materials/Template/Original/M_FX_ClipMaster_001.M_FX_ClipMaster_001")
+        local dir = path:match("^(.*)/[^/]*$") or ""
+        local pname = path:match("/SK_([%w_]+)%.") or path:match("/SK_([%w_]+)$") or ""
+        local tex = U.load(dir .. "/T_" .. pname .. ".T_" .. pname)
+        if not parent then
+            matNote = "不受光材质加载不了（PetUnlitParent）"
+        elseif not tex then
+            matNote = "不受光材质：包里找不到普通贴图 T_" .. pname
+        else
+            local n = tonumber((U.call(comp, "GetNumMaterials"))) or 1
+            local okn = 0
+            for i = 0, math.max(0, n - 1) do
+                local mid = U.call(comp, "CreateDynamicMaterialInstance", i, parent, FName("None"))
+                if U.valid(mid) then
+                    okn = okn + 1
+                    U.ok(mid, "SetTextureParameterValue", FName(cfg.PetUnlitTexParam or "MainTex"), tex)
+                    -- 额外参数：PetUnlitScalars = "名=值;…"，PetUnlitVectors = "名=R,G,B,A;…"（下划线当空格）
+                    for item in (cfg.PetUnlitScalars or ""):gmatch("[^;]+") do
+                        local k, v = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*$")
+                        if k then U.ok(mid, "SetScalarParameterValue", FName((k:gsub("_", " "))), tonumber(v)) end
+                    end
+                    for item in (cfg.PetUnlitVectors or "Main_Color_0=1,1,1,1"):gmatch("[^;]+") do
+                        local k, a, b, c_, d = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,?%s*([-%d%.]*)%s*$")
+                        if k then
+                            U.ok(mid, "SetVectorParameterValue", FName((k:gsub("_", " "))),
+                                { R = tonumber(a), G = tonumber(b), B = tonumber(c_), A = tonumber(d) or 1 })
+                        end
+                    end
+                end
+            end
+            matNote = ("不受光材质 %d 槽，贴图 T_%s"):format(okn, pname)
+        end
+        U.log("材质：" .. matNote)
+    elseif want == "char" or want == "skin" then
         local nm = U.call(comp, "GetNumMaterials")
         local n = tonumber(nm) or 1
         local okn, bad, why = 0, 0, nil
@@ -219,7 +256,7 @@ function M.build(body, cfg)
             matNote = "材质加载不了 " .. mp
         end
     end
-    if want == "keep" or not (want == "char" or want == "skin") then
+    if want == "keep" or not (want == "char" or want == "skin" or want == "unlit") then
         -- 写出现在每个槽实际用的材质，确认用的是包里哪一个
         local used = {}
         local n = tonumber((U.call(comp, "GetNumMaterials"))) or 0

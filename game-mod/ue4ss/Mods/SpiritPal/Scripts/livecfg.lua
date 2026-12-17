@@ -60,7 +60,7 @@ function M.apply(text, cfg, S)
                 if REBUILD[k] and cfg[k] ~= b and not (cfg[k] == nil and b) then S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin end
                 cfg[ALIAS[k] or k] = b
                 n = n + 1
-            elseif k == "PetMaterial" or k == "PetAnimMode" or k == "PetCharFill" or k == "PetCharTexture" or k == "PetCharMaterialMatch" or k == "PetCharScalar" or k == "PetCharSource" or k == "PetCharVector" then
+            elseif k == "PetMaterial" or k == "PetAnimMode" or k == "PetCharFill" or k == "PetCharTexture" or k == "PetCharMaterialMatch" or k == "PetCharScalar" or k == "PetCharSource" or k == "PetCharVector" or k == "PetUnlitParent" or k == "PetUnlitTexParam" or k == "PetUnlitScalars" or k == "PetUnlitVectors" then
                 if (cfg[k] or "") ~= v then
                     cfg[k] = v
                     S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin
