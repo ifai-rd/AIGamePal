@@ -366,7 +366,41 @@ local function frame()
     local footZ, groundZ = nil, nil
     if canWalk then footZ, groundZ = S.ground:update(now, ctx.world, ctx.pawn, ploc, S.follow.groundSpot or S.follow.pos, S.body.actor) end
 
+    -- 躲东西：每 0.15 秒从角色肩膀高度往她想去的位置打一条射线（每帧平均约 0.1 次引擎调用），射线出错 3 次就不打了
+    if cfg.AvoidObstacles ~= false and S.body.actor and (S.clearFails or 0) < 3 and now >= (S.nextClear or 0) then
+        S.nextClear = now + 0.15
+        local tg = S.follow.wantTarget
+        -- 12-17 站长：角色原地一跳，她就往角色身上靠。原因：起点跟着角色跳高了，她的目标点却不跟着跳（高度冻住），
+        -- 射线斜着往下打，常常擦到地面或台阶，算成“被挡住”，于是往右肩上方收。角色在空中时不重新打，沿用起跳前的结果
+        if S.follow.airT then tg = nil end
+        if tg then
+            -- 起点往她那边挪 35 厘米，不打到角色身上背的武器
+            local hx, hy = tg.X - ploc.X, tg.Y - ploc.Y
+            local hl = math.sqrt(hx * hx + hy * hy)
+            local k = hl > 1 and math.min(35, hl * 0.5) / hl or 0
+            local from = { X = ploc.X + hx * k, Y = ploc.Y + hy * k, Z = ploc.Z + 50 }
+            local f = S.ground:clearance(ctx.world, { ctx.pawn, S.body.actor }, from, tg, 30)
+            if f == nil then S.clearFails = (S.clearFails or 0) + 1 else S.clear = f end
+        end
+    end
+
     local out = S.follow:step(dt, {
+        clear = S.clear,
+        -- 人形宠物：分层漂浮开着时，跟随里的上下起伏关掉（快层起伏在 body.lua 里做，不叠两份）
+        bobScale = (S.body.uePet and S.body.uePet.poses) and ((cfg.HumanFloatLayer or 1) > 0 and 0 or (cfg.HumanBobScale or 0.35)) or 1,
+        -- 人形宠物的分层漂浮（HumanFloatLayer=1，默认开）：慢层随机飘的幅度按她的身高（约 43 厘米 × PetScale）算
+        petH = (S.body.uePet and S.body.uePet.poses) and 43 * (cfg.Scale or 1) * (cfg.PetScale or 1) or nil,
+        floatLayer = (S.body.uePet and S.body.uePet.poses and (cfg.HumanFloatLayer or 1) > 0) and (function()
+            local h = 43 * (cfg.PetScale or 1)
+            return { side = h * (cfg.HumanFloatSide or 0.10), up = h * (cfg.HumanFloatUp or 0.07), fwd = h * 0.03 }
+        end)() or nil,
+        -- 人形宠物“看一眼”角色或镜头：上身最多转 HumanGlanceBody 度，头再转最多 HumanGlanceHead 度（不再整个人转过去露后背）
+        -- 人形宠物：没有翅膀，不跟扇翅节奏上下颠、前后窜；角色站着时不跟镜头转
+        noFlap = (S.body.uePet and S.body.uePet.poses) and true or nil,
+        anchorStill = (S.body.uePet and S.body.uePet.poses) and (cfg.HumanAnchorStill or 1) > 0 or nil,
+        glanceLimit = (S.body.uePet and S.body.uePet.poses) and
+            { body = cfg.HumanGlanceBody or 15, head = cfg.HumanGlanceHead or 30,
+              toCam = cfg.HumanIdleTurnToCamera or 120, talkBody = cfg.HumanTalkTurn or 20 } or nil,
         fps = S.gameFps,
         player = ploc, playerVel = pvel, camYaw = yaw, camPitch = camPitch, camPos = camPos,
         combat = inCombat(), talking = talkingNow, emoteExcite = excite,
@@ -374,6 +408,26 @@ local function frame()
         -- 脚底偏移：默认用模型真实的最低点（导入的网格里算出来的），再乘精灵现在的缩放
         footOffset = (cfg.GroundFootOffset or S.body.hdFoot or 21) * (S.curScale or cfg.Scale or 1),
     })
+
+    -- 跟随排查（FollowDebug=1，默认关）：每 0.2 秒记一行跟随的数字，查上台阶时她为什么在左边、偏低
+    if (cfg.FollowDebug or 0) > 0 and now >= (S.nextFollowLog or 0) then
+        S.nextFollowLog = now + 0.2
+        local F, tg, pp, wt = S.follow, out.target or {}, out.pos or {}, S.follow.wantTarget or {}
+        local yr = math.rad(yaw or 0)
+        local function side(q) return q.X and ((q.X - ploc.X) * -math.sin(yr) + (q.Y - ploc.Y) * math.cos(yr)) or 0 end
+        local function fwd(q) return q.X and ((q.X - ploc.X) * math.cos(yr) + (q.Y - ploc.Y) * math.sin(yr)) or 0 end
+        U.log(string.format("跟随排查 角色Z %.0f 爬升速度 %.0f 镜头yaw %.0f 飞行高度 %.0f 空中 %s 挡住 %.2f(射线 %.2f) "
+            .. "锚点 右%.0f 前%.0f 高%.0f 目标 右%.0f 前%.0f 高%.0f 她 右%.0f 前%.0f 高%.0f 走路 %.2f 站定 %.2f 落肩 %.2f 推开 %s",
+            ploc.Z, S.follow.vzS or 0, yaw or 0, F.zRef or 0, F.airT and string.format("%.2f", F.airT) or "否",
+            F.clear or 1, S.clear or 1, side(wt), fwd(wt), (wt.Z or 0) - ploc.Z, side(tg), fwd(tg), (tg.Z or 0) - ploc.Z,
+            side(pp), fwd(pp), (pp.Z or 0) - ploc.Z, F.walkBlend or 0, F.idleBlend or 0, F.perchBlend or 0, tostring(F.tooClose))
+            .. (function()
+                -- 第十八轮：日志说她在身后、截图里她在前面。再记一下她在游戏里的实际位置（只在排查时多一次引擎调用）
+                local a = S.body.actor and U.valid(S.body.actor) and U.vec(U.call(S.body.actor, "K2_GetActorLocation"))
+                if not a then return " 实际 读不到" end
+                return string.format(" 实际 右%.0f 前%.0f 高%.0f", side(a), fwd(a), a.Z - ploc.Z)
+            end)())
+    end
 
     -- 落地走路的实机检查：前 20 次每 3 秒记一行数字（12-14 实机落到地面以下看不见，要知道是哪个数不对）
     if canWalk and (S.groundLogs or 0) < 20 and now >= (S.nextGroundLog or 0) then
@@ -396,7 +450,13 @@ local function frame()
             local wantScale = cfg.Scale * (out.scaleMul or 1) * sc
             local scl = nil
             if not S.scaleSet or math.abs(wantScale - (S.curScale or 0)) > 0.01 then scl = wantScale; S.curScale = wantScale end
-            S.body:place(pos, out.yaw, out.pitch, out.roll, scl, out.teleported or S.leaveJump)
+            -- 人形宠物（有关键姿势表）：快飞姿势本身已经前倾，整体再按速度前倾就几乎趴平了（12-16 站长：用力过猛），收小
+            local pitch, roll = out.pitch, out.roll
+            if S.body.uePet and S.body.uePet.poses then
+                local k = cfg.HumanLeanScale or 0.35
+                pitch, roll = (pitch or 0) * k, (roll or 0) * k
+            end
+            S.body:place(pos, out.yaw, pitch, roll, scl, out.teleported or S.leaveJump)
             S.leaveJump = false
             S.scaleSet = true
             S.body:applyTransforms(out.wing, out.scale, out.glow, dt, out)
@@ -415,7 +475,14 @@ local function frame()
         end
     end
 
-    S.bubble:update(ctx.pc, ctx.world, { X = out.pos.X, Y = out.pos.Y, Z = out.pos.Z + 32 * cfg.Scale }, reason ~= nil)
+    -- 人形宠物（12-17 实机第三十一轮）：她比小精灵高，气泡正好盖在脸和胸口上，往上抬 HumanBubbleUp 倍身高
+    -- 第三十九轮：原来是“32×Scale + 0.2 倍身高”，32 那一项不随 PetScale 变大，PetScale 2 时压到头顶。
+    -- 第四十轮实测：PetScale 1 合适的是 21 厘米，PetScale 2 是 77 厘米，不成正比（精灵位置不在脚底）。
+    -- 按直线算：HumanBubbleUp 倍身高 + HumanBubbleOffset 厘米（1.3 和 -34 两档都对得上）
+    local human = S.body.uePet and S.body.uePet.poses
+    local up = human and math.max(5, 43 * (cfg.PetScale or 1) * (cfg.HumanBubbleUp or 1.3) + (cfg.HumanBubbleOffset or -34))
+        or 32 * cfg.Scale
+    S.bubble:update(ctx.pc, ctx.world, { X = out.pos.X, Y = out.pos.Y, Z = out.pos.Z + up }, reason ~= nil)
 
     if S.bridge and now >= S.nextState then
         S.nextState = now + cfg.StateIntervalMs / 1000

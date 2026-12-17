@@ -5,9 +5,24 @@ return {
 
     ---------------------------------------------------------------- 跟随
     Mode = "shoulder_right",    -- shoulder_right（右肩）/ shoulder_left（左肩）/ above（头顶）
-    SideOffset = 70,            -- 离角色中心的横向距离
-    BackOffset = 25,            -- 往镜头方向退多少
-    HeightOffset = 85,          -- 相对角色中心（腰部）的高度
+    SideOffset = 110,           -- 离角色中心的横向距离（12-16 站长：在肩膀外侧，别在头顶晃，原来 70）
+    BackOffset = 15,            -- 往镜头方向退多少
+    HeightOffset = 60,          -- 相对角色中心（腰部）的高度（大约肩膀高，原来 85）
+    FlyZDeadband = 15,          -- 自己的飞行高度：角色上下在这个范围内（石子路）她不跟着颠
+    FlyZFollow = 6.0,           -- 超出范围的部分每秒跟上的比例（台阶、坡）
+    FlyZCenter = 0.5,           -- 范围内慢慢回中的比例
+    FlyZAirSpeed = 280,         -- 角色上下速度超过这个（厘米/秒）算在空中（跳），这时她不跟（12-16 实机：150 时上台阶也算跳，她一直落在腰下）
+    FlyZAirHold = 1.2,          -- 在空中最多不跟几秒（跳上台子、冲下坡以后就跟过去）
+    FlyZLead = 0.3,             -- 爬台阶、上下坡时按爬升速度往前多算几分之一秒的高度（第十九轮：爬台阶时她在腰的高度）
+    FlyZLeadMax = 70,           -- 上面这个最多多算几厘米
+    BodyClearance = 55,         -- 不穿进角色身体：飞的时候离角色中心至少这么远（厘米，水平；角色半身约 35 + 她半个身宽约 20）；0 = 关
+    BodyAbove = 95,             -- 角色头顶在中心上方多高（她飞得比这还高就不管，可以从头顶飞过）
+    BodyBelow = 100,            -- 角色脚底在中心下方多深
+    AvoidObstacles = true,      -- 从角色到她的位置打射线，挡着竹子、墙就往角色这边收（每秒约 7 次）
+    AvoidLift = 60,             -- 挡住时往上抬多少（厘米，台阶）
+    AvoidSide = 25,             -- 挡住时横向收到离角色中心多远（右肩正上方）
+    RunSideScale = 0.65,        -- 跑起来时横向距离收到多少（离远了冲刺时容易出画面）
+    LeadMax = 60,               -- 跑动时最多往前领先多少厘米（冲刺时不跑到前方远处）
     LeadSeconds = 0.20,         -- 跑动时往前领先多少秒的位移
     SmoothTime = 0.18,          -- 跟随平滑时间，越小越紧
     IdleSmoothTime = 0.65,      -- 巡游时的平滑时间
@@ -17,7 +32,7 @@ return {
     IdleDelay = 2.5,            -- 站多久开始绕着你飞
     IdleOrbitRadius = 95,
     IdleOrbitPeriod = 9.0,
-    IdleStyle = "perch",        -- perch（站久了落到你肩上歇着）/ orbit（一直绕着你飞）
+    IdleStyle = "float",        -- float（飘在你身边轻轻浮动，12-16 默认）/ perch（站久了落到你肩上歇着；人形宠物会和角色穿模）/ orbit（一直绕着你飞）
     PerchDelay = 7,             -- 站多久落肩（秒）
     -- 落地走路（只对导入的高清模型）：你在地上走或站着时，它落到你身边地上跟着走；一跑、一跳、一打架就起飞
     GroundWalk = false,         -- 12-14 实机：站在地形（草地）上时还看不见，先默认关（打开时日志有“落地走路检查”）
@@ -62,6 +77,7 @@ return {
     CombatKeys = { "LEFT_MOUSE_BUTTON", "RIGHT_MOUSE_BUTTON" }, -- 按这些键就算进入战斗
     -- 任何时候：精灵离画面正中心太近（夹角小于这个度数）就往旁边让；离镜头太近就先隐身
     AvoidCenterDeg = 14,
+    AvoidCenterMaxPush = 90,    -- 让开镜头中心最多推多远（厘米），只往跟随这一侧推（第十八轮：曾被推到角色左边）
     HideNearCameraCm = 55,
     HideInCombat = false,       -- 旧配置兼容：true 等同 CombatBehavior = "hide"
     HideWhenPaused = true,
@@ -130,10 +146,19 @@ return {
     PetAsset = "",              -- 例："BigFatFish" 或 "/Game/AIGamePal/BigFatFish/SK_BigFatFish.SK_BigFatFish"
     PetAnims = {},              -- 例：{ idle = "/Game/AIGamePal/BigFatFish/A_Idle.A_Idle", walk = "...", fly = "...", wave = "..." }
                                 -- 能用的名字：idle walk fly flyfast hover perch talk，小动作 stretch look spin hop wag wave scratch doze
-    PetScale = 1.0,
+    PetScale = 1.0,             -- 模型宠物的放大倍数。金发女王身高 ≈ 43 厘米 × Scale × PetScale（设置页“模型身高”就是改它，最大 1.2 米）
+    SizeBaseH = 37,             -- 人形宠物的默认身高（厘米）；比它高出的部分按下面几个系数自动拉远、放低（12-17 站长：大小可调）
+    SizeSideK = 0.75,           -- 每高 1 厘米，横向多离开几厘米（1.2 米时约 170）
+    SizeUpK = 0.5,              -- 每高 1 厘米，中心放低几厘米（1.2 米时 HeightOffset 约 20）
+    SizeFootK = 0.5,            -- 每高 1 厘米，脚往下多放几厘米（1.2 米时约 60）
+    SizeRunBackK = 0.6,         -- 跑起来时每高 1 厘米往侧后方多让几厘米（大个子不挡路）
+    SizeAvoidK = 0.5,           -- 每高 1 厘米，让镜头中心多让几厘米（推开上限也跟着加两倍）
+    SizeCorridorK = 0.6,        -- 镜头到角色的“通道”每高 1 厘米宽几厘米（大个子在里面就快速横着让开，不挡角色）
+    SizeClearK = 0.55,          -- 每高 1 厘米，和角色身体多保持几厘米（她身子也宽了）
     PetYaw = 0,                 -- 模型正面和游戏前方差几度（12-14 实机：tools/ue_pet 做的模型 0 就是正对前方）；settings.txt 里也能改
     PetFootOffset = 20,         -- 模型原点在脚底：从精灵中心往下挪多少厘米（大约是模型高度的一半）
     PetCastShadow = true,
+    HumanMaterial = "unlit",    -- 人形宠物（金发女王）用哪种材质：unlit = 不受光（颜色准）；auto = 借游戏写实材质（受光、会偏灰）。PetMaterial 写了别的就以它为准
     PetMaterial = "auto",       -- auto：包里带了 MI_<名字>（替身母材质打包）就用它，不然运行时借角色材质；keep / char / skin / 包里材质名
     PetCharMaterialSkip = 0,    -- 角色材质候选跳过前几个（第一个不好看时试下一个）
     PetCharMaterialMatch = "",  -- 只借名字里带这几个字的材质（比如 "face"、"skin"），写了就不管默认的跳过表
@@ -143,6 +168,83 @@ return {
     PetCharTexture = "auto",    -- auto（默认）：先用包里的虚拟贴图版 T_<名字>_VT，再普通版，最后 png；pak：只用包里普通版；raw / lit：png；也可写皮肤文件夹里的 png 名
     PetCharFill = "",           -- 把借来材质的其它贴图换成纯色，去掉主角衣服的布纹，例："Mix=1,0.5,0,1; MaskTex=0,0,0,0"
     PetAnimMode = "bones",      -- bones：Lua 每帧转骨头（默认）；anim：放包里的动作资源（12-14 实机会崩，别用）
+    PoseForce = "",             -- 排查用：一直摆某个关键姿势（hover flyfast talk stand wave stretch scratch doze，rest＝静止姿势）；settings.txt 里也能改
+    PoseBlend = 0.9,            -- 人形宠物（有 pose_<名字>.lua 关键姿势表）换姿势用几秒平滑过去（12-16 站长：0.45 太快像机器人）
+    HumanSwayScale = 0.5,       -- 人形宠物整体摇摆是大肥鱼的几倍（12-16 站长：动作要轻、要柔）
+    HumanHairSway = 8,          -- 人形宠物双马尾左右轻摆的角度（度）
+    PoseHold = 0.6,             -- 按状态选的姿势要稳定这么多秒才换（不来回切）
+    PoseFlyBlend = 1.4,         -- 进出飞行姿势（起飞、落地）用几秒过去（12-17 站长：脚嗖一下就抬上去，要慢一点）
+    PoseLegLag = 0.35,          -- 换姿势时腿比身子晚多少（0~0.8，比例）：身子先倾、腿再跟上，像有前摇后摇
+    HumanFlyEnter = 150,        -- 人形宠物自己的速度过这么多（厘米/秒）才换飞行姿势（12-17 站长：主角站稳了她还翘着脚在飞）
+    HumanFlyExit = 120,         -- 降到这么多以下就回漂浮姿势（第四十八轮：90 太低，停下后腿收得晚）
+    HumanLandStill = 0.6,       -- 角色站定这么多秒后，她一定收腿落停，不管自己还在飘多快（12-17 站长：停下后还翘着脚，老问题）
+    HumanLandLag = 120,         -- 前提：她离自己该在的位置不到这么多厘米（离得远、正在追就照常飞）
+    HairWind = 1,               -- 人形宠物飞起来时双马尾迎风扬起、快速摆（12-17 站长）；0 = 关
+    HairWindMul = 1.8,          -- 扬起多少（快飞姿势里的扬起角度的倍数，1.8 ≈ 满速时再往后上扬 35° 左右）
+    HairFlapHz = 2.4,           -- 满速时摆动快多少（赫兹，加在静风的 0.2 上）
+    HairFlapDeg = 6,            -- 满速时摆动幅度（度，越往发梢越大）
+    HairSpringHz = 1.1,         -- 头发跟风的快慢（越大跟得越快）
+    HairSpringDamp = 0.3,       -- 头发的阻尼（越小停下时甩得越多）
+    SkirtWind = 1,              -- 飞起来时裙摆也迎风：后片兜风往外掀、前片贴腿，叠一层拍打（12-17 站长）；0 = 关（每帧少调一次引擎）
+    SkirtWindDeg = 16,          -- 满速时后片往外掀几度（前片往里收约三分之一）
+    SkirtFlapDeg = 5,           -- 满速时裙摆拍打幅度（度，后缘最大）
+    SkirtWindMaxDeg = 22,       -- 掀起加拍打合起来的上限（度），防穿模、防掀太高
+    HumanBlink = 1,             -- 人形宠物眨眼（模型里有 eye.L / eye.R 骨头才会；0 = 关）。12-17 站长：不会眨眼有点愣
+    BlinkEvery = 4,             -- 平均几秒眨一次（每次在 0.5～1.5 倍之间随机，偶尔连眨两下）
+    BlinkTime = 0.16,           -- 一次眨眼多久（秒，半闭 → 闭 → 半闭 → 睁）
+    BlinkTalkMul = 0.6,         -- 说话时眨眼间隔乘这个（越小眨得越勤）；开口、转头看人时也会眨一下
+    BlinkClosed = 0.1,          -- 闭眼时眼睛压扁到原来的多少
+    BlinkAxis = "Y",            -- 沿哪根轴压扁（X / Y / Z / all）。骨头朝上，Blender 里是 Y；游戏里要是压错方向就换一个试
+    HumanFlowPerFrame = 2,      -- 人形宠物头发、裙摆飘荡：每帧轮流设几根骨头（多了更顺，但每帧多调引擎）
+    HumanTalkPose = 0,          -- 1 = 说话时摆说话姿势（抬右手）。12-16 站长：不要，说话时保持漂浮
+    HumanIdleActs = { "look" }, -- 人形宠物站着时做哪些小动作（HumanActPoses=0 时）；{} = 都不做
+    HumanActPoses = 0,          -- 1 = 挥手、伸懒腰、挠头时摆抬手姿势。默认不摆，只保留一个待机漂浮姿势
+    HumanFloatLayer = 1,        -- 分层漂浮（12-16 晚，参考开源“数字生命”量的数字）：慢层随机飘 + 快层身体起伏，手反着、腿慢半拍；0 = 旧的
+    HumanFloatSide = 0.10,      -- 慢层左右飘多少（身高的比例）
+    HumanFloatUp = 0.07,        -- 慢层上下飘多少（身高的比例）
+    HumanFastBob = 0.03,        -- 快层身体起伏（身高的比例）
+    HumanFastBobHz = 0.77,      -- 快层频率（约 1.3 秒一次）
+    HumanAnchorStill = 1,       -- 人形宠物：角色站着原地转镜头时，她留在原地不跟着绕（0 = 和小精灵一样跟镜头）
+    AnchorTurnRate = 2.5,
+    HumanAvoidUpScale = 0.3,
+    HumanAccelLean = 0.012,     -- 人形宠物：前倾里按加速度加的部分（起步往前冲、停下往后仰的“前摇后摇”）
+    HumanAccelLeanMul = 1.6,    -- 加上加速度后，前倾最多是 MaxLean 的几倍
+    HumanLeanHz = 1.1,          -- 前倾弹簧的快慢（次/秒）
+    HumanLeanDamp = 0.4,        -- 弹簧阻尼：小于 1 时停下会多仰一点再回正，越小晃得越多    -- 人形宠物挡镜头中线时，往上下让的比例（1 = 和小精灵一样；小了就主要往旁边让）
+    LeadSmoothRate = 4,         -- 移动时领先量用的速度平滑快慢（越小越稳，角色步子的快慢起伏不会让精灵一顿一顿）
+    FlyZLeadDead = 60,          -- 上下速度小于这个（厘米/秒）就不提前追高度，平路的小起伏不跟       -- 上面开着时，角色走起来后她转回镜头那一侧的快慢
+    HumanGlanceBody = 15,       -- 人形宠物“看一眼”角色或镜头时，上身最多转几度
+    HumanGlanceHead = 30,       -- 剩下的由头转，最多几度（再多就不看了）
+    HumanIdleTurnToCamera = 120, -- 人形宠物平时从角色朝向往镜头侧过来几度（50 时镜头里一直是后背；180 = 正对镜头）
+    HumanBubbleUp = 1.3,        -- 人形宠物说话气泡底边高度 = 身高（43 厘米 × PetScale）× 这个倍数 + HumanBubbleOffset
+    HumanBubbleOffset = -34,    -- 见上（厘米）。实测 PetScale 1 时 21 厘米、PetScale 2 时 77 厘米正合适
+    HumanTalkTurn = 20,         -- 人形宠物说话时身体往角色转几度（剩下的由头补），不再整个人侧过去
+    TalkWhileMovingFaceFwd = 1, -- 往前飞的时候说话：身体朝前不转向角色（12-17 站长：走路时朝前优先）；0 = 照旧转向角色
+    TalkMoveHead = 15,          -- 那时头最多往角色那边偏多少度
+    HumanYawDrift = 4,          -- 慢慢左右转身的角度
+    HumanLayerSwayScale = 0.25, -- 分层漂浮时整体左右摇摆再收小
+    HumanFlowAmp = 1.0,         -- 头发、裙摆飘荡幅度的倍数
+    FollowDebug = 0,            -- 排查跟随位置：1 = 每 0.2 秒把角色、目标点、她的相对位置写进日志（多一次引擎调用，平时别开）
+    -- 生成宠物时改材质标量参数（下划线当空格，分号隔开；写空值关掉）；PetMatFade = 数 等于 "Fade=数"
+    -- 12-16 第二十六轮：粗糙度下限 0.85 时竹林里身上的绿色反光少一点、看着更实（1 会让头发发闷）
+    PetMatScalars = "Roughness_Min=0.85",
+    -- PetMaterial = "unlit" 时（试验）：借游戏里不受光的特效母材质，颜色不被光照压淡
+    PetUnlitParent = "/PBZVFXPack/VFX/A_Materials/Template/Original/M_FX_ClipMaster_001.M_FX_ClipMaster_001",
+    PetUnlitTexParam = "MainTex",   -- 母材质里贴图参数的名字
+    PetUnlitScalars = "",           -- 额外标量参数 "名=值;…"（参数名原样写，带下划线）
+    PetBrightness = 1,          -- 设置页“模型亮度”（0.4～1.2），乘到不受光亮度上，改了马上重新生成
+    PetUnlitTexture = "",       -- 不受光版的贴图从哪个包拿（包名，比如 AureliaR52M；空 = 模型自己的包）
+    PetContrast = 1,            -- 设置页“对比度”（0.7～1.5），乘到不受光材质的 Tex_Color_Pow 上（对比、饱和一起升，中间调略暗）
+    PetSaturation = 0.7,        -- 设置页“饱和度”：在 PetUnlitSatLevels 里挑最近的一档贴图（0.7 = 70 档，站长 12-17 定的 C）
+    PetUnlitSatSet = "",        -- 分档贴图的包名前缀（比如 AureliaR53S，包名 AureliaR53S80…）；空 = 不分档，用 PetUnlitTexture
+    PetUnlitSatLevels = "",     -- 有哪几档（百分数，比如 "60,70,80,90,100"）
+    PetUnlitBrightness = 0.7,       -- 不受光版的亮度（1 = 贴图原色；12-17 站长：1 太亮，实机第四十六轮选 0.7）。换算成 Tex_Color_Pow = 1 + (1 - 亮度) × 1.5
+    PetUnlitVectors = "",           -- 额外颜色参数 "名=R,G,B,A;…"（A 是遮罩，要写 1）
+    PetMatVectors = "",         -- 运行时改材质颜色参数，比如 "Albedo_Controls=1.2,0.8,1.3,0"（R 饱和度、G 亮度、B 对比度）；空 = 用打包时的
+    PetMatProbe = 0,            -- 排查材质发虚：1 = 生成宠物时把材质父链、混合模式、所有参数写进日志（只读，只做一次）
+    HumanFlowDebug = 0,         -- 排查双马尾抖动：1 = 每 5 秒连着 30 帧把左发梢的位置和朝向写进日志（多几次引擎调用，平时别开）
+    HumanBobScale = 0.35,       -- 人形宠物整体上下飘的幅度比例（12-16 站长：停着时晃荡太大）
+    HumanLeanScale = 0.35,      -- 人形宠物飞行时整体前倾、侧倾按这个比例收小（快飞姿势本身已经前倾）
     PetAnimate = true,          -- false：只摆模型不放动作（排查用）。这两个也能在 settings.txt 里改
     HDModel = true,
     HDDoubleSided = true,       -- 正反两面都画（防止模型朝向约定不同时看起来是空的）
@@ -191,6 +293,8 @@ return {
     ShowBubble = true,
     BubbleFontSize = 20,
     BubbleMaxCharsPerLine = 18,
+    BubbleSideGap = 70,         -- 头顶放不下气泡时（近景、长句），气泡贴屏幕顶、挪到精灵旁边，离精灵多远
+    BubbleScreenW = 0,          -- 气泡靠边被切时手动填真实屏幕宽（像素，比如 2560）；0 = 自动量
     BubbleMinSeconds = 2.5,
     ShowNameTag = false,        -- 头顶显示名字（站长：不用顶个名字）
     NameTag = "阿萤",
