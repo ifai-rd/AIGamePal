@@ -1050,6 +1050,12 @@ class SettingsWindow(QWidget):
         self.s_pet_bright = LabeledSlider(0.4, 1.2, 1.0, 0.05, "{:.2f}")
         self.s_pet_bright.changed.connect(lambda v: self._game_set("PetBrightness", round(v, 2)))
         kc.lay.addWidget(row("模型亮度", self.s_pet_bright, "金发女王这类模型宠物的明暗。1.00 = 默认，觉得太亮就往左拉，游戏里马上生效"))
+        self.s_pet_contrast = LabeledSlider(0.7, 1.5, 1.0, 0.05, "{:.2f}")
+        self.s_pet_contrast.changed.connect(lambda v: self._game_set("PetContrast", round(v, 2)))
+        kc.lay.addWidget(row("模型对比度", self.s_pet_contrast, "往右更浓、明暗更分明（中间调会略暗一点）"))
+        self.s_pet_sat = LabeledSlider(0.6, 1.1, 1.0, 0.1, "{:.1f}")
+        self.s_pet_sat.changed.connect(lambda v: self._game_set("PetSaturation", round(v, 2)))
+        kc.lay.addWidget(row("模型饱和度", self.s_pet_sat, "往右颜色更鲜艳，往左更灰（莫兰迪）。按档切换"))
         pg.add(kc)
 
         # ---- ④ 性格
@@ -2020,6 +2026,8 @@ class SettingsWindow(QWidget):
         self.s_wing.set_value(g["WingAmplitude"])
         self.s_light.set_value(g["LightIntensity"])
         self.s_pet_bright.set_value(g["PetBrightness"])
+        self.s_pet_contrast.set_value(g["PetContrast"])
+        self.s_pet_sat.set_value(g["PetSaturation"])
         self.preview.set(scale=g["Scale"], wing_amp=g["WingAmplitude"], light=g["LightIntensity"])
         self.seg_mode.set_value(g["Mode"])
         self.s_side.set_value(g["SideOffset"])

@@ -56,9 +56,20 @@ return SET.tex, SET.Tex_Color_Pow
     assert abs(pw - (1 + (1 - 0.4) * 1.5)) < 1e-6, pw
 
 
+def test_saturation_picks_nearest_level():
+    L = new_lua()
+    L.execute(FAKE)
+    f = L.eval('require("uepet").unlitTextureName')
+    cfg = lambda t: L.eval(t)  # noqa: E731
+    assert f(cfg('{ PetUnlitSatSet = "AurS", PetUnlitSatLevels = "60,70,80,90,100", PetSaturation = 0.83 }')) == "AurS80"
+    assert f(cfg('{ PetUnlitSatSet = "AurS", PetUnlitSatLevels = "60,70,80", PetSaturation = 1.1 }')) == "AurS80"
+    assert f(cfg('{ PetUnlitTexture = "AurC", PetSaturation = 0.9 }')) == "AurC", "没配分档就用 PetUnlitTexture"
+
+
 if __name__ == "__main__":
     test_humanoid_defaults_to_human_material()
     test_petmaterial_overrides()
     test_no_pose_table_logs_reason()
     test_unlit_texture_from_other_pak_and_brightness()
+    test_saturation_picks_nearest_level()
     print("OK")

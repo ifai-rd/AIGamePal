@@ -52,3 +52,4 @@
 - 金发女王会眨眼了：每只眼睛加了一根骨头，隔几秒随机眨一次（半闭、闭、半闭、睁），偶尔连眨两下，打瞌睡时闭着；HumanBlink / BlinkEvery / BlinkTime / BlinkClosed / BlinkAxis 可调。落停时腿先垂下
 - 说话时眨眼更勤（间隔 ×0.6），开口、转头看人时会眨一下
 - 金发女王不受光版改用莫兰迪色贴图（单独一个包，PetUnlitTexture 指过去；写实版仍用原来的贴图）；设置页加“模型亮度”滑块（PetBrightness），游戏里马上生效
+- 设置页加“模型对比度”“模型饱和度”滑块（PetContrast 乘到 Tex_Color_Pow；PetSaturation 在分档烘好的贴图里挑最近的一档）

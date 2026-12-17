@@ -205,7 +205,7 @@ function M.build(body, cfg)
         local pname = path:match("/SK_([%w_]+)%.") or path:match("/SK_([%w_]+)$") or ""
         -- 12-17 站长：不受光版又黄又亮，要莫兰迪那种颜色。贴图可以从另一个包拿（PetUnlitTexture 写包名，比如 AureliaR52M），
         -- 那个包用 rig_humanoid.py --tex-vivid 0 --tex-morandi 打；写实版还用模型自己包里的贴图
-        local ut = cfg.PetUnlitTexture
+        local ut = M.unlitTextureName(cfg)
         if type(ut) == "string" and ut ~= "" and ut ~= "auto" then
             if not ut:find("/", 1, true) then ut = ("/Game/AIGamePal/%s/T_%s.T_%s"):format(ut, ut, ut) end
         else
@@ -234,7 +234,8 @@ function M.build(body, cfg)
                     -- A 通道是遮罩（必须 1）；唯一有效的是 Tex_Color_Pow（贴图颜色的幂，越大中间调越暗）。亮度 0.8 ≈ Pow 1.3
                     -- 设置页的“模型亮度”（PetBrightness，默认 1）乘上去
                     local br = (tonumber(cfg.PetUnlitBrightness) or 0.7) * (tonumber(cfg.PetBrightness) or 1)
-                    U.ok(mid, "SetScalarParameterValue", FName("Tex_Color_Pow"), 1 + (1 - br) * 1.5)
+                    -- 设置页“对比度”（PetContrast，默认 1）也乘在这里：Pow 越大，对比和饱和越高、中间调越暗
+                    U.ok(mid, "SetScalarParameterValue", FName("Tex_Color_Pow"), (1 + (1 - br) * 1.5) * (tonumber(cfg.PetContrast) or 1))
                     for item in (cfg.PetUnlitVectors or ""):gmatch("[^;]+") do
                         local k, a, b, c_, d = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,?%s*([-%d%.]*)%s*$")
                         if k then
@@ -524,6 +525,21 @@ M.ID = { X = 0, Y = 0, Z = 0, W = 1 }
 -- 眨眼（12-17 站长：不会眨眼，有点愣）：模型里每只眼睛有一根骨头 eye.L / eye.R（rig_humanoid.py 加的，管眼珠、上睫毛、
 -- 眼角线），骨头朝上。眨眼 = 沿骨头那根轴把眼睛压扁，睫毛合到眼睛下沿成一条线（Blender 里看过）。
 -- 一次眨眼：半闭 → 闭 → 半闭 → 睁，只在变化的那一帧设（每步两只眼 2 次引擎调用，几秒一次）
+-- 不受光版用哪张贴图（包名）。设置页“饱和度”（PetSaturation）：材质没有饱和度参数，打包时按几档饱和度各烘一张贴图
+-- （PetUnlitSatSet = 包名前缀，PetUnlitSatLevels = "70,80,90,100"，包名 = 前缀 .. 档位），滑块取最近的一档；没配就用 PetUnlitTexture
+function M.unlitTextureName(cfg)
+    local set, sat = cfg.PetUnlitSatSet, tonumber(cfg.PetSaturation)
+    if type(set) == "string" and set ~= "" and sat then
+        local best, bd
+        for lv in tostring(cfg.PetUnlitSatLevels or ""):gmatch("%d+") do
+            local d = math.abs(tonumber(lv) / 100 - sat)
+            if not bd or d < bd then best, bd = lv, d end
+        end
+        if best then return set .. best end
+    end
+    return cfg.PetUnlitTexture
+end
+
 function M.findEyes(comp)
     local eyes = {}
     for _, side in ipairs({ "L", "R" }) do
