@@ -544,6 +544,9 @@ def c_float_ops(bob=0.0, arm=0.0, leg=0.0):
 
 
 def c_fly_ops(lean=12.0, arms_back=16.0, knee=35.0, thigh=24.0):
+    # 12-17 第一轮实测：飞行侧面腿往后甩得很远，大腿根被拉成长管。腿是跟着骨盆前倾一起往后转的，
+    # 所以大腿先往回转掉大半前倾，只留一点往后收，膝盖也少弯
+    thigh, knee = thigh * 0.25 - lean * 0.6, knee * 0.6
     ops = [("pelvis", X, lean), ("chest", X, -lean / 3), ("head", X, -lean * 0.7)]
     ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -4 * sg), (f"upperarm.{s}", X, arms_back),
                                 (f"forearm.{s}", X, arms_back * 0.2)])
@@ -671,6 +674,10 @@ def a_talk(u):
 
 def a_stretch(u):
     up = bell(u, 0.3)
+    if CREATURE:   # 12-17 第一轮实测：举过头顶两只上臂插进头两侧。圆身子头大手短，往斜上方张开就好
+        ops = stand_ops() + [("chest", X, 6 * up), ("head", X, 10 * up)]
+        ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -110 * up * sg), (f"forearm.{s}", Y, -25 * up * sg)])
+        return ops, 0.02 * up, 0.0
     ops = stand_ops() + [("chest", X, 10 * up), ("head", X, 18 * up)]
     ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -150 * up * sg)])
     return ops, 0.02 * up, 0.0
@@ -708,6 +715,10 @@ def a_wag(u):
 
 def a_wave(u):
     b = bell(u, 0.2)
+    if CREATURE:   # 12-17 第一轮实测：上臂转 130 度整条被拉细。上臂只抬到水平，前臂竖起来摆
+        ops = float_ops() + [("upperarm.R", Y, 90 * b), ("forearm.R", Y, (75 + 25 * s_(u * pi2 * 3)) * b),
+                             ("head", Y, -6 * b)]
+        return ops, 0.0, 0.0
     ops = float_ops()
     ops += [("upperarm.R", Y, 130 * b), ("forearm.R", Y, (30 + 25 * s_(u * pi2 * 3)) * b), ("head", Y, -8 * b)]
     return ops, 0.0, 0.0
@@ -715,6 +726,10 @@ def a_wave(u):
 
 def a_scratch(u):
     b = bell(u, 0.25)
+    if CREATURE:   # 12-17 第一轮实测：手插进头顶。上臂抬到水平，前臂竖起来，手在头侧边挠
+        ops = float_ops() + [("upperarm.L", Y, -95 * b), ("upperarm.L", X, -10 * b),
+                             ("forearm.L", Y, -(105 + 8 * s_(u * pi2 * 6)) * b), ("head", Y, 12 * b)]
+        return ops, 0.0, 0.0
     ops = float_ops()
     ops += [("upperarm.L", Y, -150 * b), ("forearm.L", Y, -(100 + 10 * s_(u * pi2 * 6)) * b), ("head", Y, 10 * b)]
     return ops, 0.0, 0.0
@@ -880,6 +895,57 @@ def make_fly_rest(obj, rig):
 
 
 # ---------------- 渲染预览
+# 拼图用 Pillow；Blender 5.3 自带的 Python 没有 Pillow（12-17 游戏电脑实测 --preview 报 No module named 'PIL'），
+# 没有就用 Blender 自己读写 png 拼，只是不写动作名字
+try:
+    from PIL import Image, ImageDraw
+except ImportError:
+    class Image:
+        """只实现预览拼图用到的几个：open / new / convert / paste / save。像素存成 numpy（上到下、RGB、0～255）。"""
+
+        def __init__(self, px):
+            self.px = px
+
+        @staticmethod
+        def open(path):
+            im = bpy.data.images.load(path)
+            w, h = im.size
+            px = np.array(im.pixels[:], dtype=np.float32).reshape(h, w, 4)[::-1, :, :3]
+            bpy.data.images.remove(im)
+            return Image((np.clip(px, 0, 1) * 255).astype(np.uint8))
+
+        @staticmethod
+        def new(mode, size, color="white"):
+            return Image(np.full((size[1], size[0], 3), 255, np.uint8))
+
+        def convert(self, mode):
+            return self
+
+        def paste(self, other, xy):
+            x, y = xy
+            h, w = other.px.shape[:2]
+            h, w = min(h, self.px.shape[0] - y), min(w, self.px.shape[1] - x)
+            self.px[y:y + h, x:x + w] = other.px[:h, :w]
+
+        def save(self, path, **kw):
+            h, w = self.px.shape[:2]
+            im = bpy.data.images.new("_sheet", w, h)
+            rgba = np.concatenate([self.px[::-1].astype(np.float32) / 255, np.ones((h, w, 1), np.float32)], 2)
+            im.pixels[:] = rgba.ravel()
+            im.filepath_raw = path
+            im.file_format = "PNG"
+            im.save()
+            bpy.data.images.remove(im)
+
+    class ImageDraw:
+        @staticmethod
+        def Draw(sheet):
+            class _D:
+                def text(self, *a, **k):
+                    pass
+            return _D()
+
+
 def setup_render():
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
@@ -907,7 +973,6 @@ def setup_render():
 
 
 def shoot(cam, path, views):
-    from PIL import Image
     tiles = []
     for i, yaw in enumerate(views):
         a = math.radians(yaw)
@@ -925,7 +990,6 @@ def shoot(cam, path, views):
 
 def action_sheet(cam, rig, path, cols=4):
     """每个动作截 cols 帧（斜前方 30 度），一行一个动作，左边写名字。"""
-    from PIL import Image, ImageDraw
     cell = SIZE
     sc = bpy.context.scene
     sc.render.resolution_x = sc.render.resolution_y = cell
@@ -949,7 +1013,6 @@ def action_sheet(cam, rig, path, cols=4):
 
 def pose_sheet(cam, rig, path, views=(0, 90)):
     """关键姿势表对照图：静止姿势 + 每个关键姿势，一列一个，上排正面、下排侧面。和游戏截图对着看手脚方向。"""
-    from PIL import Image, ImageDraw
     cell = SIZE
     sc = bpy.context.scene
     cols = [("rest", None, 0.0)] + [(k, a, u) for k, (a, u) in POSE_FRAMES.items()]
