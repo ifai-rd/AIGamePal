@@ -4,6 +4,7 @@
 - 用户面向中文玩家：界面文字、日志、文档都用简体中文，写给普通玩家能看懂。
 - 默认角色“阿萤”是原创角色。不要加入任何现有游戏或动漫角色的名字、形象、声音。
 - 跑测试：`pip install -r tests/requirements-ci.txt`，然后 `python tests/run_all.py`（CI 同样配置；加新测试只要新建 tests/test_xxx.py，不用改 CI）。改 Lua 先跑 test_lua、test_main_mock、test_livecfg。
+- 做新宠物模型（设定图、生成、绑骨、打包、实测）前，先读 `docs/宠物模型制作规范.md`，按里面的规则和检查清单走。
 - 性能红线：mod 每帧的引擎调用要少（现在约 7 次）；陪伴程序默认不占显卡（语音识别和合成都在 CPU）。
 - 发版：先运行 `python tools/changelog.py X.Y.Z` 把 changelog.d/ 的碎片合进 CHANGELOG.md，main.lua 的 VERSION 改成同一个号，合并后在 GitHub Actions 里手动运行 release（填 X.Y.Z）。它会跑测试、检查版本号一致、打包 `AIGamePal-vX.Y.Z.zip` 并创建 Release。
 - 实机测试机连不上 github.com，代码由 Mac 拉取后同步过去。
