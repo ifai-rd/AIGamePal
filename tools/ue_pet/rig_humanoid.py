@@ -481,6 +481,25 @@ def a_float(u):
     return ops, 0.015 * s_(p - 0.8), 0.0
 
 
+def stand_float_ops(bob=0.0, arm=0.0, leg=0.0):
+    """站稳后的待机（12-17 站长：主角站稳了，她还一只脚翘着，像在飞）。
+    上身和手沿用 float_ops；腿自然垂下：大腿竖直，小腿只弯十度左右、两条略有差别，脚尖朝下。"""
+    ops = [o for o in float_ops(bob, arm, 0.0) if not o[0].startswith(("thigh", "shin", "foot"))]
+    ops += [("thigh.L", X, -2 - leg * 0.3), ("shin.L", X, 12 + leg * 0.5), ("foot.L", X, 30),
+            ("thigh.R", X, 2 + leg * 0.2), ("shin.R", X, 8 - leg * 0.3), ("foot.R", X, 26),
+            ("thigh.L", Y, -2), ("thigh.R", Y, 2)]
+    return ops
+
+
+def a_standfloat(u):
+    """站稳后原地待机：和 a_float 一样轻轻呼吸、飘，只是腿垂着。"""
+    p = u * pi2
+    ops = stand_float_ops(1.5 * s_(p), 3 * s_(p + 0.6), 2 * s_(p + 1.4))
+    ops += [("head", Z, 3 * s_(p + 0.7)), ("head", Y, 2 * s_(p + 1.9))]
+    ops += tails_ops(0, 2 * s_(p + 0.4), 3, p) + skirt_ops(0, 0, 0, 1.5, p)
+    return ops, 0.015 * s_(p - 0.8), 0.0
+
+
 def a_walk(u):
     p = u * pi2
     st = s_(p)
@@ -575,7 +594,7 @@ def a_doze(u):
 
 ACTIONS = [
     ("idle", 60, a_idle), ("walk", 24, a_walk),
-    ("hover", 48, make_fly(10, 8, 0.02, 5, 3, 22, 40)), ("float", 90, a_float),
+    ("hover", 48, make_fly(10, 8, 0.02, 5, 3, 22, 40)), ("float", 90, a_float), ("standfloat", 90, a_standfloat),
     ("fly", 36, make_fly(24, 12, 0.015, 15, 7, 40, 70)),
     ("flyfast", 24, make_fly(28, 14, 0.01, 20, 12, 50, 80)),   # 12-16 站长：原来 36 度趴太平
     ("talk", 30, a_talk),
@@ -646,7 +665,9 @@ def turn_around(obj, rig, back=False):
 # 姿势名: (取哪段动作, 取那段的第几成)
 POSE_FRAMES = {
     "hover": ("float", 0.0), "flyfast": ("flyfast", 0.0), "talk": ("talk", 0.25),
-    "stand": ("float", 0.0),   # 12-16 站长：停着就用待机漂浮姿势（游戏里停着都摆 stand）
+    # 12-16 站长：停着就用待机漂浮姿势（游戏里停着都摆 stand）。12-17 站长：站稳了还翘着一只脚像在飞，
+    # stand 改成腿自然垂下的 standfloat；hover（跟飞时偶尔慢下来）仍是两腿往后收的漂浮
+    "stand": ("standfloat", 0.0),
     "wave": ("wave", 0.5), "stretch": ("stretch", 0.5), "scratch": ("scratch", 0.5), "doze": ("doze", 0.8),
 }
 # 裙摆 8 片、双马尾第 4 节以后、脚不写（太多根，游戏里由 skirt、hair 总根整体摆）

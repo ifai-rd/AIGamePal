@@ -59,9 +59,13 @@ def test_pose_table_loads_and_picks():
     # 12-16 站长：停着就是一个待机漂浮姿势（直立、手垂着），说话不抬手，抬手的小动作默认不摆
     assert pick("{ speed = 0 }") == "stand"
     assert pick("{ speed = 600 }") == "flyfast"
+    Pz.flying = False
+    assert pick("{ speed = 120 }") == "stand", "12-17：慢慢飘（没过 HumanFlyEnter）不换飞行姿势"
     assert pick("{ speed = 200 }") is None, "正常跟飞就是静止姿势（飞行姿势）"
+    assert pick("{ speed = 100 }") is None, "进了飞行姿势，降到 HumanFlyExit 以下才回漂浮"
     assert pick("{ speed = 0 }", True) == "stand", "说话时保持漂浮"
     assert pick("{ speed = 200 }", True) is None, "跟着飞时说话也不抬手"
+    assert pick("{ speed = 50 }") == "stand"
     assert pick("{ perch = 1 }", True) == "stand"
     assert pick("{ walk = 1, speed = 50 }") == "stand"
     assert pick("{ speed = 0 }", False, "wave") == "stand", "挥手不抬手"
@@ -87,12 +91,15 @@ def test_engine_calls_only_while_switching():
     assert steady <= 60 * (nroles // 2 + 1), steady
     # 停下来悬停：0.45 秒内切过去，隔一帧设一遍姿势表的骨头
     switch = L.eval("RUN(PET, 30, { speed = 0 }, false, nil, 60)")
+    # 12-17：落停用 PoseFlyBlend（默认 1.4 秒）慢慢过去，再跑完
+    switch = switch + L.eval("RUN(PET, 90, { speed = 0 }, false, nil, 90)")
     assert switch > steady / 2, (switch, steady)
     assert L.eval("PET.poses.t") == 1 and L.eval("PET.poses.to") == "stand"
+    assert L.eval("PET.poses.legFirst") is True and L.eval("PET.poses.blendNow") >= 1.4, "落停：腿先垂、慢慢过去"
     # 切完以后又回到平时的调用量
-    after = L.eval("RUN(PET, 60, { speed = 0 }, false, nil, 90)")
+    after = L.eval("RUN(PET, 60, { speed = 0 }, false, nil, 180)")
     assert after <= 60 * (nroles // 2 + 1), after
-    per_frame_switch = switch / 30
+    per_frame_switch = switch / 120
     assert per_frame_switch <= nroles // 2 + 1 + nb / 3 + 1, per_frame_switch
     print(f"平时每帧 {after / 60:.1f} 次，切换时每帧 {per_frame_switch:.1f} 次（{nb} 根骨头隔帧设）")
 

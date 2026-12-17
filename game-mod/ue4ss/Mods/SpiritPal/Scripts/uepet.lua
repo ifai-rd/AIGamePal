@@ -576,6 +576,17 @@ function M.posePick(P, st, talking, act, force, opts)
     local s = M.stateOf(st, opts.talkPose and talking)
     if opts.talkPose and talking and (s == "fly" or s == "perch" or s == "hover") then s = "talk" end
     if s == "walk" or s == "idle" or s == "perch" then s = "hover" end
+    -- 12-17 站长：主角已经站稳了，她还一只脚翘着摆飞行姿势。她自己停下来时会慢慢飘、被推开一点，速度一会儿过 60，
+    -- 就一直在飞行姿势（静止姿势本身就是飞行姿势，腿往后屈）。改成：速度过 flyEnter 才进飞行，降到 flyExit 以下就回漂浮
+    if P.lib.poses.stand then
+        local sp = (st and st.speed) or 0
+        if P.flying then
+            if sp < (opts.flyExit or 90) then P.flying = false end
+        elseif sp > (opts.flyEnter or 150) then
+            P.flying = true
+        end
+        if (s == "fly" or s == "flyfast") and not P.flying then s = "hover" end
+    end
     -- 12-16 站长：停下后她一直用像在飞的姿势（两手张开）停在旁边。停着就用一个待机漂浮姿势：
     -- 身子直、腿自然垂下、手放松垂在身侧（姿势表里的 stand），手、头发、裙摆的轻摆另外叠
     if s == "hover" and poses.stand then s = "stand" end
@@ -678,7 +689,8 @@ end
 function M.poseStep(pet, P, m)
     local done = {}
     if not P then return done end
-    local want = M.posePick(P, m.st, m.talking, m.act, m.force, { talkPose = m.talkPose, actPoses = m.actPoses }) or false
+    local want = M.posePick(P, m.st, m.talking, m.act, m.force,
+        { talkPose = m.talkPose, actPoses = m.actPoses, flyEnter = m.flyEnter, flyExit = m.flyExit }) or false
     if want ~= P.to then
         -- 12-16 实机：飘着时自己的速度一会儿过 60 一会儿不过，悬停和飞行姿势来回切，双马尾一甩一甩、腿一会儿弯一会儿直。
         -- 按状态选出来的姿势要稳定 PoseHold 秒才换；小动作、说话、排查开关马上换
@@ -688,25 +700,39 @@ function M.poseStep(pet, P, m)
         -- 所以说话姿势也要稳一小会儿才进（0.25 秒），离开说话姿势要稳 1.5 秒
         local now = (m.force and m.force ~= "") or (m.act and want == m.act)
         local hold = m.hold or 0.6
+        -- 落地（从飞行回漂浮）多稳一会儿：刚停又走，不用腿收了又踢
         if want == "talk" then hold = math.min(hold, 0.25) elseif P.to == "talk" then hold = math.max(hold, m.talkHold or 1.5) end
         if now or P.pendT >= hold then
             for _, b in ipairs(P.bones) do P.from[b] = P.cur[b] or M.ID end
+            -- 12-17 站长：起飞时“脚嗖一下就抬上去，然后就往前飞了”。进出飞行姿势（静止姿势 / flyfast）放慢：用 flyBlend 秒
+            local fly = function(x) return x == false or x == "flyfast" end
+            P.blendNow = (fly(want) ~= fly(P.to)) and math.max(m.blend or 0.45, m.flyBlend or 1.4) or (m.blend or 0.45)
+            P.legFirst = fly(P.to) and not fly(want)   -- 落停：腿先垂下、身子后回正；起飞：身子先倾、腿后跟上
+            U.log(string.format("姿势：%s → %s（速度 %d，%.1f 秒过去）", tostring(P.to or "飞行"), tostring(want or "飞行"),
+                math.floor((m.st and m.st.speed) or 0), P.blendNow))
             P.to, P.t, P.pend = want, 0, nil
         end
     else
         P.pend = nil
     end
     if P.t >= 1 then return done end
-    P.t = math.min(1, P.t + (m.dt or 1 / 60) / math.max(0.05, m.blend or 0.45))
+    P.t = math.min(1, P.t + (m.dt or 1 / 60) / math.max(0.05, P.blendNow or m.blend or 0.45))
     -- 姿势表约 17 根骨头（含双马尾三节）：切换中每帧轮流设三分之一，最后一下全设
     local grp = P.t < 1 and ((m.frame or 0) % 3) or nil
     local k = P.t * P.t * (3 - 2 * P.t)
+    -- 前摇后摇（12-17 站长：脚嗖一下抬上去就飞走了）：起飞时身子先倾、腿晚一点跟上；落停时腿先垂下、身子后回正。
+    -- legLag 是晚的那部分晚多少（比例），不像一下子整个人折过去
+    local lag = math.max(0, math.min(0.8, m.legLag or 0.35))
+    local tl = math.max(0, math.min(1, (P.t - lag) / (1 - lag)))
+    local kLate = tl * tl * (3 - 2 * tl)
+    local kLeg, kBody = kLate, k
+    if P.legFirst then kLeg, kBody = k, kLate end
     local target = want and P.lib.poses[want] or {}
     for i, b in ipairs(P.bones) do
       if not grp or (i % 3) == grp then
         local tq = target[b]
         tq = tq and { X = tq[1], Y = tq[2], Z = tq[3], W = tq[4] } or M.ID
-        local q = M.slerp(P.from[b], tq, k)
+        local q = M.slerp(P.from[b], tq, (b:find("^thigh") or b:find("^shin") or b:find("^foot")) and kLeg or kBody)
         P.cur[b] = q
         local fl0 = P.flowOf and P.flowOf[b]
         if fl0 and (m.flowPerFrame or 2) > 0 then
