@@ -1,0 +1,2 @@
+- yolumo 头顶加了一个会转的小螺旋桨（叶子形桨叶、原创样式）：悬停慢转，飞得越快转得越快，打瞌睡时慢下来，转速有惯性；跟着头一起转。设置项 Rotor、RotorHz、RotorFastHz、RotorDozeHz、RotorTau。绑骨脚本加 `--rotor`。
+- 绑骨脚本加 `--bake-shading 强度`：把环境光遮蔽和头顶来的柔光烘进贴图，不受光材质下 yolumo 也有明暗（腋下、腿根、肚子下面暗一点，头顶、肩膀亮）。

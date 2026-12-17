@@ -29,7 +29,7 @@ COMP = obj("pose", {
   K2_SetRelativeTransform = function() end,
   GetMaterial = function() return obj("MI_Aurelia", { GetFullName = function() return "/Game/AIGamePal/Aurelia/MI_Aurelia" end }) end,
   GetNumMaterials = function() return 1 end,
-  GetBoneIndex = function(self, n) return 1 end,
+  GetBoneIndex = function(self, n) if n == "rotor" then return -1 end return 1 end,   -- 金发女王没有螺旋桨骨头
   GetBoneRotationByName = function(self, n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end,
   SetBoneRotationByName = function(self, n, r, sp) SETS[#SETS + 1] = n end,
 })

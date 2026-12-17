@@ -76,6 +76,13 @@ TEX_VIVID = float(argv[argv.index("--tex-vivid") + 1]) if "--tex-vivid" in argv 
 # 给不受光版单独出一个包用（配 --tex-vivid 0）；游戏里 PetUnlitTexture 写这个包的名字，写实版仍用原来的包
 TEX_MORANDI = ([float(x) for x in argv[argv.index("--tex-morandi") + 1].split(",")]
                if "--tex-morandi" in argv else None)
+# 12-17 站长：yolumo 头顶加一个会转的小螺旋桨（原创样式：两片叶子形桨叶 + 圆帽座 + 短杆，不照搬现有作品的道具）。
+# --rotor 加上；单独一根 rotor 骨头挂在 head 下面，游戏里 Lua 转它（uepet.lua 的 rotorStep）。只对 --profile creature
+ROTOR = "--rotor" in argv
+# 12-17 站长：yolumo 在游戏里（不受光材质）一整块纯黄、没有明暗。--bake-shading 强度（比如 0.35）：
+# 用 Cycles 把环境光遮蔽（腋下、腿根、脖子下变暗）和“从上面来的柔光”（头顶、肩膀亮，肚子下面、脚底暗）
+# 烘进贴图，乘到原贴图上。光的方向是固定的，但不受光材质也能看出立体感。0 = 不烘
+BAKE_SHADING = float(argv[argv.index("--bake-shading") + 1]) if "--bake-shading" in argv else 0.0
 NAME = os.path.splitext(os.path.basename(SRC))[0]
 os.makedirs(OUT, exist_ok=True)
 
@@ -333,7 +340,7 @@ def eye_pivot(co, ids):
     return ((mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, mn[2] + (mx[2] - mn[2]) * EYE_PIVOT)
 
 
-def build_armature(eyes=None):
+def build_armature(eyes=None, rotor_at=None):
     arm = bpy.data.armatures.new(NAME + "_Skeleton")
     rig = bpy.data.objects.new(NAME + "_Rig", arm)
     bpy.context.scene.collection.objects.link(rig)
@@ -362,6 +369,8 @@ def build_armature(eyes=None):
     if CREATURE:   # 没有裙子、头发
         for side, piv in (eyes or {}).items():
             add(f"eye.{side}", piv, (piv[0], piv[1], piv[2] + 0.02), "head")
+        if rotor_at:   # 螺旋桨骨头：头在帽座，尾巴朝上（游戏里绕骨头方向那根轴转）
+            add("rotor", rotor_at, (rotor_at[0], rotor_at[1], rotor_at[2] + 0.12), "head")
         bpy.ops.object.mode_set(mode="OBJECT")
         return rig
     add("hair", (0, 0.06, 1.47), (0, 0.13, 1.42), "head")       # 双马尾总根（后脑），没有权重，转它两条一起甩
@@ -996,8 +1005,9 @@ def rig_creature(obj):
     co = np.array([v.co[:] for v in obj.data.vertices])
     eyes, balls = eye_parts(obj, loose_parts(obj))
     print("眼睛：", {k: len(v) for k, v in eyes.items()} or "没找到（EYE_UV 不对？），不加眨眼骨头")
-    rig = build_armature({k: eye_pivot(co, balls[k]) for k in eyes})
-    off = [b for b in rig.data.bones if b.name == "root" or b.name.startswith("eye.")]
+    rotor_at = rotor_base(co) if ROTOR else None
+    rig = build_armature({k: eye_pivot(co, balls[k]) for k in eyes}, rotor_at)
+    off = [b for b in rig.data.bones if b.name in ("root", "rotor") or b.name.startswith("eye.")]
     for b in off:   # 自动权重只算身体骨头
         b.use_deform = False
     bpy.ops.object.select_all(action="DESELECT")
@@ -1013,8 +1023,149 @@ def rig_creature(obj):
         for g in obj.vertex_groups:
             g.remove(ids)
         obj.vertex_groups["eye." + side].add(ids, 1.0, "REPLACE")
+    if rotor_at:
+        obj = add_rotor(obj, rig, rotor_at)
+    if BAKE_SHADING > 0:
+        bake_shading(obj, BAKE_SHADING)
     print("自动权重：", ", ".join(g.name for g in obj.vertex_groups))
     return rig
+
+
+# ---------------- 头顶小螺旋桨（--rotor）
+# 贴图左下角没用到的一小块（yolumo 的 UV 从 v=0.05 往上才有东西）：涂两块纯色，螺旋桨的面 UV 都指到色块中间
+ROTOR_LEAF = (0.035, 0.022, (0.47, 0.73, 0.31))   # 叶子形桨叶：嫩绿
+ROTOR_WOOD = (0.095, 0.022, (0.86, 0.72, 0.46))   # 帽座、短杆、顶上的小圆球：浅木色
+
+
+def rotor_base(co):
+    """帽座的位置：头顶正中最高点往下一点点（坐进头里，转起来看不到缝）。"""
+    top = co[np.abs(co[:, 0]) < 0.08]
+    p = top[top[:, 2].argmax()]
+    return (0.0, float(p[1]), float(p[2]) - 0.012)
+
+
+def paint_rotor_colors():
+    for im in bpy.data.images:
+        w, h = im.size
+        if w == 0:
+            continue
+        px = np.array(im.pixels[:], dtype=np.float32).reshape(h, w, 4)
+        for u, v, rgb in (ROTOR_LEAF, ROTOR_WOOD):
+            x0, x1 = int((u - 0.025) * w), int((u + 0.025) * w)
+            y0, y1 = int((v - 0.018) * h), int((v + 0.018) * h)
+            px[y0:y1, x0:x1, :3] = rgb
+            px[y0:y1, x0:x1, 3] = 1.0
+        im.pixels[:] = px.ravel()
+        im.pack()
+
+
+def add_rotor(obj, rig, at):
+    """帽座（扁圆柱）+ 短杆 + 顶上小圆球 + 两片叶子形桨叶（略微翘起、带一点扭角，像真的桨），
+    全部只跟 rotor 骨头，合进身体同一个网格、同一张贴图（不受光材质只认 1 个材质槽）。"""
+    x0, y0, z0 = at
+    parts = []
+
+    def prim(op, uv, **kw):
+        op(**kw)
+        o = bpy.context.active_object
+        for d in o.data.uv_layers.active.data if o.data.uv_layers else []:
+            d.uv = uv
+        parts.append(o)
+        return o
+
+    wood, leaf = ROTOR_WOOD[:2], ROTOR_LEAF[:2]
+    prim(bpy.ops.mesh.primitive_cylinder_add, wood, vertices=16, radius=0.045, depth=0.03, location=(x0, y0, z0 + 0.012))
+    prim(bpy.ops.mesh.primitive_cylinder_add, wood, vertices=10, radius=0.011, depth=0.1, location=(x0, y0, z0 + 0.075))
+    prim(bpy.ops.mesh.primitive_uv_sphere_add, wood, segments=12, ring_count=8, radius=0.02, location=(x0, y0, z0 + 0.13))
+    for sgn in (1, -1):
+        b = prim(bpy.ops.mesh.primitive_uv_sphere_add, leaf, segments=16, ring_count=8, radius=1.0,
+                 location=(x0 + sgn * 0.15, y0, z0 + 0.125))
+        b.scale = (0.14, 0.045, 0.007)
+        # 叶尖往上翘 6°、绕长轴扭 10°（两片方向相反，转起来像桨不是像风车片）
+        b.rotation_euler = (math.radians(10 * sgn), math.radians(-6 * sgn), 0)
+    for o in parts:
+        if not o.data.uv_layers:
+            o.data.uv_layers.new()
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in parts:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = parts[0]
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+    for o in parts:   # 新建的 uv 层可能是空的：再指一遍
+        uvp = ROTOR_LEAF[:2] if o.dimensions.x > 0.2 else ROTOR_WOOD[:2]
+        for d in o.data.uv_layers.active.data:
+            d.uv = uvp
+        g = o.vertex_groups.new(name="rotor")
+        g.add(list(range(len(o.data.vertices))), 1.0, "REPLACE")
+        o.data.materials.clear()
+        o.data.materials.append(obj.data.materials[0])
+        for poly in o.data.polygons:
+            poly.use_smooth = True
+    paint_rotor_colors()
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in parts:
+        o.select_set(True)
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    uvname = obj.data.uv_layers.active.name
+    for o in parts:
+        o.data.uv_layers.active.name = uvname
+    bpy.ops.object.join()
+    print("头顶螺旋桨：已加上，位置", at)
+    return obj
+
+
+# ---------------- 把明暗烘进贴图（--bake-shading）
+def bake_shading(obj, strength):
+    """Cycles 烘两张图：环境光遮蔽（AO）、物体空间法线。明暗 = AO × (0.55 + 0.45 × 朝上程度)，
+    贴图乘 1 - strength × (1 - 明暗)。烘 1024 再放大到原贴图大小（明暗是低频的，够用）。"""
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.cycles.samples = 48
+    mat = obj.data.materials[0]
+    nt = mat.node_tree
+    src = next((n.image for n in nt.nodes if n.type == "TEX_IMAGE" and n.image), None)
+    if src is None:
+        print("烘明暗：材质里没找到贴图，跳过")
+        return
+    W, H = src.size
+    R = 1024
+    res = {}
+    for kind in ("AO", "NORMAL"):
+        img = bpy.data.images.new("bake_" + kind, R, R, alpha=False, float_buffer=True)
+        node = nt.nodes.new("ShaderNodeTexImage")
+        node.image = img
+        nt.nodes.active = node
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        if kind == "NORMAL":
+            bpy.ops.object.bake(type="NORMAL", normal_space="OBJECT", margin=8)
+        else:
+            sc.world = sc.world or bpy.data.worlds.new("W")
+            bpy.ops.object.bake(type="AO", margin=8)
+        res[kind] = np.array(img.pixels[:], dtype=np.float32).reshape(R, R, 4)
+        nt.nodes.remove(node)
+    ao = res["AO"][..., 0]
+    up = res["NORMAL"][..., 2]          # 物体空间法线 z（0～1 存的是 -1～1）
+    up = np.clip(up * 2 - 1, -1, 1)
+    shade = ao * (0.55 + 0.45 * (up * 0.5 + 0.5))
+    shade = shade / max(1e-3, float(np.percentile(shade, 95)))   # 最亮的地方 ≈ 原色
+    shade = np.clip(shade, 0, 1)
+    # 放大到原贴图大小（双线性）
+    ys = np.linspace(0, R - 1, H)
+    xs = np.linspace(0, R - 1, W)
+    y0 = np.floor(ys).astype(int); y1 = np.minimum(y0 + 1, R - 1); fy = (ys - y0)[:, None]
+    x0 = np.floor(xs).astype(int); x1 = np.minimum(x0 + 1, R - 1); fx = (xs - x0)[None, :]
+    big = (shade[y0][:, x0] * (1 - fx) + shade[y0][:, x1] * fx) * (1 - fy) + \
+          (shade[y1][:, x0] * (1 - fx) + shade[y1][:, x1] * fx) * fy
+    px = np.array(src.pixels[:], dtype=np.float32).reshape(H, W, 4)
+    k = 1 - strength * (1 - big)
+    px[..., :3] *= k[..., None]
+    src.pixels[:] = px.ravel()
+    src.pack()
+    print(f"烘明暗：强度 {strength}，平均变暗 {float((1 - k).mean()):.3f}，最暗 {float(k.min()):.2f}")
 
 
 def rig_girl(obj):
@@ -1074,6 +1225,13 @@ def finish(obj, rig):
     print("动作：", ", ".join(f"{n}({f}帧)" for n, f in made))
     print("导出：", fbx)
     if PREVIEW:
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            # Blender 5.3 自带的 Python 没有 Pillow：预览图要拼图，跳过（不影响导出的模型和姿势表）
+            print("没有 Pillow（PIL），跳过预览图。要预览图：给 Blender 的 Python 装 Pillow，或者用 pip 版 bpy 跑")
+            print("完成：", OUT)
+            return
         cam = setup_render()
         action_sheet(cam, rig, os.path.join(OUT, "preview_actions.png"))
         pose_sheet(cam, rig, os.path.join(OUT, "preview_poses.png"))

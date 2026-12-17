@@ -359,6 +359,8 @@ function M.build(body, cfg)
         end
         pet.eyes = M.findEyes(comp)
         if pet.eyes then note = note .. "；会眨眼" end
+        pet.rotor = M.findRotor(comp)
+        if pet.rotor then note = note .. "；头顶螺旋桨" end
     end
     if staleNote then note = note .. "；" .. staleNote end
     return pet, note
@@ -449,6 +451,7 @@ function M.pose(pet, m)
     end
     local P = pet.poses
     M.blinkStep(pet, m)
+    M.rotorStep(pet, m)
     local done = M.poseStep(pet, P, m)
     if m.flowDebug and P and P.flowOf and P.flowOf["twintail3.L"] then M.flowDebug(pet, P, m, done) end
     local flowing = M.flowStep(pet, P, m, done) > 0 or (P and P.flow and #P.flow > 0 and (m.flowPerFrame or 2) > 0)
@@ -605,6 +608,47 @@ function M.blinkLevel(E, now, m)
         E.next, E.dbl = now + every * (0.5 + math.random()), false
     end
     return 1
+end
+
+-- 头顶小螺旋桨（12-17 站长：yolumo 头顶加一个会转的，带着它飞）。rig_humanoid.py --rotor 加的 rotor 骨头，挂在 head 下面。
+-- 读出静止时它和头在组件空间的朝向，之后每帧：现在头的朝向 × 头静止朝向的逆 × 它静止的朝向 × 绕自己骨头方向转 θ。
+-- 每帧 2 次引擎调用（读头、设它），只有带螺旋桨的宠物才有
+function M.findRotor(comp)
+    local idx = tonumber((U.call(comp, "GetBoneIndex", FName("rotor"))))
+    if not idx or idx < 0 then return nil end
+    local r = U.call(comp, "GetBoneRotationByName", FName("rotor"), 1)
+    local h = U.call(comp, "GetBoneRotationByName", FName("head"), 1)
+    if not r or not h then return nil end
+    return { name = FName("rotor"), head = FName("head"), rest = M.rotToQuat(r), headRest = M.rotToQuat(h), ang = 0, hz = 0 }
+end
+
+-- 转速（纯 Lua）：悬停 RotorHz、快飞到 RotorFastHz（按她自己的速度），打瞌睡慢下来；转速有惯性（tau 秒追上），
+-- 起飞时慢慢转快、停下时慢慢转慢，不会一下转一下停。返回这一帧转到的角度（弧度）
+function M.rotorSpin(R, m)
+    local dt = math.min(0.1, m.dt or 1 / 60)
+    local sp = (m.st and m.st.speed) or 0
+    local k = math.max(0, math.min(1, (sp - 80) / 440))
+    local want = (m.rotorHz or 2.5) + ((m.rotorFastHz or 6) - (m.rotorHz or 2.5)) * k
+    if m.eyesClosed then want = m.rotorDozeHz or 0.8 end
+    if (m.rotor or 1) <= 0 then want = 0 end
+    R.hz = R.hz + (want - R.hz) * math.min(1, dt / (m.rotorTau or 0.6))
+    R.ang = (R.ang + R.hz * 2 * math.pi * dt) % (2 * math.pi)
+    return R.ang
+end
+
+function M.rotorStep(pet, m)
+    local R = pet.rotor
+    if not R then return end
+    local ang = M.rotorSpin(R, m)
+    if R.hz < 0.01 and R.still then return end
+    R.still = R.hz < 0.01
+    local hr = U.call(pet.comp, "GetBoneRotationByName", R.head, 1)
+    local hq = hr and M.rotToQuat(hr) or R.headRest
+    local hd = M.qmul(hq, { X = -R.headRest.X, Y = -R.headRest.Y, Z = -R.headRest.Z, W = R.headRest.W })
+    local s, c = math.sin(ang / 2), math.cos(ang / 2)
+    local ax = m.rotorAxis or "Y"   -- 骨头方向那根轴（和眨眼的 BlinkAxis 一样，导进虚幻后是 Y）
+    local spin = { X = ax == "X" and s or 0, Y = ax == "Y" and s or 0, Z = ax == "Z" and s or 0, W = c }
+    U.ok(pet.comp, "SetBoneRotationByName", R.name, M.quatToRot(M.qmul(hd, M.qmul(R.rest, spin))), 1)
 end
 
 function M.blinkStep(pet, m)

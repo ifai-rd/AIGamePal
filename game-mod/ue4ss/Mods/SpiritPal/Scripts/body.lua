@@ -617,6 +617,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             flyEnter = self.cfg.HumanFlyEnter, flyExit = self.cfg.HumanFlyExit, landStill = self.cfg.HumanLandStill, landLag = self.cfg.HumanLandLag, hairWind = self.cfg.HairWind, hairWindMul = self.cfg.HairWindMul, hairFlapHz = self.cfg.HairFlapHz,
             hairFlapDeg = self.cfg.HairFlapDeg, hairHz = self.cfg.HairSpringHz, hairDamp = self.cfg.HairSpringDamp, skirtWind = self.cfg.SkirtWind, skirtWindDeg = self.cfg.SkirtWindDeg,
             skirtFlapDeg = self.cfg.SkirtFlapDeg, skirtWindMax = self.cfg.SkirtWindMaxDeg, blink = self.cfg.HumanBlink, blinkEvery = self.cfg.BlinkEvery, blinkTime = self.cfg.BlinkTime, blinkAxis = self.cfg.BlinkAxis, blinkTalkMul = self.cfg.BlinkTalkMul, glanceHead = st and st.glanceHead, blinkClosed = self.cfg.BlinkClosed,
+            rotor = self.cfg.Rotor, rotorHz = self.cfg.RotorHz, rotorFastHz = self.cfg.RotorFastHz, rotorDozeHz = self.cfg.RotorDozeHz, rotorTau = self.cfg.RotorTau, rotorAxis = self.cfg.RotorAxis,
             eyesClosed = (actKey == "doze") or (self.cfg.PoseForce == "doze"), flowPerFrame = self.cfg.HumanFlowPerFrame, flowAmp = self.cfg.HumanFlowAmp, bobHz = cfgM.HumanLayer and cfgM.HDBobHz or nil, talkPose = (self.cfg.HumanTalkPose or 0) > 0, actPoses = (self.cfg.HumanActPoses or 0) > 0, flowDebug = (self.cfg.HumanFlowDebug or 0) > 0,
         })
     end
