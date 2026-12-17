@@ -74,7 +74,7 @@ def is_ack(text, b):
 
 
 def test_slow_answer_gets_ack_first():
-    b, llm, spoken = make("【开心】你今天状态不错嘛。", 2.5)
+    b, llm, spoken = make("【开心】你今天状态不错嘛。", 4.0)   # 比“想一想”的应声（ACK_DELAY think 2.5 秒）明显慢；原来正好 2.5 秒，两边抢跑，CI 上时过时不过
     b.user_said("你觉得我今天打得怎么样")
     settle(b)
     assert len(spoken) == 2 and is_ack(spoken[0], b) and spoken[0] in b.ack_lines()["think"], spoken
