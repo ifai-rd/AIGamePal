@@ -1,6 +1,7 @@
 __pycache__/
 .venv/
 companion/spiritpal.log
+companion/spiritpal.lock
 companion/memory_*.json
 companion/config.local.toml
 game-mod/ue4ss/Mods/SpiritPal/runtime/*
