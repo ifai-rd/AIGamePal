@@ -28,7 +28,7 @@ from .persona_kit import (CALL_PRESETS, GREETING_MODES, SELF_PRESETS, STARTERS, 
                           default_greeting, fill)
 from .config import APP_DIR
 from .tts import kokoro_voices
-from .settings_store import GAME_DEFAULTS, PERSONA_DIR, SettingsStore
+from .settings_store import GAME_DEFAULTS, PERSONA_DIR, SettingsStore, pet_height_cm, pet_scale_for_height
 from . import skins as skinlib
 from .llm import REMOTE_PRESETS, is_remote
 
@@ -1038,7 +1038,7 @@ class SettingsWindow(QWidget):
         kc.lay.addWidget(self.palette_box)
 
         self.s_scale = LabeledSlider(0.5, 2.0, 1.0, 0.05, "{:.2f}×")
-        self.s_scale.changed.connect(lambda v: (self.preview.set(scale=v), self._game_set("Scale", round(v, 2))))
+        self.s_scale.changed.connect(lambda v: (self.preview.set(scale=v), self._game_set("Scale", round(v, 2)), self._pet_height_show()))
         kc.lay.addWidget(row("大小", self.s_scale, "1.00 = 默认，大约巴掌大"))
         self.s_wing = LabeledSlider(0.4, 1.6, 1.0, 0.05, "{:.2f}×")
         self.s_wing.changed.connect(lambda v: (self.preview.set(wing_amp=v), self._game_set("WingAmplitude", round(v, 2))))
@@ -1056,6 +1056,13 @@ class SettingsWindow(QWidget):
         self.s_pet_sat = LabeledSlider(0.5, 1.0, 0.7, 0.1, "{:.1f}")
         self.s_pet_sat.changed.connect(lambda v: self._game_set("PetSaturation", round(v, 2)))
         kc.lay.addWidget(row("模型饱和度", self.s_pet_sat, "0.7 = 默认的淡莫兰迪色；往右更鲜艳，往左更灰。按档切换"))
+        # 12-17 站长：金发女王这类人形模型要能调大小，最大 1.2 米。身高 ≈ 43 厘米 × 大小(Scale) × PetScale，
+        # 这里按厘米显示，改的是 PetScale。改它游戏里要重建模型，所以拖动时不发，松手才发
+        self.s_pet_height = LabeledSlider(30, 120, 37, 1, "{:.0f} 厘米")
+        self.s_pet_height.changed.connect(self._pet_height_changed)
+        self.s_pet_height.s.sliderReleased.connect(self._pet_height_commit)
+        kc.lay.addWidget(row("模型身高", self.s_pet_height,
+                             "金发女王这类人形模型宠物的身高，最大 1.2 米。变大后会自动离远一点、放低一点，跑步时让到侧后方。松手后游戏里约 2 秒生效"))
         pg.add(kc)
 
         # ---- ④ 性格
@@ -2028,6 +2035,7 @@ class SettingsWindow(QWidget):
         self.s_pet_bright.set_value(g["PetBrightness"])
         self.s_pet_contrast.set_value(g["PetContrast"])
         self.s_pet_sat.set_value(g["PetSaturation"])
+        self.s_pet_height.set_value(pet_height_cm(g.get("PetScale", 1.0), g["Scale"]))
         self.preview.set(scale=g["Scale"], wing_amp=g["WingAmplitude"], light=g["LightIntensity"])
         self.seg_mode.set_value(g["Mode"])
         self.s_side.set_value(g["SideOffset"])
@@ -2176,6 +2184,25 @@ class SettingsWindow(QWidget):
             st.set(f"hotkeys.{k}", f.text().strip())
 
     # ---------------------------------------------------------- 游戏实时设置
+    def _pet_height_show(self):
+        # “大小”改了，模型身高跟着变：只更新显示，不回写 PetScale
+        sl = getattr(self, "s_pet_height", None)
+        if sl is None:
+            return
+        sl.s.blockSignals(True)
+        sl.set_value(pet_height_cm(self.game.get("PetScale", 1.0), self.game.get("Scale", 1.0)))
+        sl.s.blockSignals(False)
+
+    def _pet_height_changed(self, cm):
+        if self.s_pet_height.s.isSliderDown():
+            return   # 拖动中不发，松手再发（每改一次游戏里都要重建模型）
+        self._pet_height_commit()
+
+    def _pet_height_commit(self):
+        cm = self.s_pet_height.value()
+        scale = float(self.game.get("Scale", GAME_DEFAULTS["Scale"]) or 1.0)
+        self._game_set("PetScale", round(pet_scale_for_height(cm, scale), 3))
+
     def _game_set(self, key, value):
         if getattr(self, "_loading", False):
             return

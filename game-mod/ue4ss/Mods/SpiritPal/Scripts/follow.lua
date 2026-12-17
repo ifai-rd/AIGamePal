@@ -182,11 +182,18 @@ function Follow:anchor(input)
     local fx, fy = cos(yaw), sin(yaw)          -- 镜头前方（水平）
     local rx, ry = -sin(yaw), cos(yaw)         -- 镜头右方
     local side, back, up = c.SideOffset, c.BackOffset, c.HeightOffset
+    -- 人形宠物变大（12-17 站长：大小可调，最大 1.2 米）：比默认身高高出 grow 厘米，就按比例离远一点、放低一点，
+    -- 跑起来时不往里收、往侧后方让（人一大，飞在前面路中间就挡路）。默认大小 grow = 0，什么都不变
+    local grow = self.petGrow or 0
+    side = side + grow * (c.SizeSideK or 0.75)
+    up = up - grow * (c.SizeUpK or 0.5)
+    local gk = min(1, grow / 83)
     -- 跑起来时往里收一点（12-16 实机：离远了以后，冲刺时她常在画面外）
     do
         local pv = input.playerVel or { X = 0, Y = 0 }
         local run = math.min(1, math.max(0, (len3(pv.X or 0, pv.Y or 0, 0) - 250) / 400))
-        side = side * (1 - (1 - (c.RunSideScale or 0.65)) * run)
+        side = side * (1 - (1 - (c.RunSideScale or 0.65)) * run * (1 - gk))
+        back = back + grow * (c.SizeRunBackK or 0.6) * run
     end
     if self.mode == "shoulder_left" then side = -side
     elseif self.mode == "above" then side, back, up = 0, c.BackOffset * 0.3, c.HeightOffset + 70 end
@@ -226,7 +233,7 @@ function Follow:anchor(input)
     -- 领先最多 LeadMax 厘米（12-16 实机：冲刺时她跑到前方远处，画面里只剩一个小点）
     local lx, ly = v.X * c.LeadSeconds, v.Y * c.LeadSeconds
     local ll = len3(lx, ly, 0)
-    local lm = c.LeadMax or 60
+    local lm = (c.LeadMax or 60) * (1 - 0.8 * gk)   -- 大个子几乎不往前领先
     if ll > lm then lx, ly = lx * lm / ll, ly * lm / ll end
     ax = ax + lx
     ay = ay + ly
@@ -427,6 +434,8 @@ function Follow:step(dt, input)
     local wantClear = input.clear or 1
     self.clear = self.clear or 1
     self.clear = self.clear + (wantClear - self.clear) * min(1, dt * (wantClear < self.clear and 6 or 1.2))
+    -- 人形宠物的身高（main 传进来，43 厘米 × Scale × PetScale）比默认的 37 厘米高出多少
+    self.petGrow = input.petH and max(0, input.petH - (c.SizeBaseH or 37)) or 0
     local target = self:anchor(input)
     self.wantTarget = target
     if self.clear < 0.999 and self.perchBlend < 0.5 and self.walkBlend < 0.5 then
@@ -518,6 +527,7 @@ function Follow:step(dt, input)
     -- 并去掉往里的速度。纯计算，不多调引擎。落肩、落地走路时不管（那时本来就贴着）
     local pl0 = input.player
     local bc = c.BodyClearance or 0
+    if bc > 0 then bc = bc + (self.petGrow or 0) * (c.SizeClearK or 0.55) end   -- 她变大了身子也宽
     if bc > 0 and pl0 and self.perchBlend < 0.5 and self.walkBlend < 0.5 then
         local dz = p.Z - pl0.Z
         if dz > -(c.BodyBelow or 100) and dz < (c.BodyAbove or 95) then

@@ -146,7 +146,13 @@ return {
     PetAsset = "",              -- 例："BigFatFish" 或 "/Game/AIGamePal/BigFatFish/SK_BigFatFish.SK_BigFatFish"
     PetAnims = {},              -- 例：{ idle = "/Game/AIGamePal/BigFatFish/A_Idle.A_Idle", walk = "...", fly = "...", wave = "..." }
                                 -- 能用的名字：idle walk fly flyfast hover perch talk，小动作 stretch look spin hop wag wave scratch doze
-    PetScale = 1.0,
+    PetScale = 1.0,             -- 模型宠物的放大倍数。金发女王身高 ≈ 43 厘米 × Scale × PetScale（设置页“模型身高”就是改它，最大 1.2 米）
+    SizeBaseH = 37,             -- 人形宠物的默认身高（厘米）；比它高出的部分按下面几个系数自动拉远、放低（12-17 站长：大小可调）
+    SizeSideK = 0.75,           -- 每高 1 厘米，横向多离开几厘米（1.2 米时约 170）
+    SizeUpK = 0.5,              -- 每高 1 厘米，中心放低几厘米（1.2 米时 HeightOffset 约 20）
+    SizeFootK = 0.5,            -- 每高 1 厘米，脚往下多放几厘米（1.2 米时约 60）
+    SizeRunBackK = 0.6,         -- 跑起来时每高 1 厘米往侧后方多让几厘米（大个子不挡路）
+    SizeClearK = 0.55,          -- 每高 1 厘米，和角色身体多保持几厘米（她身子也宽了）
     PetYaw = 0,                 -- 模型正面和游戏前方差几度（12-14 实机：tools/ue_pet 做的模型 0 就是正对前方）；settings.txt 里也能改
     PetFootOffset = 20,         -- 模型原点在脚底：从精灵中心往下挪多少厘米（大约是模型高度的一半）
     PetCastShadow = true,

@@ -88,6 +88,7 @@ GAME_DEFAULTS = {
     "HeightOffset": 60,
     "WingAmplitude": 1.0,
     "LightIntensity": 900,
+    "PetScale": 1.0,            # 模型宠物放大倍数；设置页按“模型身高”（厘米）显示，见 pet_height_cm
     "PetBrightness": 1.0,       # 虚幻模型宠物（金发女王）的明暗，游戏里乘到材质亮度上
     "PetContrast": 1.0,         # 模型对比度（不受光材质 Tex_Color_Pow 的倍数）
     "PetSaturation": 0.7,       # 模型饱和度（按档换贴图；0.7 = 站长 12-17 定的 C 档莫兰迪）
@@ -231,3 +232,17 @@ class SettingsStore:
         lines += [f"{k}\t{_game_val(v)}" for k, v in out.items()]
         _atomic_write(rd / "settings.txt", "\n".join(lines) + "\n")
         return rd / "settings.txt"
+
+
+# 金发女王这类人形模型按 43 厘米导出，游戏里身高 ≈ 43 × Scale × PetScale（12-17 实机量过：Scale 0.85、PetScale 1 约 37 厘米）
+PET_MODEL_CM = 43.0
+PET_HEIGHT_MIN, PET_HEIGHT_MAX = 30.0, 120.0   # 12-17 站长：最大 1.2 米
+
+
+def pet_height_cm(pet_scale, scale) -> float:
+    return PET_MODEL_CM * float(scale or 1.0) * float(pet_scale or 1.0)
+
+
+def pet_scale_for_height(cm, scale) -> float:
+    cm = max(PET_HEIGHT_MIN, min(PET_HEIGHT_MAX, float(cm)))
+    return cm / (PET_MODEL_CM * max(0.05, float(scale or 1.0)))

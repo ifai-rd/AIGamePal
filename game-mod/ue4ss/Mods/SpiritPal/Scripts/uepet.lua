@@ -299,6 +299,9 @@ function M.build(body, cfg)
     if mode == "anim" then U.ok(comp, "SetAnimationMode", 1) end   -- 1 = 直接放动作资源（不用动画蓝图）
     local s = cfg.PetScale or 1
     local foot = cfg.PetFootOffset or 20
+    -- 变大以后脚要往下放（12-17 实机：1.2 米时 PetFootOffset 60 合适）：比默认 37 厘米每高 1 厘米多放 0.5 厘米。
+    -- 只对人形宠物（姿势表）生效，别的模型照旧
+    if cfg.PetAnimMode == "bones" then foot = foot + math.max(0, 43 * (cfg.Scale or 1) * s - (cfg.SizeBaseH or 37)) * (cfg.SizeFootK or 0.5) end
     local hy = math.rad(cfg.PetYaw or 0) / 2
     U.ok(comp, "K2_SetRelativeTransform", {
         Translation = { X = 0, Y = 0, Z = -foot },
