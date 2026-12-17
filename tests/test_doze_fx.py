@@ -79,6 +79,21 @@ def test_doze_waits_for_long_calm():
     assert abs(L.eval("A:progress()") - 0.5) < 1e-6, "打瞌睡用 DozeDur 7 秒"
 
 
+def test_act_cfg_reads_live_and_other_keys():
+    L = new_lua()
+    L.execute(r'''
+    IA = require("idleacts")
+    BASE = setmetatable({ HDActMin = 9 }, { __index = { HDActMax = 20 } })
+    LIVE = { DozeAfter = 40, DozeDur = 7 }
+    C = IA.actCfg(BASE, { "look", "doze" }, LIVE, true)
+    ''')
+    assert L.eval("C.HDActMin") == 9 and L.eval("C.HDActMax") == 20, "别的键照常读（原来会无限递归）"
+    assert L.eval("C.Nothing") is None
+    L.execute("LIVE.DozeAfter = 5")
+    assert L.eval("C.DozeAfter") == 5, "改了马上生效"
+    assert L.eval("IA.actCfg(BASE, {}, LIVE, false).DozeAfter") is None
+
+
 def test_poseforce_empty_clears(tmp_path=None):
     import tempfile
     from lupa import LuaRuntime
@@ -103,5 +118,6 @@ if __name__ == "__main__":
     test_bubble_breathes_and_pops_and_z_pop_in_order()
     test_hidden_until_doze_and_no_calls_otherwise()
     test_doze_waits_for_long_calm()
+    test_act_cfg_reads_live_and_other_keys()
     test_poseforce_empty_clears()
     print("ok")

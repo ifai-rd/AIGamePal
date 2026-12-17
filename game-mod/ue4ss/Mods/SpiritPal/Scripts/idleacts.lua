@@ -112,6 +112,15 @@ function M:available()
     return out
 end
 
+-- 小动作配置：HDActs 用 list，DozeAfter、DozeDur 每次现读 live（有打瞌睡道具才用），其他键照 base
+-- （12-17 实机：原来闭包里引用了被改掉的自己，查别的键无限递归，游戏一启动就崩）
+function M.actCfg(base, list, live, hasDoze)
+    return setmetatable({ HDActs = list }, { __index = function(_, k)
+        if k == "DozeAfter" or k == "DozeDur" then return hasDoze and live[k] or nil end
+        return base[k]
+    end })
+end
+
 -- 某个动作要做多久（打瞌睡可以用 DozeDur 改长）
 function M:dur(key)
     if key == "doze" and self.cfg.DozeDur then return self.cfg.DozeDur end
