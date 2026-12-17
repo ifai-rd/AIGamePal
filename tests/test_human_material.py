@@ -30,8 +30,35 @@ def test_no_pose_table_logs_reason():
     assert "姿势表 pose_fish：没有" in logs and "→ 用 nil" in logs, logs
 
 
+def test_unlit_texture_from_other_pak_and_brightness():
+    """12-17 站长：不受光版又黄又亮。贴图可以从莫兰迪色的包拿（PetUnlitTexture），设置页亮度乘到 Tex_Color_Pow 上。"""
+    L = new_lua()
+    L.execute(FAKE)
+    res = L.execute(r'''
+package.loaded["pose_fish"] = { poses = {}, bones = {} }
+ASSETS["/PBZVFXPack/VFX/A_Materials/Template/Original/M_FX_ClipMaster_001.M_FX_ClipMaster_001"] = { name = "clip", IsValid = function() return true end }
+ASSETS["/Game/P/T_Fish.T_Fish"] = { name = "T_Fish", IsValid = function() return true end }
+ASSETS["/Game/AIGamePal/FishM/T_FishM.T_FishM"] = { name = "T_FishM", IsValid = function() return true end }
+local SET = {}
+COMP.GetNumMaterials = function() return 1 end
+COMP.CreateDynamicMaterialInstance = function()
+  return { IsValid = function() return true end,
+    SetTextureParameterValue = function(self, p, t) SET.tex = t.name end,
+    SetScalarParameterValue = function(self, p, v) SET[p] = v end,
+    SetVectorParameterValue = function() end }
+end
+require("uepet").build(FAKEBODY, { PetAsset = "/Game/P/SK_Fish.SK_Fish", PetAnimMode = "anim", HumanMaterial = "unlit",
+  PetUnlitTexture = "FishM", PetUnlitBrightness = 0.8, PetBrightness = 0.5 })
+return SET.tex, SET.Tex_Color_Pow
+''')
+    tex, pw = res
+    assert tex == "T_FishM", tex
+    assert abs(pw - (1 + (1 - 0.4) * 1.5)) < 1e-6, pw
+
+
 if __name__ == "__main__":
     test_humanoid_defaults_to_human_material()
     test_petmaterial_overrides()
     test_no_pose_table_logs_reason()
+    test_unlit_texture_from_other_pak_and_brightness()
     print("OK")

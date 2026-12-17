@@ -203,7 +203,16 @@ function M.build(body, cfg)
             "/PBZVFXPack/VFX/A_Materials/Template/Original/M_FX_ClipMaster_001.M_FX_ClipMaster_001")
         local dir = path:match("^(.*)/[^/]*$") or ""
         local pname = path:match("/SK_([%w_]+)%.") or path:match("/SK_([%w_]+)$") or ""
-        local tex = U.load(dir .. "/T_" .. pname .. ".T_" .. pname)
+        -- 12-17 站长：不受光版又黄又亮，要莫兰迪那种颜色。贴图可以从另一个包拿（PetUnlitTexture 写包名，比如 AureliaR52M），
+        -- 那个包用 rig_humanoid.py --tex-vivid 0 --tex-morandi 打；写实版还用模型自己包里的贴图
+        local ut = cfg.PetUnlitTexture
+        if type(ut) == "string" and ut ~= "" and ut ~= "auto" then
+            if not ut:find("/", 1, true) then ut = ("/Game/AIGamePal/%s/T_%s.T_%s"):format(ut, ut, ut) end
+        else
+            ut = nil
+        end
+        local tex = (ut and U.load(ut)) or U.load(dir .. "/T_" .. pname .. ".T_" .. pname)
+        if ut and tex then pname = ut:match("/T_([%w_]+)%.") or pname end
         if not parent then
             matNote = "不受光材质加载不了（PetUnlitParent）"
         elseif not tex then
@@ -223,7 +232,8 @@ function M.build(body, cfg)
                     end
                     -- 亮度（12-17 站长：不受光版有点太亮，和游戏光照不搭）。实机第四十六轮：Main_Color_0 的 RGB 调不暗，
                     -- A 通道是遮罩（必须 1）；唯一有效的是 Tex_Color_Pow（贴图颜色的幂，越大中间调越暗）。亮度 0.8 ≈ Pow 1.3
-                    local br = tonumber(cfg.PetUnlitBrightness) or 0.7
+                    -- 设置页的“模型亮度”（PetBrightness，默认 1）乘上去
+                    local br = (tonumber(cfg.PetUnlitBrightness) or 0.7) * (tonumber(cfg.PetBrightness) or 1)
                     U.ok(mid, "SetScalarParameterValue", FName("Tex_Color_Pow"), 1 + (1 - br) * 1.5)
                     for item in (cfg.PetUnlitVectors or ""):gmatch("[^;]+") do
                         local k, a, b, c_, d = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,?%s*([-%d%.]*)%s*$")

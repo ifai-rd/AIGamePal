@@ -1046,6 +1046,10 @@ class SettingsWindow(QWidget):
         self.s_light = LabeledSlider(0, 3000, 900, 50)
         self.s_light.changed.connect(lambda v: (self.preview.set(light=v), self._game_set("LightIntensity", int(v))))
         kc.lay.addWidget(row("灯光亮度", self.s_light, "0 = 不发光。打 Boss 嫌晃眼就调暗"))
+        # 12-17 站长：金发女王这类虚幻模型宠物看着有点亮，要能自己调
+        self.s_pet_bright = LabeledSlider(0.4, 1.2, 1.0, 0.05, "{:.2f}")
+        self.s_pet_bright.changed.connect(lambda v: self._game_set("PetBrightness", round(v, 2)))
+        kc.lay.addWidget(row("模型亮度", self.s_pet_bright, "金发女王这类模型宠物的明暗。1.00 = 默认，觉得太亮就往左拉，游戏里马上生效"))
         pg.add(kc)
 
         # ---- ④ 性格
@@ -2015,6 +2019,7 @@ class SettingsWindow(QWidget):
         self.s_scale.set_value(g["Scale"])
         self.s_wing.set_value(g["WingAmplitude"])
         self.s_light.set_value(g["LightIntensity"])
+        self.s_pet_bright.set_value(g["PetBrightness"])
         self.preview.set(scale=g["Scale"], wing_amp=g["WingAmplitude"], light=g["LightIntensity"])
         self.seg_mode.set_value(g["Mode"])
         self.s_side.set_value(g["SideOffset"])

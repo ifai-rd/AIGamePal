@@ -88,6 +88,7 @@ GAME_DEFAULTS = {
     "HeightOffset": 60,
     "WingAmplitude": 1.0,
     "LightIntensity": 900,
+    "PetBrightness": 1.0,       # 虚幻模型宠物（金发女王）的明暗，游戏里乘到材质亮度上
     "CombatMode": "hide",       # 战斗时飞走（站长：进战斗一定要飞走）。老键 CombatBehavior=dodge 不再认，免得旧设置把她留在画面里
     "BossBehavior": "hide",
     "IdleStyle": "float",
