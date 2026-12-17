@@ -96,6 +96,15 @@ function U.load(path)
         local ok, r = pcall(LoadAsset, path)
         if ok and U.valid(r) then cache[path] = r; return r end
     end
+    -- UE4SS 的 LoadAsset 在影之刃零里读不到 ~mods 包里的新资源（12-14 实机），
+    -- 改走软引用 + KismetSystemLibrary.LoadAsset_Blocking 就能读到
+    local ksl = U.find("/Script/Engine.Default__KismetSystemLibrary")
+    if ksl then
+        local ok, r = pcall(function()
+            return ksl:LoadAsset_Blocking(ksl:Conv_SoftObjPathToSoftObjRef(ksl:MakeSoftObjectPath(path)))
+        end)
+        if ok and U.valid(r) then cache[path] = r; return r end
+    end
     return nil
 end
 

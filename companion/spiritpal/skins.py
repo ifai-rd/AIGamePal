@@ -1,7 +1,9 @@
 """形象（皮肤）：读写 .skin 文件、渲染预览图、把网上下载的 3D 模型转换成游戏里能用的“体素”形象。
 
 为什么要转换：游戏 mod 没法在运行时直接读 .glb/.fbx（虚幻引擎只认打包好的资源，要装几十 GB 的 UE 编辑器才能做）。
-所以这里把模型变成几百个彩色小方块（像素风），用引擎自带的方块拼出来，任何玩家都能用，游戏更新也不容易坏。
+所以导入时存两份：
+  1. 高清版（export_hd）：原模型的三角形 + 贴图存成 .spm 和 .png，游戏里用“程序生成网格”直接画出来，清楚。
+  2. 小方块版（voxelize）：几百个彩色小方块（像素风），高清版画不出来时游戏自动退回用它。
 
 支持：.glb / .gltf / .vrm（VRoid 模型）/ .obj / .stl / .ply。FBX 请先用免费的 Blender 导出成 .glb。
 """
@@ -19,6 +21,10 @@ FLAGS = {"wingL", "wingR", "upper", "lamp", "squash", "hinge"}
 MAX_VOXELS = 1500          # 和 skin.lua 保持一致
 DEFAULT_VOXEL_BUDGET = 1100
 IMPORT_FORMATS = (".glb", ".gltf", ".vrm", ".obj", ".stl", ".ply")
+HD_NAME = re.compile(r"[A-Za-z0-9_\-\u4e00-\u9fff]{1,60}\.spm")
+HD_MAX_TRIS = 60000        # 高清模型最多多少个三角形（游戏里会再画一遍反面，实际 ×2）
+HD_MAX_SECTIONS = 16       # 最多几块（拆块动时每个部件一块）
+HD_TEX_MAX = 1024        # 贴图最大边长（2048 太吃显存，12-12 实机显存吃到 11.5/12GB）
 
 BUILTIN = {
     "ayin": "阿萤",
@@ -26,6 +32,7 @@ BUILTIN = {
     "lantern": "灯笼妖",
     "sword": "小剑灵",
     "sparrow": "团雀",
+    "cat": "小橘",
 }
 
 
@@ -48,6 +55,7 @@ class Skin:
     parts: list = field(default_factory=list)
     voxel_size: float = 0.0
     voxels: dict = field(default_factory=dict)     # key -> np.ndarray (N, 3) int
+    hd: str = ""                                   # 高清模型文件名（同目录下的 .spm），游戏里优先用它，读不了再用体素
 
     @property
     def voxel_count(self) -> int:
@@ -73,6 +81,8 @@ def parse(text: str) -> Skin:
                                     [f for f in w[13:] if f in FLAGS]))
             elif k == "voxel":
                 s.voxel_size = float(w[1])
+            elif k == "hd" and len(w) >= 2 and HD_NAME.fullmatch(w[1]):
+                s.hd = w[1]
             elif k == "v" and len(w) >= 5:
                 nums = [int(float(x)) for x in w[2:]]
                 arr = np.array(nums[: len(nums) // 3 * 3], dtype=int).reshape(-1, 3)
@@ -96,6 +106,8 @@ def dumps(s: Skin, comment: str = "") -> str:
     for p in s.parts:
         f = lambda t: " ".join(f"{x:g}" for x in t)
         out.append(" ".join(["part", p.name, p.mesh, p.color, f(p.loc), "", f(p.rot), "", f(p.scale)] + p.flags).rstrip())
+    if s.hd:
+        out.append(f"hd {s.hd}")
     if s.voxels:
         out.append(f"voxel {s.voxel_size:g}")
         for k, arr in s.voxels.items():
@@ -109,6 +121,20 @@ def safe_id(name: str) -> str:
     """文件名：只留字母数字、下划线、横线和中文。"""
     t = re.sub(r"[^\w\-一-鿿]", "_", name.strip())[:40].strip("_")
     return t or "model"
+
+
+def file_id(name: str) -> str:
+    """导入形象用的文件名：只用英文字母、数字、下划线。
+    游戏里的 Lua 在 Windows 上按本地编码开文件，中文文件名可能打不开（.skin、.spm、贴图都是），
+    所以名字不是纯英文时改用“时间_短哈希”，中文名字照样写在 .skin 的 name 行里显示。"""
+    import hashlib
+    import time
+
+    t = safe_id(name)
+    if re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", t):
+        return t
+    h = hashlib.sha1(name.encode("utf-8")).hexdigest()[:8]
+    return time.strftime("%Y%m%d%H%M%S") + "_" + h
 
 
 # ---------------------------------------------------------------- 找形象文件
@@ -322,12 +348,16 @@ def _load_mesh(path: Path):
             nodes = scene.graph.geometry_nodes.get(name, [])
             for node in nodes or [None]:
                 g = geom.copy()
+                g.metadata["spm_name"] = str(node or name)
                 if node is not None:
                     tf, _ = scene.graph[node]
                     g.apply_transform(tf)
+                    g.metadata["spm_origin"] = np.asarray(tf, dtype=np.float64)[:3, 3].copy()   # Blender 里物体的原点
                 meshes.append(g)
         except Exception:  # noqa: BLE001
-            meshes.append(geom.copy())
+            g = geom.copy()
+            g.metadata["spm_name"] = str(name)
+            meshes.append(g)
     if not meshes:
         raise ImportErrorCN("模型里没有找到网格（可能是空文件或只有骨骼/动画）")
     return meshes
@@ -463,3 +493,272 @@ def voxelize(path: Path, height_cm: float = 42.0, budget: int = DEFAULT_VOXEL_BU
             s.colors[key] = tuple(float(x) for x in c)
             s.voxels[key] = sel
     return s
+
+
+# ---------------------------------------------------------------------------
+# 高清模型：不转小方块，直接把三角形和贴图交给游戏（游戏里用“程序生成网格”画出来）
+#
+# .spm 文件（小端二进制，skin.lua 旁边的 hdmesh.lua 负责读）：
+#   "SPM2"  u32 段数
+#   每段：u32 顶点数  u32 三角形数  u16 贴图文件名长度 + 文件名(utf-8)
+#         u8 角色名长度 + 角色名(ascii，空＝跟着身子整体动；head / arm_l / wing_r / skirt …)  3 个 f32 关节位置
+#         顶点数 × (位置 xyz（相对关节）、法线 xyz、uv)  共 8 个 f32
+#         三角形数 × 3 个 u32 顶点下标
+#   （旧的 "SPM1" 没有角色和关节那一行，游戏里照样能读）
+# 坐标已经是游戏里的：单位 cm，x 朝前、y 朝右、z 朝上，原点在模型中心。uv 原点在贴图左上角。
+
+def _section_texture(m):
+    """返回 (PIL 图片, uv 数组或 None)。有贴图就用贴图；没有就用材质颜色做一张纯色小图。"""
+    from PIL import Image
+
+    vis = getattr(m, "visual", None)
+    uv = getattr(vis, "uv", None) if vis is not None else None
+    mat = getattr(vis, "material", None) if vis is not None else None
+    img = None
+    if uv is not None and len(uv) == len(m.vertices) and mat is not None:
+        img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None)
+    if img is not None:
+        img = img.convert("RGB")
+        if max(img.size) > HD_TEX_MAX:
+            k = HD_TEX_MAX / max(img.size)
+            img = img.resize((max(1, int(img.size[0] * k)), max(1, int(img.size[1] * k))), Image.LANCZOS)
+        return img, np.asarray(uv, dtype=np.float64)
+    col = np.clip(_vertex_colors(m).mean(0), 0, 1)
+    return Image.new("RGB", (4, 4), tuple(int(c * 255) for c in col)), None
+
+
+# 拆块动：模型在 Blender 里拆成几块、按下面的名字命名，导入后每块单独摆动（站长 12-12 选的方案）。
+# 名字里含这些词就认成对应部件（不分大小写）；左右看名字里的 L/R、左/右，没写就看它在身体哪一边。
+PART_WORDS = [
+    ("wing", ("wing", "翅", "翼")),
+    ("arm", ("arm", "hand", "手", "臂")),
+    ("leg", ("leg", "foot", "腿", "脚")),
+    ("hair", ("hair", "头发", "辫", "发")),
+    ("head", ("head", "头", "脑袋")),
+    ("skirt", ("skirt", "dress", "裙")),
+    ("tail", ("tail", "尾")),
+    ("ear", ("ear", "耳")),
+]
+SIDED = {"wing", "arm", "leg", "ear"}
+
+
+def part_role(name: str, center_y: float = 0.0) -> str:
+    """部件名 → 角色：head / arm_l / arm_r / wing_l / skirt / tail …；认不出返回 ""（跟着身子整体动）。"""
+    n = (name or "").lower()
+    if any(w in n for w in ("body", "torso", "身")) and not any(w in n for w in ("arm", "手", "wing", "翅")):
+        return ""
+    for role, words in PART_WORDS:
+        if any(w in n for w in words):
+            if role not in SIDED:
+                return role
+            if re.search(r"(^|[^a-z])(l|left)([^a-z]|$)", n.replace(".", " ").replace("_", " ")) or "左" in n:
+                return role + "_l"
+            if re.search(r"(^|[^a-z])(r|right)([^a-z]|$)", n.replace(".", " ").replace("_", " ")) or "右" in n:
+                return role + "_r"
+            return role + ("_l" if center_y < 0 else "_r")   # 游戏里 -Y 是左边
+    return ""
+
+
+# 烘明暗：游戏里只能用不受光照的材质（12-12 实机：受光照的游戏母材质不吃我们的贴图，整只纯白），
+# 直接贴原图会像在发光。导入时按每个面的朝向算一点假光照（上面亮、下面暗）和整体压暗，画进贴图里，游戏里不多调任何接口。
+BAKE_LIGHT = np.array([0.35, 0.25, 1.0]) / np.linalg.norm([0.35, 0.25, 1.0])   # 光从上方偏前偏右来
+BAKE_MAX = 0.8          # 最亮的地方是原色的几成（整体压暗，抵消“发光感”）
+BAKE_AMBIENT = 0.55     # 背光面还剩几成亮（12-14 试过 0.45：实机裙子成了黑色、和暗台阶混在一起）
+# 调色贴近游戏：12-14 实机截图量过，场景和主角的饱和度约 0.12～0.15，原贴图约 0.43，一眼看去就像贴上去的；
+# 场景整体偏暖灰（蓝通道低约 6%）。烘明暗时顺手把饱和度压下来、往场景的色调靠
+BAKE_SAT = 0.65         # 饱和度留几成（12-14 实机：0.55 时头发变灰蓝、轮廓不清）
+BAKE_TINT = (1.0, 0.99, 0.93)   # 往场景的暖灰色调靠一点
+
+
+def grade_for_game(arr):
+    """arr：H×W×3 的 float 数组（0～255）。按亮度降饱和、乘场景色调。"""
+    luma = arr @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
+    out = luma[:, :, None] + (arr - luma[:, :, None]) * BAKE_SAT
+    return out * np.array(BAKE_TINT, dtype=np.float32)
+
+
+def bake_shading(img, tris_list, zmin: float, zmax: float):
+    """img：PIL 图；tris_list：[(顶点 V, 法线 N, 贴图坐标 UV（v 朝下）, 三角形 F)]。返回烘好明暗的新图。"""
+    from PIL import Image
+
+    W, H = img.size
+    fac = np.zeros((H, W), dtype=np.float32)
+    hit = np.zeros((H, W), dtype=bool)
+    hz = max(zmax - zmin, 1e-6)
+    for V, N, UV, F in tris_list:
+        n = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+        lam = np.clip(n @ BAKE_LIGHT, 0, 1)
+        h = (V[:, 2] - zmin) / hz
+        shade = BAKE_MAX * (BAKE_AMBIENT + (1 - BAKE_AMBIENT) * lam) * (0.85 + 0.15 * h)   # 每个顶点的亮度
+        P = np.stack([UV[:, 0] * W - 0.5, UV[:, 1] * H - 0.5], 1)                          # 像素坐标
+        for a, b, c in F:
+            pa, pb, pc = P[a], P[b], P[c]
+            x0, x1 = int(max(0, np.floor(min(pa[0], pb[0], pc[0])))), int(min(W - 1, np.ceil(max(pa[0], pb[0], pc[0]))))
+            y0, y1 = int(max(0, np.floor(min(pa[1], pb[1], pc[1])))), int(min(H - 1, np.ceil(max(pa[1], pb[1], pc[1]))))
+            if x1 < x0 or y1 < y0:
+                continue
+            den = (pb[1] - pc[1]) * (pa[0] - pc[0]) + (pc[0] - pb[0]) * (pa[1] - pc[1])
+            if abs(den) < 1e-12:
+                continue
+            xs, ys = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+            l1 = ((pb[1] - pc[1]) * (xs - pc[0]) + (pc[0] - pb[0]) * (ys - pc[1])) / den
+            l2 = ((pc[1] - pa[1]) * (xs - pc[0]) + (pa[0] - pc[0]) * (ys - pc[1])) / den
+            l3 = 1 - l1 - l2
+            inside = (l1 >= -0.05) & (l2 >= -0.05) & (l3 >= -0.05)   # 稍微放宽一点，接缝处不留缝
+            if not inside.any():
+                continue
+            val = l1 * shade[a] + l2 * shade[b] + l3 * shade[c]
+            yy, xx = ys[inside], xs[inside]
+            fac[yy, xx] = val[inside]
+            hit[yy, xx] = True
+    if hit.any():
+        fac[~hit] = float(fac[hit].mean())       # 没被任何面用到的地方（贴图块之间的空隙）用平均亮度
+    else:
+        fac[:] = BAKE_MAX * (BAKE_AMBIENT + 1) / 2
+    arr = grade_for_game(np.asarray(img.convert("RGB"), dtype=np.float32)) * fac[:, :, None]
+    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+
+
+def raw_texture_name(tex_name: str, swap_rb: bool = False) -> str:
+    """烘明暗前的原色贴图的文件名：x_0.png → x_0_raw.png；红蓝对调的那份是 x_0_rawbgr.png
+    （游戏 mod 的 hdmesh.rawName 规则相同）。"""
+    suf = "_rawbgr" if swap_rb else "_raw"
+    stem, dot, ext = tex_name.rpartition(".")
+    return f"{stem}{suf}.{ext}" if dot else f"{tex_name}{suf}"
+
+
+def lit_texture_name(tex_name: str) -> str:
+    """只调色不烘明暗的贴图：x_0.png → x_0_lit.png（游戏 mod 的 uepet / hdmesh.charMaterial 用同样的规则）。"""
+    stem, dot, ext = tex_name.rpartition(".")
+    return f"{stem}_lit.{ext}" if dot else f"{tex_name}_lit"
+
+
+def export_hd(path: Path, out_dir: Path, sid: str, height_cm: float = 42.0, yaw_deg: float = 0.0,
+              up_axis: str = "y", bake: bool = True) -> dict:
+    """把 3D 模型存成游戏能直接画的高清网格：out_dir/<sid>.spm + 贴图 <sid>_<n>.png（同一张图只存一份）。
+    模型拆成了几块并按部件命名的话（见 PART_WORDS），每块记下角色和关节位置，游戏里单独摆动。
+    bake：把明暗烘进贴图（游戏里用的是不受光照的材质，不烘就像在发光，12-12 实机）。返回统计信息。"""
+    import hashlib
+    import struct
+
+    path, out_dir = Path(path), Path(out_dir)
+    meshes = _load_mesh(path)
+    tris = sum(len(m.faces) for m in meshes)
+    if tris > HD_MAX_TRIS:
+        raise ImportErrorCN(f"模型有 {tris} 个三角形，太多了（最多 {HD_MAX_TRIS}）。生成模型时把面数选在 5000 左右再导出")
+    if len(meshes) > HD_MAX_SECTIONS:   # 块太多：只留最大的几块
+        meshes = sorted(meshes, key=lambda m: -len(m.faces))[:HD_MAX_SECTIONS]
+    allv = np.vstack([np.asarray(m.vertices, dtype=np.float64) for m in meshes])
+
+    def to_game(v):
+        # glTF：右手系、Y 朝上、模型面朝 +Z、模型的左手边是 +X
+        # 游戏：左手系、Z 朝上、面朝 +X、右手边是 +Y
+        if up_axis == "y":
+            v = np.stack([v[:, 2], -v[:, 0], v[:, 1]], 1)
+        return v
+
+    yaw = yaw_deg
+    if path.suffix.lower() in (".vrm", ".glb") and "VRM" in _glb_extensions(path):
+        yaw += 180
+    a = math.radians(yaw)
+    R = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
+    g = to_game(allv) @ R.T
+    lo, hi = g.min(0), g.max(0)
+    h = hi[2] - lo[2]
+    if h <= 1e-9:
+        raise ImportErrorCN("模型是平的（高度为 0），换一个试试")
+    center = (lo + hi) / 2
+    k = height_cm / h
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    gv = [(to_game(np.asarray(m.vertices, dtype=np.float64)) @ R.T - center) * k for m in meshes]
+    # 身子的中心：认不出角色的那几块的中心（都认出来了就用整个模型的中心）
+    roles = [part_role(m.metadata.get("spm_name", ""), float(v[:, 1].mean())) for m, v in zip(meshes, gv)]
+    body = [v for v, r in zip(gv, roles) if not r]
+    body_c = np.vstack(body).mean(0) if body else np.zeros(3)
+    parts = [b"SPM2", struct.pack("<I", len(meshes))]
+    stats = {"sections": len(meshes), "tris": 0, "verts": 0, "textured": 0, "files": [], "parts": []}
+    tex_by_hash: dict[str, str] = {}
+    tex_imgs: dict = {}
+    bake_tris: dict = {}      # 贴图名 → [(三角形在模型里的位置、法线、uv)]，存图前烘明暗用
+    for i, m in enumerate(meshes):
+        img, uv = _section_texture(m)
+        hsh = hashlib.sha1(img.tobytes()).hexdigest()
+        tex_name = tex_by_hash.get(hsh)
+        if tex_name is None:   # 拆开的几块一般共用一张贴图：只存一份，游戏里也只读一次（省显存）
+            tex_name = tex_by_hash[hsh] = f"{sid}_{len(tex_by_hash)}.png"
+            tex_imgs[tex_name] = img
+            stats["files"].append(tex_name)
+        V = gv[i]
+        role = roles[i]
+        pivot = np.zeros(3)
+        if role:
+            org = m.metadata.get("spm_origin")
+            if org is not None and np.abs(org).max() > 1e-6:
+                # Blender 里这块的原点（建议放在关节处：肩、翅根、脖子、腰）
+                pivot = (to_game(np.asarray(org, dtype=np.float64)[None, :]) @ R.T - center)[0] * k
+            else:
+                # 没设原点，按部件猜关节：手、腿、裙摆、头发取最上面一截的中心（肩、胯、腰、头顶），
+                # 头取最下面一截的中心（脖子），翅膀、耳朵、尾巴取离身子最近的那一截（根部）
+                kind = role.split("_")[0]
+                z = V[:, 2]
+                if kind in ("arm", "leg", "skirt", "hair"):
+                    sel = V[z >= np.quantile(z, 0.85)]
+                elif kind == "head":
+                    sel = V[z <= np.quantile(z, 0.15)]
+                else:
+                    d = np.linalg.norm(V - body_c, axis=1)
+                    sel = V[d <= np.quantile(d, 0.12)]
+                pivot = sel.mean(0)
+            stats["parts"].append(role)
+        try:
+            N = np.asarray(m.vertex_normals, dtype=np.float64)
+            N = to_game(N) @ R.T
+        except Exception:  # noqa: BLE001
+            N = np.zeros_like(V)
+            N[:, 2] = 1
+        if uv is not None:
+            UV = np.stack([uv[:, 0], 1.0 - uv[:, 1]], 1)   # trimesh 的 v 朝上，游戏贴图 v 朝下
+            stats["textured"] += 1
+        else:
+            UV = np.full((len(V), 2), 0.5)
+        F = np.asarray(m.faces, dtype=np.uint32)
+        if bake and uv is not None:
+            bake_tris.setdefault(tex_name, []).append((V, N, UV, F))
+        name = tex_name.encode("utf-8")
+        rb = role.encode("ascii")
+        parts.append(struct.pack("<IIH", len(V), len(F), len(name)) + name)
+        parts.append(struct.pack("<B", len(rb)) + rb + struct.pack("<fff", *pivot))
+        parts.append(np.hstack([V - pivot, N, UV]).astype("<f4").tobytes())   # 部件的顶点相对关节存
+        parts.append(F.astype("<u4").tobytes())
+        stats["tris"] += len(F)
+        stats["verts"] += len(V)
+    zall = np.vstack(gv)[:, 2]
+    for tex_name, img in tex_imgs.items():
+        if bake:
+            # 原色另存一份 <名字>_raw.png：游戏里找到受光照的材质时用它（明暗交给场景的光，不再画死）；
+            # 只能用不受光照的材质时，才用烘过明暗的那张
+            raw_name = raw_texture_name(tex_name)
+            img.save(out_dir / raw_name)
+            stats["files"].append(raw_name)
+            # 只调色、不烘明暗的一份 <名字>_lit.png：给游戏角色那种受光照材质用（明暗交给场景的光，颜色和游戏一个色调）
+            from PIL import Image as _Image
+            lit_name = lit_texture_name(tex_name)
+            graded = grade_for_game(np.asarray(img.convert("RGB"), dtype=np.float32))
+            _Image.fromarray(np.clip(graded, 0, 255).astype(np.uint8)).save(out_dir / lit_name)
+            stats["files"].append(lit_name)
+            # 再存一份红蓝对调的：12-14 实机，游戏的 HLOD 受光照材质把蓝色显示成橙色（红蓝通道反了）
+            bgr_name = raw_texture_name(tex_name, swap_rb=True)
+            from PIL import Image
+            rgb = img.convert("RGB")
+            r, g, bl = rgb.split()
+            Image.merge("RGB", (bl, g, r)).save(out_dir / bgr_name)
+            stats["files"].append(bgr_name)
+            img = bake_shading(img, bake_tris.get(tex_name, []), float(zall.min()), float(zall.max()))
+        img.save(out_dir / tex_name)
+    stats["baked"] = bool(bake)
+    spm = f"{sid}.spm"
+    (out_dir / spm).write_bytes(b"".join(parts))
+    stats["files"].insert(0, spm)
+    stats["spm"] = spm
+    return stats

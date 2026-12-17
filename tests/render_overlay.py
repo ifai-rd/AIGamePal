@@ -6,7 +6,7 @@ sys.path.insert(0, str(ROOT / "companion"))
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QImage, QPainter, QColor
 from spiritpal.config import load_config, load_persona
-from spiritpal.overlay import AvatarWindow, UiBus, ChatInput
+from spiritpal.overlay import AvatarWindow, UiBus
 app = QApplication([])
 cfg = load_config(); persona = load_persona("ayin")
 bus = UiBus(); w = AvatarWindow(persona, cfg["overlay"], bus)

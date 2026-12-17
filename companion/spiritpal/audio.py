@@ -80,6 +80,60 @@ class Recorder:
         return resample(audio, self._rate, STT_RATE)
 
 
+class StreamAudio:
+    """边合成边播的音频：合成线程往里 append，播放线程边读边放（12-14：CPU 版声音整句合成完才念，开口慢）。"""
+
+    def __init__(self, rate: int = 32000):
+        self.rate = rate
+        self._chunks: list[np.ndarray] = []
+        self._n = 0
+        self._done = threading.Event()
+        self._cond = threading.Condition()
+        self.cancelled = False
+        self.error: str | None = None
+
+    def append(self, a: np.ndarray):
+        with self._cond:
+            self._chunks.append(a.astype(np.float32))
+            self._n += len(a)
+            self._cond.notify_all()
+
+    def finish(self, error: str | None = None):
+        self.error = error
+        with self._cond:
+            self._done.set()
+            self._cond.notify_all()
+
+    def cancel(self):
+        self.cancelled = True
+        self.finish()
+
+    @property
+    def done(self) -> bool:
+        return self._done.is_set()
+
+    def __len__(self) -> int:
+        return self._n
+
+    def read(self, pos: int, n: int, timeout: float = 0.05) -> np.ndarray | None:
+        """从 pos 开始读最多 n 个采样；暂时没有就等一会儿。读完（已结束且没有更多）返回 None。"""
+        with self._cond:
+            if pos >= self._n and not self._done.is_set():
+                self._cond.wait(timeout)
+            if pos >= self._n:
+                return None if self._done.is_set() else np.zeros(0, np.float32)
+            a = np.concatenate(self._chunks) if len(self._chunks) > 1 else self._chunks[0]
+            self._chunks = [a]
+            return a[pos: pos + n]
+
+    def wait_done(self, timeout: float | None = None) -> bool:
+        return self._done.wait(timeout)
+
+    def full(self) -> np.ndarray:
+        with self._cond:
+            return np.concatenate(self._chunks) if self._chunks else np.zeros(0, np.float32)
+
+
 class Player:
     """顺序播放音频片段；stop() 立刻打断。播放时回调 on_level 给嘴型动画用。"""
 
@@ -97,6 +151,8 @@ class Player:
         """阻塞播放，返回 False 表示被打断。"""
         import sounddevice as sd
 
+        if isinstance(audio, StreamAudio):
+            return self._play_stream(audio)
         if audio is None or len(audio) == 0:
             return True
         self._stop.clear()
@@ -112,6 +168,38 @@ class Player:
                         return False
                     chunk = audio[pos: pos + block]
                     pos += block
+                    if self.on_level:
+                        self.on_level(float(np.sqrt(np.mean(chunk * chunk))))
+                    out.write(chunk.reshape(-1, 1))
+        finally:
+            self.playing = False
+            if self.on_level:
+                self.on_level(0.0)
+        return True
+
+    def _play_stream(self, sa: "StreamAudio") -> bool:
+        """边收边放。合成跟不上时等一下（不塞静音，免得开头一段空白）。"""
+        import sounddevice as sd
+
+        self._stop.clear()
+        rate = sa.rate
+        block = max(256, rate // 50)
+        pos = 0
+        self.playing = True
+        try:
+            with sd.OutputStream(samplerate=rate, channels=1, dtype="float32", device=self.device,
+                                 blocksize=block) as out:
+                while True:
+                    if self._stop.is_set():
+                        sa.cancel()
+                        return False
+                    chunk = sa.read(pos, block)
+                    if chunk is None:
+                        break
+                    if not len(chunk):
+                        continue
+                    pos += len(chunk)
+                    chunk = np.clip(chunk * self.volume, -1, 1)
                     if self.on_level:
                         self.on_level(float(np.sqrt(np.mean(chunk * chunk))))
                     out.write(chunk.reshape(-1, 1))

@@ -33,8 +33,12 @@ def _norm_key(k) -> str | None:
 
 
 class Hotkeys:
-    def __init__(self, cfg: dict, on_ptt_down, on_ptt_up, combos: dict):
-        """combos: {"ctrl+alt+t": callback, ...}"""
+    TAP = 0.3          # 按下不到 0.3 秒算“点一下”
+    DOUBLE = 0.45      # 两下间隔不到 0.45 秒算双击
+
+    def __init__(self, cfg: dict, on_ptt_down, on_ptt_up, combos: dict, on_double=None):
+        """combos: {"ctrl+alt+t": callback, ...}；on_double：双击说话键（开关“一直听”）。
+        on_ptt_up(short) 的 short 为真表示只是点了一下，录到的东西不用识别。"""
         self.ptt = (cfg.get("push_to_talk") or "`").lower()
         self.on_down, self.on_up = on_ptt_down, on_ptt_up
         self.combos = {}
@@ -44,6 +48,9 @@ class Hotkeys:
                 self.combos[(frozenset(p for p in parts if p in MODS), parts[-1])] = cb
         self.held: set[str] = set()
         self.ptt_down = False
+        self.on_double = on_double
+        self._down_t = 0.0
+        self._last_tap = 0.0
         self._kb = self._mouse = None
 
     def start(self):
@@ -65,8 +72,7 @@ class Hotkeys:
         first = name not in self.held
         self.held.add(name)
         if name == self.ptt and not self.ptt_down and not (self.held & MODS):
-            self.ptt_down = True
-            self.on_down()
+            self._ptt_press()
             return
         if first and name not in MODS:
             mods = frozenset(self.held & MODS)
@@ -83,16 +89,38 @@ class Hotkeys:
             return
         self.held.discard(name)
         if name == self.ptt and self.ptt_down:
-            self.ptt_down = False
-            self.on_up()
+            self._ptt_release()
 
     def _click(self, x, y, button, pressed):
         want = {"mouse_x1": "x1", "mouse_x2": "x2", "mouse_middle": "middle"}.get(self.ptt)
         if getattr(button, "name", "") != want:
             return
         if pressed and not self.ptt_down:
-            self.ptt_down = True
-            self.on_down()
+            self._ptt_press()
         elif not pressed and self.ptt_down:
-            self.ptt_down = False
+            self._ptt_release()
+
+    def _ptt_press(self, now: float | None = None):
+        self.ptt_down = True
+        self._down_t = time.time() if now is None else now
+        self.on_down()
+
+    def _ptt_release(self, now: float | None = None):
+        now = time.time() if now is None else now
+        self.ptt_down = False
+        short = self.on_double is not None and now - self._down_t < self.TAP
+        try:
+            self.on_up(short)
+        except TypeError:
             self.on_up()
+        if not short:
+            self._last_tap = 0.0
+            return
+        if now - self._last_tap < self.DOUBLE + self.TAP:
+            self._last_tap = 0.0
+            try:
+                self.on_double()
+            except Exception:
+                log.exception("双击回调失败")
+        else:
+            self._last_tap = now

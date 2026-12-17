@@ -11,6 +11,7 @@
 --              hinge（位置填的是根部＝形状本地 -Z 那一端，扇动时绕根部转，适合翅膀、穗子）
 --   voxel 2.5                         体素模型：每个小方块边长（cm）
 --   v body 0 0 0  1 0 0  ...           体素：颜色键 + 一串格子坐标（整数 x y z，x 朝前 z 朝上）
+--   hd 名字.spm                        高清模型（同一文件夹里的网格文件，见 hdmesh.lua）；游戏里画得出来就用它，画不出来再用部件/体素
 -- 一个文件里可以同时有 part 和 v。
 local Skin = {}
 
@@ -66,6 +67,10 @@ function Skin.parse(text)
                 else
                     warns[#warns + 1] = "第" .. n .. "行部件不对"
                 end
+            elseif kind == "hd" and w[2] then
+                local f = w[2]
+                if #f <= 200 and f:sub(-4) == ".spm" and not f:find("[/\\:]") and not f:find("%.%.") then s.hd = f
+                else warns[#warns + 1] = "第" .. n .. "行高清模型文件名不对" end
             elseif kind == "voxel" then
                 s.voxel = s.voxel or { groups = {}, count = 0 }
                 s.voxel.size = clampNum(w[2], 0.2, 20) or 2.5
@@ -84,7 +89,7 @@ function Skin.parse(text)
             end
         end
     end
-    if #s.parts == 0 and not (s.voxel and s.voxel.count > 0) then return nil, warns end
+    if #s.parts == 0 and not (s.voxel and s.voxel.count > 0) and not s.hd then return nil, warns end
     if s.voxel and s.voxel.count >= Skin.MAX_VOXELS then warns[#warns + 1] = "体素太多，只用了前 " .. Skin.MAX_VOXELS .. " 个" end
     s.hasWings = false
     for _, p in ipairs(s.parts) do if p.wing then s.hasWings = true end end
@@ -116,6 +121,7 @@ function Skin.load(name, modDir)
             local s, warns = Skin.parse(text)
             if s then
                 s.id = name
+                s.dir = dir
                 return s, warns
             end
             return nil, "文件里没有可用的部件: " .. dir .. name .. ".skin"

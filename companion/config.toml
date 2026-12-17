@@ -16,14 +16,42 @@ name = "ayin"
 # 按住说话。可用：单个字符（如 "`"、"v"）或 pynput 键名（如 "caps_lock"、"f9"、"alt_r"），
 # 鼠标侧键写 "mouse_x1" / "mouse_x2"。
 push_to_talk = "`"
-# 打字聊天（弹出输入框）
-type_chat = "ctrl+alt+t"
 # 闭嘴/打断当前说话
 stop_talking = "ctrl+alt+s"
 # 主动吐槽开关
 toggle_banter = "ctrl+alt+b"
 # 看一眼：截一张屏幕给她看（需要能看图的模型，qwen3.5 系列可以）
 look = "ctrl+alt+v"
+# 现在说一句：不管冷却，马上看一眼游戏状态说一句（拍视频补镜头用）
+say_now = "ctrl+alt+n"
+# 快捷开关（右键右下角头像也能改）：头顶对话框、头像字幕、说话声音
+toggle_bubble = "ctrl+alt+h"
+toggle_subtitles = "ctrl+alt+u"
+toggle_voice = "ctrl+alt+m"
+
+[open_mic]
+# 一直听：双击说话键打开，不用按着键直接说话；再双击关掉。按住说话照样能用
+double_tap = true
+# 多久没人说话自动关（秒）
+idle_off_seconds = 300
+# 你用音箱还是耳机：auto（默认，她说话时听麦克风里有没有她的声音，自动判断）/ speaker / headphones
+# 音箱：她说完多等一会再收音、门槛高一点，防止把她自己的声音当成你说的；耳机：说完马上就能接话
+output = "auto"
+# 停顿多久算一句说完（毫秒）
+end_ms = 900
+# 音量门槛：最低多大声才算在说话；会跟着环境噪音自动调高。开音箱玩、或者老被游戏声音误触发，就调大（比如 0.03）
+min_level = 0.012
+
+[quick]
+# 这些平时用右键头像 / 托盘菜单 / 快捷键改，改完自动记在 config.local.toml
+# 右下角头像上方的字幕
+subtitles = true
+# 说话声音（关了也照样出字）
+voice = true
+# 语速：slow（慢）/ normal（正常）/ fast（快）
+speed = "normal"
+# 右下角头像显示
+avatar = true
 
 [stt]
 # 本地语音识别引擎：
@@ -40,6 +68,8 @@ language = "zh"
 input_device = ""
 
 [llm]
+# false = 省显卡模式：完全不用大模型，事件来了念写好的台词（零延迟、不占显卡，但不能聊天）
+enabled = true
 # 本机：ollama（默认）或 openai（兼容 OpenAI 接口的本地服务：LM Studio、llama.cpp server、vLLM 等）
 # 远程（不用跑本地模型、不占显卡，要联网、按用量付费）：
 #   deepseek  = DeepSeek 官方接口
@@ -48,10 +78,19 @@ input_device = ""
 # 用远程时，你说的话、游戏状态、“看一眼”的截图会发给对应服务商。设置页 → 灵智 里可以直接切换。
 provider = "ollama"
 base_url = "http://127.0.0.1:11434"
+# 本机 Ollama 没开时自动拉起（电脑重启后 Ollama 没自启也能用）。launch 留空 = 自动找默认安装位置
+auto_launch = true
+launch = ""
+# 模型在显存里留多久（Ollama）。留久了第一句不用等加载，但这段时间显卡一直被占着
+keep_alive = "30m"
 # 默认 qwen3.5:4b：和游戏（4K 下约占 5.7GB 显存）一起跑最稳。显存 16GB 以上或开了 DLSS 可换 qwen3.5:9b（人设效果更好）
 model = "qwen3.5:4b"
-# 上下文长度，越大越占显存。陪聊 8192 足够
+# 上下文长度，越大越占显存。陪聊 8192 足够；显卡吃紧时可以改 4096 省一点
 num_ctx = 8192
+# 显存保护：问大模型前看一眼显卡还剩多少（MB）。低于 vram_image_min_mb 不带截图，低于 vram_min_mb 这句先不问。
+# 大模型抢不到显存会直接崩，还会把游戏一起带崩。填 0 关掉
+vram_image_min_mb = 1500
+vram_min_mb = 600
 temperature = 0.85
 # 对推理模型关闭思考，回答更快
 think = false
@@ -63,7 +102,7 @@ remote_model = ""
 max_history_turns = 12
 
 [tts]
-# kokoro（默认，CPU 跑，不抢显卡）/ qwen3tts（音质更好，用显卡）/ piper / sapi（Windows 自带）/ gptsovits / none
+# kokoro（默认，CPU 跑，不抢显卡）/ qwen3tts（音质更好，用显卡）/ vits（自己的声音模型，CPU）/ piper / sapi（Windows 自带）/ gptsovits / none
 engine = "kokoro"
 # 输出设备名的一部分，留空 = 系统默认
 output_device = ""
@@ -76,6 +115,16 @@ device = "cpu"
 [tts.qwen3tts]
 model = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
 device = "cuda:0"
+
+[tts.vits]
+# 训练好的 VITS 中文声音模型放这里：xxx.pth 加训练时的 xxx.json（xxx_167k.pth 也能配 xxx.json）
+# 每个角色在设置页“声音”里挑一个；没挑的角色用 Kokoro。CPU 跑，不占显卡
+folder = "my_voices/vits"
+# 0 = 让 PyTorch 自己定用几个 CPU 核
+threads = 0
+# 越大越有起伏、越小越平稳（VITS 默认值）
+noise_scale = 0.667
+noise_scale_w = 0.8
 
 [tts.piper]
 # 下载 Piper 中文模型（.onnx + .onnx.json）后填路径
@@ -92,6 +141,18 @@ url = "http://127.0.0.1:9880/tts"
 ref_audio_path = ""
 prompt_text = ""
 prompt_lang = "zh"
+# 专门训练的角色权重（.ckpt / .pth 路径）。填了每次启动都切过去；留空 = 用服务当前加载的
+gpt_weights = ""
+sovits_weights = ""
+# 服务没开时自己拉起来的启动脚本，比如 'D:\GPT-SoVITS\start_api.bat'。留空 = 需要自己先开
+launch = ""
+# 边合成边播：合成出第一小段就开始念（CPU 版开口快很多）。服务不支持流式就改 false
+streaming = true
+# 这段时间（本机时间）不用 GPT-SoVITS，改用 Kokoro，显卡留给别的程序。留空 = 不限制
+quiet_hours = ""
+# 克隆真人声音时切回的通用底模（GPT-SoVITS 自带的，填它在你电脑上的路径）。留空 = 不切换
+base_gpt_weights = ""
+base_sovits_weights = ""
 
 [guides]
 # 本地攻略库：把 .md / .txt 攻略放进 companion/guides/ 文件夹
@@ -107,14 +168,33 @@ query_prefix = "影之刃零"
 [banter]
 # 主动吐槽/闲聊
 enabled = true
+# 什么时候主动开口：
+#   moments = 有事才说（默认）：看完一段剧情、Boss 出场 / 打赢、死了、拿到关键道具、打倒精英怪、第一次到新地方、
+#             血快空时才说，而且只说跟这件事有关的话；不定时找话题、不在发呆时搭话、不对每一刀都评论
+#   chatty  = 话多（原来的样子）：定时找话题、摔跤撞墙喝药都吐槽。导演模式下自动是这个
+mode = "moments"
+# 有事才说模式下，多久没人说话她才主动找一句（秒，打架时翻倍）。只聊眼前看得到的、今天真发生的事
+moments_quiet_seconds = 60
+# 空闲时先备好几句常用台词（被打、摔下去、撞墙、复活、喝药），到时候零延迟。会在你站着不动时偶尔用一下模型
+line_pool = true
+# 多久没说话就主动找个话题（秒，在游戏里才算）。0 = 不主动找话。导演模式下固定 15 秒
+quiet_seconds = 35
+# 导演模式（拍视频用）：话最多、间隔最短、所有提醒全开，每句话带时间记进“台词记录”文件夹
+director = false
+# 不开导演模式也想记台词，就打开这个
+line_log = false
 # 话痨程度 0~1。0 = 只在你说话时回答；1 = 一有事就叨叨
-chattiness = 0.6
+chattiness = 0.8
 # 两次主动发言之间至少间隔（秒）
-min_gap_seconds = 18
+min_gap_seconds = 12
 # 连续玩多久提醒一次起来活动（分钟），0 = 不提醒
 break_reminder_minutes = 120
 # 退出游戏时给一句今日小结（这次玩了多久、死几次、过了哪些 Boss）
 session_recap = true
+# 退出小结说完后自动存一张战报图（默认存到 图片\灵伴战报），托盘菜单“生成战报图”也能手动生成
+report_card = true
+# 战报图存哪（留空 = 图片\灵伴战报）
+report_dir = ""
 # 毒舌程度 0~1。0 = 温柔陪伴几乎不损人；1 = 嘴很毒（只损操作不损人）
 roast = 0.7
 # 血快空、该喝药、体力见底时，直接喊人设里写好的短句（不等 AI 想，零延迟）
@@ -130,9 +210,14 @@ auto_tips = true
 enabled = true
 # 位置：right_bottom / left_bottom / right_top / left_top
 anchor = "right_bottom"
-size = 220
-margin_x = 40
-margin_y = 120
+# round = 角落里的小圆头像，说话时上面冒字幕（不挡画面）；full = 老的大立绘
+style = "round"
+# 头像直径（像素）。round 建议 70–120，full 建议 220
+size = 84
+# 不说话时头像的透明度（1 = 不透明）
+idle_opacity = 0.55
+margin_x = 24
+margin_y = 90
 opacity = 0.96
 
 [perf]
@@ -147,3 +232,9 @@ enabled = true
 auto_on_words = true
 # 截图缩小到最长边多少像素再给模型（越小越快、越省显存）
 max_side = 1024
+# Boss 出场、Boss 掉到半血时自动看一眼，说一句预判（看一次图要占显卡几秒，显存紧就别开）
+auto_boss = false
+# 看剧情：过场动画里每 5 秒截一张图（只留最后两张），看完后让她看着画面说一句跟剧情有关的话。关掉就看完剧情不说
+story = true
+# 按说话键问她时，顺手截一张当前画面给她当参考（问“这是什么”“这个怎么打”时答得上来）。关掉就只听你说的话
+on_talk = true

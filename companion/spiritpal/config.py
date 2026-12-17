@@ -145,6 +145,17 @@ class Persona:
     def system_prompt(self) -> str:
         return self.data.get("system_prompt", "")
 
+    @property
+    def names(self) -> dict:
+        """现在生效的名字 / 对玩家的称呼 / 自称（设置页改过的优先）。"""
+        return {"name": self.data.get("name", self.key), "call": self.data.get("player_call", "大侠"),
+                "me": self.data.get("self_call", "") or self.base_names.get("me", "") or "我"}
+
+    @property
+    def base_names(self) -> dict:
+        """角色原文件里写的名字 / 称呼 / 自称：人设、事件提示里写死的这些词要换成现在的。"""
+        return self.data.get("_base", {}) or {}
+
     def get(self, *keys, default=None):
         d = self.data
         for k in keys:
@@ -159,6 +170,7 @@ def load_persona(key: str) -> Persona:
     if not (pdir / "persona.toml").exists():
         raise FileNotFoundError(f"找不到角色配置 {pdir / 'persona.toml'}")
     data = load_toml(pdir / "persona.toml")
+    base = {"name": data.get("name", key), "call": data.get("player_call", "大侠"), "me": data.get("self_call", "")}
     # 设置页面改过的内容存在 persona.local.toml，覆盖在原文件之上（删掉它 = 恢复默认）
     local = pdir / "persona.local.toml"
     if local.exists():
@@ -166,6 +178,7 @@ def load_persona(key: str) -> Persona:
             data = _deep_merge(data, load_toml(local))
         except Exception as e:  # noqa: BLE001
             log.warning("persona.local.toml 读取失败，已忽略：%s", e)
+    data["_base"] = base
     return Persona(key=key, dir=pdir, name=data.get("name", key), data=data)
 
 

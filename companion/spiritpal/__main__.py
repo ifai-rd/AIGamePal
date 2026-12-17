@@ -1,4 +1,4 @@
-"""SpiritPal 灵伴 · 桌面陪伴程序入口。
+"""SpiritPal 零伴 · 桌面陪伴程序入口。
 
 python -m spiritpal            正常启动（悬浮立绘 + 托盘 + 按键说话）
 python -m spiritpal --check    检查环境（大模型、麦克风、游戏目录）
@@ -21,10 +21,16 @@ from .config import APP_DIR, load_config, load_persona, resolve_runtime_dir
 log = logging.getLogger("spiritpal")
 
 
+_CFG_PATH = None  # 命令行 --config 指定的配置文件（热更新时按它重读）
+
+
 def setup_logging():
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%H:%M:%S")
     root = logging.getLogger()
     root.setLevel(logging.INFO)
+    if getattr(root, "_spiritpal_handlers", False):
+        return   # 已经配过，别加第二遍（实测日志每行重复两次）
+    root._spiritpal_handlers = True
     h = logging.StreamHandler(sys.stdout)
     h.setFormatter(fmt)
     root.addHandler(h)
@@ -46,10 +52,13 @@ def cmd_check(cfg, persona):
     else:
         ok = False
         print(f"[✗] 没找到游戏 mod 的 runtime 目录（{rt}）。先装游戏内 mod，或在 config.toml 填 game_dir / runtime_dir。")
-    llm = LLM(cfg["llm"])
-    err = llm.check()
-    print(f"[✓] 大模型可用：{llm.describe()}" if not err else f"[✗] {err}")
-    ok &= not err
+    if not cfg["llm"].get("enabled", True):
+        print("[✓] 省显卡模式：不用大模型，念写好的台词")
+    else:
+        llm = LLM(cfg["llm"])
+        err = llm.check()
+        print(f"[✓] 大模型可用：{llm.describe()}" if not err else f"[✗] {err}")
+        ok &= not err
     try:
         import sounddevice as sd
 
@@ -105,6 +114,13 @@ class App:
         self.stt = self.brain = self.speaker = None
         self.ready = False
         self.was_connected = False
+        self.cfg_path = _CFG_PATH
+        self.on_persona_changed = None  # 换角色时界面（立绘）跟着换
+        self.apply_quick = None         # 快捷开关（头像字幕、声音、语速）生效
+        self.open_mic = None            # 一直听（双击说话键）
+        self.on_open_mic = None         # 界面：头像外圈呼吸光
+        self._watch_next = 0.0
+        self._watch_sig = None
 
     def load_models(self):
         """耗时加载放后台线程：Whisper、TTS、大模型预热。"""
@@ -121,23 +137,35 @@ class App:
             try:
                 self.stt = build_stt(self.cfg["stt"], extra_hint=self.persona.name)
             except Exception as e:
-                log.error("语音识别加载失败（只能打字聊天）：%s", e)
+                log.error("语音识别加载失败（听不到你说话了）：%s", e)
             if ui: ui.status("加载语音合成…")
             tts = build_tts(self.cfg["tts"], self.persona.get("voice", default={}) or {})
+            if hasattr(tts, "warmup"):  # GPT-SoVITS 冷启动第一句要二十多秒，后台先念一句
+                threading.Thread(target=tts.warmup, daemon=True, name="tts-warmup").start()
             self.speaker = Speaker(tts, self.player, self.link, ui)
+            if self.bus and getattr(self, "apply_quick", None):
+                self.bus.call_soon(lambda: self.apply_quick(self.cfg))
             llm = LLM(self.cfg["llm"])
-            err = llm.check()
+            llm_on = bool(self.cfg["llm"].get("enabled", True))
+            err = llm.check() if llm_on else None
             if err:
-                log.error(err)
+                log.error(err + "（先念写好的台词顶着）")
                 if ui: ui.status(err[:40])
             guides = GuideFinder(self.cfg["guides"], APP_DIR)
             self.brain = Brain(self.cfg, self.persona, llm, guides, self.link, self.speaker, APP_DIR, ui)
-            if not llm.remote:   # 远程接口不用预热（还白花一次调用）
+            self.speaker.precache([x for v in self.brain.ack_lines().values() for x in v])   # 应声提前合成好
+            self.brain.on_setting = getattr(self, "on_setting", None)
+            self.brain.settings_now = getattr(self, "settings_now", None)
+            if self.cfg["banter"].get("report_card", True):
+                self.brain.on_recap = self.make_report
+            if llm_on and not err and not llm.remote:   # 远程接口不用预热（还白花一次调用）
                 if ui: ui.status("预热大模型…")
                 try:
                     llm.complete([{"role": "user", "content": "你好"}], max_tokens=1)
                 except Exception:
                     pass
+            elif not llm_on:
+                log.info("省显卡模式：不用大模型")
             self.ready = True
             if ui: ui.status("")
             self.brain.memory.data["sessions"] = self.brain.memory.data.get("sessions", 0) + 1
@@ -152,7 +180,11 @@ class App:
     def ptt_down(self):
         if not self.ready:
             return
+        if self.open_mic:
+            self.open_mic.paused = True
         self.brain.interrupt()
+        # 按下那一刻截图，跟着这一句走（后台截，不耽误开麦）
+        threading.Thread(target=self.brain.talk_key_down, daemon=True, name="talk-shot").start()
         try:
             self.recorder.start()
         except Exception as e:
@@ -161,28 +193,64 @@ class App:
         if self.bus: self.bus.listening(True)
         self.link.emote("surprised")
 
-    def ptt_up(self):
+    def ptt_up(self, short: bool = False):
         if not self.ready:
             return
         audio = self.recorder.stop()
+        if self.open_mic:
+            self.open_mic.paused = False
         if self.bus: self.bus.listening(False)
+        if short:
+            return   # 只点了一下（可能是在双击开“一直听”），不识别
         threading.Thread(target=self._transcribe, args=(audio,), daemon=True).start()
 
-    def _transcribe(self, audio):
+    # ------------------------------------------------------------ 一直听（双击说话键）
+    def toggle_open_mic(self):
+        if not self.ready or not self.stt:
+            return
+        if self.open_mic is None:
+            from .open_mic import OpenMic
+            self.open_mic = OpenMic(self.cfg.get("open_mic", {}) or {}, self._heard,
+                                    lambda: bool(self.speaker and self.speaker.busy),
+                                    device=self.recorder.device, on_change=self._open_mic_changed,
+                                    on_barge=self.brain.interrupt)
+        try:
+            on = self.open_mic.toggle()
+        except Exception as e:  # noqa: BLE001
+            log.error("一直听打不开麦克风：%s", e)
+            return
+        self.speaker.say("我听着呢，直接说就行。" if on else "好，不听了，要说话就按住键。", "happy")
+
+    def _open_mic_changed(self, on: bool):
+        if self.bus:
+            self.bus.status("一直听：开（双击说话键关）" if on else "")
+            if self.on_open_mic:
+                self.bus.call_soon(lambda: self.on_open_mic(on))
+
+    def _heard(self, audio):
+        threading.Thread(target=self._transcribe, args=(audio, True), daemon=True).start()
+
+    def _transcribe(self, audio, open_mic: bool = False):
         if not self.stt:
             return
-        if self.bus: self.bus.status("识别中…")
+        if self.bus and not open_mic: self.bus.status("识别中…")
         try:
             text = self.stt.transcribe(audio)
         except Exception as e:
             log.warning("识别失败：%s", e)
             text = ""
-        if self.bus: self.bus.status("")
+        if self.bus and not open_mic: self.bus.status("")
+        if text and open_mic:
+            from .open_mic import keep_text
+            said = [m.get("content", "") for m in (self.brain.history or []) if m.get("role") == "assistant"]
+            if not keep_text(text, said):
+                log.info("一直听：丢掉“%s”（太短，或像是她自己说的）", text)
+                return
         if text:
             emo = getattr(self.stt, "last_emotion", None)
             log.info("你：%s%s", text, f"（语气：{emo}）" if emo else "")
             self.brain.user_said(text, emotion=emo)
-        elif self.bus:
+        elif self.bus and not open_mic:
             self.bus.status("没听清，再说一次？")
 
     def typed(self, text):
@@ -194,6 +262,7 @@ class App:
     def pump(self):
         if not self.ready:
             return
+        self._hot_reload()
         conn = self.link.connected()
         if conn and not self.was_connected:
             log.info("已连上游戏！")
@@ -205,6 +274,94 @@ class App:
             log.info("游戏事件：%s", ev)
             self.brain.game_event(ev)
 
+
+    # 战报图：退出游戏时自动存一张，托盘菜单也能手动生成
+    def make_report(self, line: str = ""):
+        from . import skins
+        from .report_card import make_card
+        portrait = None
+        try:
+            sid = (self.persona.get("look", default={}) or {}).get("skin") or "ayin"
+            mod_dir = self.link.dir.parent if getattr(self.link, "dir", None) else None
+            sk = skins.load(sid, mod_dir)
+            if sk:
+                portrait = skins.render(sk, 380, 30, bg=(14 / 255, 14 / 255, 17 / 255))
+        except Exception as e:  # noqa: BLE001
+            log.debug("战报图画形象失败：%s", e)
+        n = self.persona.names
+        summary = self.brain.session_summary() if self.brain else {}
+        mem = self.brain.memory.data if self.brain else {}
+        path = make_card(n["name"], n["call"], summary, mem, line or (self.brain.last_recap if self.brain else ""), portrait,
+                         self.cfg["banter"].get("report_dir") or None)
+        if self.bus:
+            self.bus.status(f"战报图已保存到 {path.parent}")
+        return path
+
+    # 设置页保存后热更新：不用重启陪伴程序
+    def _watch_files(self):
+        key = self.cfg["persona"].get("name", "ayin")
+        local = (self.cfg_path or APP_DIR / "config.toml").with_name("config.local.toml")
+        pdir = APP_DIR / "personas" / key
+        sig = []
+        for f in (local, pdir / "persona.toml", pdir / "persona.local.toml"):
+            try:
+                sig.append(f.stat().st_mtime_ns)
+            except OSError:
+                sig.append(0)
+        return tuple(sig)
+
+    def _hot_reload(self):
+        now = time.time()
+        if now < self._watch_next:
+            return
+        self._watch_next = now + 2.0
+        sig = self._watch_files()
+        if self._watch_sig is None:
+            self._watch_sig = sig
+            return
+        if sig == self._watch_sig:
+            return
+        try:
+            cfg = load_config(self.cfg_path)
+            persona = load_persona(cfg["persona"].get("name", "ayin"))
+        except Exception as e:  # noqa: BLE001
+            log.warning("设置改了，但读新设置失败（先用旧的）：%s", e)
+            self._watch_sig = sig
+            return
+        old_cfg, old_p = self.cfg, self.persona
+        self.cfg, self.persona = cfg, persona
+        self._watch_sig = self._watch_files()
+        self.brain.reload(cfg, persona)
+        if getattr(self, "apply_quick", None):
+            self.apply_quick(cfg)
+        if cfg.get("llm") != old_cfg.get("llm"):
+            from .llm import LLM
+            self.brain.llm = LLM(cfg["llm"])
+        voice_old = (old_cfg.get("tts"), old_p.get("voice", default={}))
+        voice_new = (cfg.get("tts"), persona.get("voice", default={}))
+        if voice_new != voice_old:
+            def rebuild():
+                from .tts import build_tts
+                try:
+                    self.speaker.tts = build_tts(cfg["tts"], persona.get("voice", default={}) or {})
+                    from .quick import set_speed_mul, speed_mul
+                    set_speed_mul(self.speaker.tts, speed_mul(cfg))
+                    if hasattr(self.speaker.tts, "warmup"):
+                        threading.Thread(target=self.speaker.tts.warmup, daemon=True, name="tts-warmup").start()
+                    self.speaker.precache([x for v in self.brain.ack_lines().values() for x in v])
+                    self.player.volume = float(cfg["tts"].get("volume", 1.0))
+                    log.info("声音已换好")
+                except Exception as e:  # noqa: BLE001
+                    log.error("换声音失败，先用原来的：%s", e)
+            threading.Thread(target=rebuild, daemon=True).start()
+        if self.link.connected():
+            self.link.set_persona(persona.name, persona.get("colors", default=None))
+        if persona.key != old_p.key or persona.get("avatar", default={}) != old_p.get("avatar", default={}):
+            if self.on_persona_changed:
+                self.on_persona_changed(persona)
+        log.info("设置已更新：%s（%s）", persona.name, "换了角色" if persona.key != old_p.key else "同一个角色")
+        if persona.key != old_p.key:
+            self.brain.game_event({"type": "session_start"})
 
     # 进出游戏：退出时小结、玩久了提醒休息
     def _session_watch(self, conn: bool):
@@ -228,12 +385,24 @@ class App:
                 self.brain.game_event({"type": "session_end", **self.brain.session_summary()})
 
 
+def _open_report(path):
+    """生成完打开图片所在文件夹，方便直接拖去发。"""
+    import subprocess
+    try:
+        if sys.platform == "win32":
+            subprocess.Popen(["explorer", "/select,", str(path)])  # noqa: S603,S607
+        else:
+            subprocess.Popen(["xdg-open", str(path.parent)])  # noqa: S603,S607
+    except OSError:
+        pass
+
+
 def run_gui(cfg, persona):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
 
     from .hotkey import Hotkeys
-    from .overlay import AvatarWindow, ChatInput, UiBus, make_tray
+    from .overlay import AvatarWindow, UiBus, make_tray
 
     qapp = QApplication(sys.argv)
     qapp.setQuitOnLastWindowClosed(False)
@@ -242,20 +411,77 @@ def run_gui(cfg, persona):
     app.bus = bus
     app.player.on_level = bus.level
 
-    win = AvatarWindow(persona, cfg["overlay"], bus) if cfg["overlay"].get("enabled", True) else None
+    win = AvatarWindow(persona, cfg["overlay"], bus, state_fn=lambda: app.link.state() if app.link else {}) if cfg["overlay"].get("enabled", True) else None
     if win:
         win.show()
-    chat = ChatInput(app.typed)
-    chat.setPlaceholderText(f"跟{persona.name}说点什么…（回车发送，Esc 取消）")
+
+    def persona_changed(p):
+        if win:
+            win.load_avatar(p.dir / ((p.get("avatar", default={}) or {}).get("file", "avatar.svg")))
+    app.on_persona_changed = persona_changed
+
+    # 快捷开关：右键头像 / 托盘 / 快捷键 / 设置页 共用，存在 config.local.toml
+    from .quick import QuickSettings, quick_values, set_speed_mul, speed_mul
+    from .settings_store import SettingsStore
+
+    quick = QuickSettings(SettingsStore)
+    app.apply_quick = lambda c: apply_quick(c)
+
+    def apply_quick(c):
+        q = quick_values(c)
+        if win:
+            win.show_subtitles = q["subtitles"]
+            if win.isVisible() != q["avatar"]:
+                win.setVisible(q["avatar"])
+        if app.speaker:
+            app.speaker.muted = not q["voice"]
+            set_speed_mul(app.speaker.tts, speed_mul(c))
+
+    def quick_set(key, value):
+        try:
+            msg = quick.set(key, value)
+        except Exception as e:  # noqa: BLE001
+            log.warning("快捷开关没改成：%s", e)
+            return
+        apply_quick(quick.store.cfg)   # 马上生效；话多少等 2 秒内的热更新带给大脑
+        if win and win.isVisible():
+            win.toast(msg)
+        else:
+            bus.status(msg)
+        log.info("快捷开关：%s", msg)
+
+    def on_setting(name, value, minutes):
+        """她自己调了设置（#41）：存盘并同步界面；临时的到时间改回去。返回出错说明或 None。"""
+        from .self_tune import SETTINGS
+        where = SETTINGS[name][3]
+        old = quick.tune_values().get(name)
+        done = threading.Event()
+        err = []
+
+        def run():
+            try:
+                quick.set_path(where, value)
+                apply_quick(quick.store.cfg)
+            except Exception as e:  # noqa: BLE001
+                err.append(str(e))
+            done.set()
+        bus.call_soon(run)
+        done.wait(3)
+        if minutes and not err and old is not None:
+            t = threading.Timer(60 * minutes, lambda: bus.call_soon(lambda: (quick.set_path(where, old),
+                                                                            apply_quick(quick.store.cfg))))
+            t.daemon = True
+            t.start()
+        return err[0] if err else None
+
+    def quick_toggle(key):
+        quick_set(key, not quick.values()[key])
 
     def toggle_overlay():
-        if win:
-            win.setVisible(not win.isVisible())
+        quick_toggle("avatar")
 
     def toggle_mute():
-        if app.speaker:
-            app.speaker.muted = not app.speaker.muted
-            bus.status("已静音" if app.speaker.muted else "")
+        quick_toggle("voice")
 
     def toggle_banter():
         if app.brain:
@@ -271,16 +497,27 @@ def run_gui(cfg, persona):
             app.brain.interrupt()
             app.brain.look()
 
+    def say_now():
+        if app.ready:
+            app.brain.say_now()
+
     # pynput 回调在别的线程，切回界面线程
     def on_ui(fn):
         return lambda: bus.call_soon(fn)
 
     hk = cfg["hotkeys"]
-    keys = Hotkeys(hk, app.ptt_down, app.ptt_up, {
-        hk.get("type_chat", ""): on_ui(chat.popup),
+    app.on_setting, app.settings_now = on_setting, quick.tune_values
+    app.on_open_mic = (lambda on: setattr(win, "open_mic", on)) if win else None
+    keys = Hotkeys(hk, app.ptt_down, app.ptt_up, on_double=(lambda: threading.Thread(
+        target=app.toggle_open_mic, daemon=True).start()) if (cfg.get("open_mic") or {}).get("double_tap", True) else None,
+        combos={
         hk.get("stop_talking", ""): stop_talking,
         hk.get("toggle_banter", ""): on_ui(toggle_banter),
         hk.get("look", ""): look_now,
+        hk.get("say_now", ""): say_now,
+        hk.get("toggle_bubble", ""): on_ui(lambda: quick_toggle("bubble")),
+        hk.get("toggle_subtitles", ""): on_ui(lambda: quick_toggle("subtitles")),
+        hk.get("toggle_voice", ""): on_ui(lambda: quick_toggle("voice")),
     })
     keys.start()
 
@@ -293,20 +530,49 @@ def run_gui(cfg, persona):
             subprocess.Popen([sys.executable, "-m", "spiritpal"], cwd=str(APP_DIR))
             qapp.quit()
 
-        qapp._settings_win = open_settings(on_restart=restart)
+        w = open_settings(on_restart=restart)   # 已经开着就只叫到前面，不再开第二个
+        if w is not None:
+            qapp._settings_win = w
 
-    tray = make_tray(qapp, persona, {
-        "设置…": open_settings_window,
-        "打字聊天": chat.popup,
+    from PySide6.QtWidgets import QMenu
+
+    from .overlay import build_quick_menu
+
+    def report():
+        threading.Thread(target=lambda: _open_report(app.make_report()), daemon=True).start()
+
+    extra = {
+        "-1": None,
         "看一眼屏幕": look_now,
-        "显示/隐藏立绘": toggle_overlay,
-        "静音/取消静音": toggle_mute,
-        "主动吐槽 开/关": toggle_banter,
         "让她闭嘴": stop_talking,
-        "-": None,
+        "主动吐槽 开/关": toggle_banter,
+        "生成战报图": report,
+        "-2": None,
+        "更多设置…": open_settings_window,
         "退出": qapp.quit,
-    })
-    tray.showMessage("灵伴 SpiritPal", f"{persona.name}正在醒来…按住 {hk.get('push_to_talk')} 跟她说话")
+    }
+
+    def fill_menu(menu):
+        build_quick_menu(menu, quick.values(), lambda k, v: bus.call_soon(lambda: quick_set(k, v)), extra)
+
+    avatar_menu = QMenu()
+
+    def show_avatar_menu(pos):
+        fill_menu(avatar_menu)
+        avatar_menu.popup(pos)
+
+    if win:
+        win.attach_menu(show_avatar_menu)
+    tray = make_tray(qapp, persona, {}, on_show=fill_menu)
+    apply_quick(cfg)
+    tray.showMessage("零伴 SpiritPal", f"{persona.name}正在醒来…按住 {hk.get('push_to_talk')} 跟她说话")
+
+    def stop_voice_server():
+        # 托盘“退出”也要关掉自己拉起的语音服务（不全靠 atexit）
+        tts = getattr(app.speaker, "tts", None) if app.speaker else None
+        if tts is not None and hasattr(tts, "stop_server"):
+            tts.stop_server()
+    qapp.aboutToQuit.connect(stop_voice_server)
 
     timer = QTimer()
     timer.timeout.connect(app.pump)
@@ -377,8 +643,23 @@ def cmd_skin_tools(args):
     if args.voxelize:
         src, out = args.voxelize
         s = skins.voxelize(Path(src))
+        # 重新生成已有的形象时保留原来的名字（比如“大肥鱼”），不要变成文件名
+        if Path(out).exists():
+            try:
+                old = skins.parse(Path(out).read_text(encoding="utf-8", errors="ignore"))
+                if old.name:
+                    s.name = old.name
+            except Exception:  # noqa: BLE001
+                pass
+        note = ""
+        try:
+            st = skins.export_hd(Path(src), Path(out).parent, Path(out).stem)
+            s.hd = st["spm"]
+            note = f"；高清版 {st['tris']} 个三角形（{'、'.join(st['files'])}，要和 .skin 放在同一个文件夹）"
+        except skins.ImportErrorCN as e:
+            note = f"；高清版没做成：{e}"
         Path(out).write_text(skins.dumps(s, f"由 {Path(src).name} 转换"), encoding="utf-8")
-        print(f"转好了：{s.voxel_count} 个方块，{len(s.colors)} 种颜色 → {out}")
+        print(f"转好了：{s.voxel_count} 个方块，{len(s.colors)} 种颜色 → {out}{note}")
         return
     src, out = args.preview_skin
     p = Path(src)
@@ -410,8 +691,10 @@ def main():
         return
     setup_logging()
     cfg = load_config(args.config)
+    global _CFG_PATH
+    _CFG_PATH = args.config
     persona = load_persona(cfg["persona"].get("name", "ayin"))
-    if (cfg.get("tts", {}) or {}).get("engine", "kokoro") == "kokoro" or (cfg.get("stt", {}) or {}).get("engine") == "whisper":
+    if (cfg.get("tts", {}) or {}).get("engine", "kokoro") in ("kokoro", "vits") or (cfg.get("stt", {}) or {}).get("engine") == "whisper":
         from .config import ensure_hf_mirror
         from .tts import kokoro_local_dir
 

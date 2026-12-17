@@ -52,6 +52,8 @@ function Follow.new(cfg)
     self.idleTime = 0
     self.idleBlend = 0
     self.perchBlend = 0              -- 0..1 落在肩上歇着
+    self.walkBlend = 0               -- 0..1 落地走路
+    self.stepPhase = 0               -- 走路的步子相位（弧度）
     self.faceYaw = nil               -- 玩家最后移动的方向（站着时就当作他面朝的方向）
     self.flapPhase = 0
     self.excite = 0                  -- 0..1，说话/情绪时拉高
@@ -111,6 +113,48 @@ end
 
 function Follow:pulseHop() self.hop = 0.45 end
 
+-- 平时（不说话、没在快飞）的朝向。站长 12-12：老对着镜头很怪，要优先看角色或角色看的方向，偶尔看一眼镜头。
+-- 做法：平时和角色看同一个方向，但朝镜头那边侧过来一点（最多 IdleTurnToCamera 度，看得到侧脸，不是一直后脑勺）；
+-- 每隔 GlanceEvery 秒左右随机“看一眼”：多数是转头看角色，少数（GlanceCameraChance）看一眼镜头，看完转回去。
+function Follow:_rand()
+    -- 自己的小随机数（不动全局 math.random，测试可重复）
+    self.seed = (self.seed * 1103515245 + 12345) % 2147483648
+    return self.seed / 2147483648
+end
+
+function Follow:idleYaw(dt, camYaw, tdx, tdy, fixed)
+    local c = self.cfg
+    local toCam = camYaw + 180
+    if c.IdleFace == "camera" then return fixed or toCam end   -- 旧行为：一直面朝镜头
+    self.seed = self.seed or 20261212
+    local want = fixed
+    if not want then
+        local base = self.faceYaw or camYaw              -- 角色朝向；不知道就当和镜头同向
+        local lim = c.IdleTurnToCamera or 50
+        local d = angleDelta(base, toCam)
+        want = base + math.max(-lim, math.min(lim, d))
+    end
+    -- 看一眼
+    self.glanceLeft = (self.glanceLeft or 0) - dt
+    if self.glanceLeft <= 0 and self.glance then self.glance = nil end
+    self.nextGlance = (self.nextGlance or ((c.GlanceEvery or 9) * (0.6 + self:_rand() * 0.8))) - dt
+    if self.nextGlance <= 0 then
+        local every = c.GlanceEvery or 9
+        self.nextGlance = every * (0.6 + self:_rand() * 0.8)
+        if self:_rand() < (c.GlanceCameraChance or 0.2) then
+            self.glance, self.glanceLeft = "camera", 1.3 + self:_rand() * 0.8
+        else
+            self.glance, self.glanceLeft = "player", 1.5 + self:_rand() * 1.5
+        end
+    end
+    if self.glance == "camera" then
+        want = toCam
+    elseif self.glance == "player" and tdx * tdx + tdy * tdy > 100 then
+        want = math.deg(math.atan(tdy, tdx))
+    end
+    return want
+end
+
 -- 计算目标锚点。input 字段：
 --   player {X,Y,Z}, playerVel {X,Y,Z}, camYaw（度）, combat(bool), talking(bool)
 function Follow:anchor(input)
@@ -158,9 +202,10 @@ function Follow:anchor(input)
         local ix = cx + fx * ox + rx * oy
         local iy = cy + fy * ox + ry * oy
         local iz = az + 25 * sin(a * 1.5)
-        ax = lerp(ax, ix, self.idleBlend)
-        ay = lerp(ay, iy, self.idleBlend)
-        az = lerp(az, iz, self.idleBlend)
+        local ib = self.idleBlend * (1 - self.walkBlend)
+        ax = lerp(ax, ix, ib)
+        ay = lerp(ay, iy, ib)
+        az = lerp(az, iz, ib)
     end
 
     -- 站得更久：落到玩家肩上歇着（跟着玩家朝向，不随镜头转动绕圈）
@@ -175,6 +220,24 @@ function Follow:anchor(input)
         local py = p.Y + pry * ps - pfy * (c.PerchBack or 4)
         local pz = p.Z + (c.PerchHeight or 62)
         ax, ay, az = lerp(ax, px, pb), lerp(ay, py, pb), lerp(az, pz, pb)
+    end
+
+    -- 落地走路：站在镜头看得见的地上，跟着角色走（脚踩地面：地面高度 + 模型脚底到中心的距离）。
+    -- 12-14 实机：放在角色身边稍后，镜头从背后取景、画面底边在角色腰部，42cm 高的她正好出画。
+    -- 现在按镜头朝向放到角色前方 GroundAhead、侧面 GroundSide；镜头转动时慢慢跟过去，不会一转就跑
+    local wb = self.walkBlend
+    if input.canWalk and input.playerFootZ then
+        local fy2 = rad(self.groundYaw or input.camYaw or self.faceYaw or 0)
+        local wfx, wfy = cos(fy2), sin(fy2)
+        local wrx, wry = -sin(fy2), cos(fy2)
+        local gs = c.GroundSide or 80
+        if self.mode == "shoulder_left" then gs = -gs end
+        local ga = c.GroundAhead or 180
+        local gx = p.X + wrx * gs + wfx * ga + v.X * c.LeadSeconds
+        local gy = p.Y + wry * gs + wfy * ga + v.Y * c.LeadSeconds
+        self.groundSpot = { X = gx, Y = gy }
+        local gz = (type(input.groundZ) == "number" and input.groundZ or input.playerFootZ) + (input.footOffset or 21)
+        ax, ay, az = lerp(ax, gx, wb), lerp(ay, gy, wb), lerp(az, gz, wb)
     end
     return { X = ax, Y = ay, Z = az }
 end
@@ -198,15 +261,40 @@ function Follow:step(dt, input)
     self.idleBlend = self.idleBlend + (wantIdle - self.idleBlend) * min(1, dt * 1.2)
     -- 记下玩家移动方向；站着时玩家一般面朝最后走的方向
     if speed > 60 then self.faceYaw = math.deg(math.atan(v.Y, v.X)) end
-    -- 落肩：站够 PerchDelay 秒才落；一动就立刻起飞（起飞比落下快）
-    local perchOn = (c.IdleStyle or "perch") == "perch"
+    -- 落地走路：角色在地上走或站着、不在战斗时，落到身边地上跟着走；一跑、一跳、一打架就起飞。
+    -- 脚下是空的、和角色脚底差太多（台阶太高、悬崖）、离得太远要追，也先飞着
+    local wantWalk = 0
+    if input.canWalk and input.playerFootZ then
+        local airborne = abs(v.Z or 0) > (c.GroundAirSpeed or 80)
+        local gz = input.groundZ
+        -- 台阶：落地要高差小于 GroundLandStep，已经在地上要超过 GroundMaxStep 才起飞（12-14 实机卡在 70 附近来回落地、起飞）
+        local stepLimit = self.walkBlend > 0.5 and (c.GroundMaxStep or 90) or (c.GroundLandStep or 50)
+        local groundOk = gz ~= false and (type(gz) ~= "number" or abs(gz - input.playerFootZ) < stepLimit)
+        local far = false
+        if self.pos and input.player then
+            far = len3(self.pos.X - input.player.X, self.pos.Y - input.player.Y, 0) > (c.GroundCatchUp or 450)
+        end
+        if not input.combat and not airborne and groundOk and not far and speed < (c.GroundMaxSpeed or 420) then wantWalk = 1 end
+    end
+    -- 站位跟着镜头朝向，但慢慢转（约 1 秒跟上），镜头一晃她不会满地乱跑
+    local cy = input.camYaw or self.faceYaw or 0
+    if self.groundYaw == nil or self.walkBlend < 0.01 then self.groundYaw = cy
+    else self.groundYaw = self.groundYaw + angleDelta(self.groundYaw, cy) * min(1, dt * (c.GroundTurnRate or 1.2)) end
+    local wrate = wantWalk > self.walkBlend and (c.GroundLandRate or 1.6) or (c.GroundTakeoffRate or 5)
+    self.walkBlend = self.walkBlend + (wantWalk - self.walkBlend) * min(1, dt * wrate)
+    if self.walkBlend < 1e-3 then self.walkBlend = 0 end
+
+    -- 落肩：站够 PerchDelay 秒才落；一动就立刻起飞（起飞比落下快）。能下地走路时就在地上待着，不落肩
+    local perchOn = (c.IdleStyle or "perch") == "perch" and wantWalk == 0 and self.walkBlend < 0.5
     local wantPerch = (perchOn and self.idleTime > (c.PerchDelay or 7) and not input.talking) and 1 or 0
     local prate = wantPerch > self.perchBlend and 1.0 or 6.0
     self.perchBlend = self.perchBlend + (wantPerch - self.perchBlend) * min(1, dt * prate)
 
     -- 战斗姿态平滑过渡
     local wantCombat = input.combat and 1 or 0
-    self.combatBlend = self.combatBlend + (wantCombat - self.combatBlend) * min(1, dt * 5)
+    -- 进战斗快、出战斗慢：实玩一打一停，精灵在两个位置之间来回飞，看着忽远忽近、忽大忽小
+    local crate = wantCombat > self.combatBlend and 5 or 0.8
+    self.combatBlend = self.combatBlend + (wantCombat - self.combatBlend) * min(1, dt * crate)
 
     local target = self:anchor(input)
 
@@ -233,7 +321,8 @@ function Follow:step(dt, input)
                     ux, uy, uz = rx * sgn, ry * sgn, 0
                 end
                 local push = (need - lateral) * (1 - self.perchBlend) -- 落在肩上时和玩家重叠，不另外让开
-                target = { X = target.X + ux * push, Y = target.Y + uy * push, Z = target.Z + uz * push }
+                -- 在地上时只往旁边让，不往上下推（推下去就钻进地里了）
+                target = { X = target.X + ux * push, Y = target.Y + uy * push, Z = target.Z + uz * push * (1 - self.walkBlend) }
             end
         end
         if self.pos then
@@ -268,26 +357,35 @@ function Follow:step(dt, input)
 
     -- 悬浮起伏 + 情绪跳跃
     local bob = sin(self.t * 2 * pi * c.BobHz) * c.BobAmplitude * (1 + self.excite * 0.5) * (1 - 0.85 * self.perchBlend)
+        * (1 - self.walkBlend)
     local hopZ = 0
     if self.hop > 0 then
         local k = 1 - self.hop / 0.45
-        hopZ = sin(k * pi) * 28
+        hopZ = sin(k * pi) * 28 * (1 - 0.6 * self.walkBlend)
         self.hop = max(0, self.hop - dt)
     end
 
-    -- 朝向：快速移动时朝运动方向；静止/说话时面向镜头（让玩家看到脸）
+    -- 朝向：说话时转向玩家的角色（站长：像在跟角色说话，不要对着屏幕）；快速移动时朝运动方向；
+    -- 平时和角色看同一个方向、偶尔看一眼角色或镜头（见 idleYaw）
     local myspeed = len3(vel.X, vel.Y, 0)
     local camYaw = input.camYaw or 0
     local wantYaw
-    if myspeed > 80 and not input.talking then
+    local pl = input.player
+    local tdx, tdy = pl and (pl.X - p.X) or 0, pl and (pl.Y - p.Y) or 0
+    if input.talking and (c.TalkFacePlayer ~= false) and tdx * tdx + tdy * tdy > 100 then
+        wantYaw = math.deg(math.atan(tdy, tdx))
+    elseif myspeed > 80 and not input.talking then
         wantYaw = math.deg(math.atan(vel.Y, vel.X))
     elseif self.perchBlend > 0.5 and self.faceYaw then
-        wantYaw = self.faceYaw + 35 -- 落肩时和玩家看同一个方向，稍微侧过来一点
+        -- 落肩时和玩家看同一个方向，稍微侧过来一点；也会偶尔看一眼
+        wantYaw = self:idleYaw(dt, camYaw, tdx, tdy, self.faceYaw + 35)
     else
-        wantYaw = camYaw + 180 -- 面朝镜头
+        wantYaw = self:idleYaw(dt, camYaw, tdx, tdy)
     end
     local turn = min(1, dt * c.TurnRate)
-    self.yaw = self.yaw + angleDelta(self.yaw, wantYaw) * turn
+    local dyaw = angleDelta(self.yaw, wantYaw) * turn
+    local maxTurn = (c.MaxTurnSpeed or 300) * dt                  -- 转头再快也有个上限，大角度转身不会“甩”过去
+    self.yaw = self.yaw + math.max(-maxTurn, math.min(maxTurn, dyaw))
 
     -- 前倾/侧倾：按自身速度和加速度
     local fwdx, fwdy = cos(rad(self.yaw)), sin(rad(self.yaw))
@@ -295,7 +393,7 @@ function Follow:step(dt, input)
     local ax, ay = (vel.X - prevVX) / max(dt, 1e-3), (vel.Y - prevVY) / max(dt, 1e-3)
     local fwdSpeed = vel.X * fwdx + vel.Y * fwdy
     local latAcc = ax * rgtx + ay * rgty
-    local wantPitch = clamp(-fwdSpeed * 0.025, -c.MaxLean, c.MaxLean)
+    local wantPitch = clamp(-fwdSpeed * 0.025, -c.MaxLean, c.MaxLean) * (1 - 0.75 * self.walkBlend)   -- 走路不前倾
     local wantRoll = clamp(latAcc * 0.004, -c.MaxLean, c.MaxLean)
     self.pitch = self.pitch + (wantPitch - self.pitch) * min(1, dt * 6)
     self.roll = self.roll + (wantRoll - self.roll) * min(1, dt * 6)
@@ -330,10 +428,12 @@ function Follow:step(dt, input)
     local warped = ph + gp.down * sin(ph)
     local wing = gp.raise + sin(warped) * amp
     -- 落肩：翅膀收拢，偶尔轻轻抖一下
-    local pbw = self.perchBlend
+    local pbw = max(self.perchBlend, self.walkBlend)   -- 落肩、在地上走：翅膀都收着
     if pbw > 0.001 then
         local twitch = (sin(self.t * 0.9) > 0.985) and sin(self.t * 40) * 12 or 0
-        wing = lerp(wing, (c.PerchWingFold or -20) + twitch, pbw)
+        -- 实玩：落在肩上时翅膀一动不动，直愣愣的。收拢后也慢慢轻扇（约 0.7 次/秒，幅度 PerchFlutter 度）
+        local flutter = sin(self.t * 2 * pi * (c.PerchFlutterHz or 0.7)) * (c.PerchFlutter or 8)
+        wing = lerp(wing, (c.PerchWingFold or -20) + flutter + twitch, pbw)
     end
     -- 硬保险：无论如何一帧不超过 stepDeg
     if self.lastWing and not self.teleported then
@@ -343,8 +443,10 @@ function Follow:step(dt, input)
     self.lastWing = wing
 
     -- 每扇一下身体被托起一点（下拍时）；奔跑时一窜一窜往前
-    local liftZ = gp.lift * max(0, sin(warped)) * (1 - self.perchBlend)
-    local surge = gp.surge * sin(ph)
+    local liftZ = gp.lift * max(0, sin(warped)) * (1 - pbw)
+    -- 走路的步子：按自己的水平速度推进，步长 GroundStride 厘米（一步走半个相位）
+    self.stepPhase = (self.stepPhase + dt * myspeed / max(5, c.GroundStride or 22) * pi) % (2 * pi)
+    local surge = gp.surge * sin(ph) * (1 - self.walkBlend)
     local sfx, sfy = 0, 0
     if myspeed > 1 then sfx, sfy = vel.X / myspeed * surge, vel.Y / myspeed * surge end
     -- 呼吸式缩放 + 说话时的“嘴巴”节奏（身体轻微挤压）
@@ -356,14 +458,18 @@ function Follow:step(dt, input)
     local glow = clamp(0.65 + 0.35 * sin(self.t * 2 * pi * 0.5) * 0.5 + self.excite * 0.35, 0, 1.5)
 
     local cb = self.combatBlend
+    -- 跑起来稍微小一点（不挡前路），走路和站着是正常大小；慢慢变，不跳
+    local wantSize = (gname == "dash" and (c.DashScale or 0.8)) or (gname == "run" and (c.RunScale or 0.88)) or 1
+    self.sizeMul = (self.sizeMul or wantSize) + (wantSize - (self.sizeMul or wantSize)) * min(1, dt * 1.5)
     return {
         pos = { X = p.X + sfx, Y = p.Y + sfy, Z = p.Z + bob + hopZ + liftZ },
         target = target,
         yaw = self.yaw, pitch = self.pitch - gp.lean, roll = self.roll,
         wing = wing, scale = scale, glow = glow * (1 - (1 - (c.CombatLight or 0.35)) * cb),
-        scaleMul = 1 - (1 - (c.CombatScale or 0.75)) * cb,
+        scaleMul = (1 - (1 - (c.CombatScale or 1)) * cb) * self.sizeMul,
         combat = cb, gait = gname, tooClose = self.tooClose,
         teleported = self.teleported, speed = myspeed, idle = self.idleBlend, perch = self.perchBlend,
+        walk = self.walkBlend, step = self.stepPhase,
     }
 end
 

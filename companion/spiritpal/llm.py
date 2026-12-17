@@ -14,6 +14,14 @@ import httpx
 log = logging.getLogger("spiritpal.llm")
 
 
+class LLMDown(RuntimeError):
+    """本机大模型服务没开、也拉不起来。"""
+
+
+class LowVRAM(RuntimeError):
+    """显存太紧，这次先不问大模型（免得它分配失败崩掉、连带游戏一起崩）。"""
+
+
 @dataclass
 class Chunk:
     text: str = ""
@@ -107,6 +115,9 @@ class LLM:
         self.base = r["base"]
         self.model = r["model"]
         self.temperature = float(cfg.get("temperature", 0.8))
+        # 模型在显存里留多久（Ollama）。留久了第一句不用等重新加载，但这段时间显卡被占着，
+        # 电脑上还有别的程序要用显卡时别调太长
+        self.keep_alive = str(cfg.get("keep_alive", "30m"))
         self.think = bool(cfg.get("think", False))
         self.api_key = r["api_key"]
         self.num_ctx = int(cfg.get("num_ctx", 8192))
@@ -118,10 +129,105 @@ class LLM:
         if self.remote and self._vision is None:
             self._vision = bool(_VISION_NAME.search(self.model or ""))
 
+        # 显存保护（只对本地 Ollama）：剩余显存低于这两个数（MB）时，不带截图 / 先不问。0 = 关
+        self.vram_image_min = int(cfg.get("vram_image_min_mb", 1500))
+        self.vram_min = int(cfg.get("vram_min_mb", 600))
+        self.vram_free = None   # 测试时可以换成假函数
+        # 本机 Ollama 没开时自动拉起（auto_launch = false 关掉；launch 可填 Ollama 的路径）
+        self.auto_launch = bool(cfg.get("auto_launch", True))
+        self.launch = str(cfg.get("launch", "") or "")
+        self._launch_t = 0.0
+
+    def _vram_guard(self, messages: list[dict]) -> list[dict]:
+        if not self._local():
+            return messages
+        if not (self.vram_image_min or self.vram_min):
+            return messages
+        if self.vram_free is None:
+            from .vram import free_mb
+            self.vram_free = free_mb
+        free = self.vram_free()
+        if free is None:
+            return messages
+        if self.vram_min and free < self.vram_min:
+            log.warning("显存只剩 %d MB，这句先不问大模型（免得显存不够崩掉，连带游戏一起崩）", free)
+            raise LowVRAM(f"显存只剩 {free} MB")
+        if self.vram_image_min and free < self.vram_image_min and any(m.get("images") for m in messages):
+            log.info("显存只剩 %d MB，这次不带截图（看图要多占显存）", free)
+            out = []
+            for m in messages:
+                if m.get("images"):
+                    m = {k: v for k, v in m.items() if k != "images"}
+                    m["content"] = str(m.get("content", "")) + "\n（这次没看画面：显卡太忙了。别假装看到了画面，只按文字回答。）"
+                out.append(m)
+            return out
+        return messages
+
+    def _local(self) -> bool:
+        return self.provider == "ollama" and self.base.split("//")[-1].startswith(("127.0.0.1", "localhost"))
+
+    def _launch_cmd(self) -> list[str] | None:
+        """怎么拉起本机的 Ollama：[llm] launch 填了就用它；Windows 上找默认安装位置；再不行用 ollama serve。"""
+        import os
+        import shutil
+        from pathlib import Path
+
+        if self.launch:
+            return [self.launch]
+        if os.name == "nt":
+            app = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama app.exe"
+            if app.exists():
+                return [str(app)]
+        exe = shutil.which("ollama")
+        return [exe, "serve"] if exe else None
+
+    def ensure_server(self, wait: float = 30.0) -> bool:
+        """本机 Ollama 没开就拉起来（12-14 实测：电脑重启后 Ollama 没自启，她一直“积极拒绝”、不说话）。
+        每分钟最多试一次。返回服务现在能不能连上。"""
+        import socket
+        import subprocess
+        import time
+        from urllib.parse import urlparse
+
+        u = urlparse(self.base)
+
+        def up():
+            try:
+                with socket.create_connection((u.hostname or "127.0.0.1", u.port or 11434), timeout=1.0):
+                    return True
+            except OSError:
+                return False
+        if up():
+            return True
+        if not self._local() or not self.auto_launch or time.time() - self._launch_t < 60:
+            return False
+        self._launch_t = time.time()
+        cmd = self._launch_cmd()
+        if not cmd:
+            log.warning("本机大模型服务没开，也没找到 Ollama，没法自动拉起")
+            return False
+        log.info("本机大模型服务没开，自动拉起：%s", " ".join(cmd))
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+            subprocess.Popen(cmd, creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except OSError as e:
+            log.warning("拉起 Ollama 失败：%s", e)
+            return False
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            if up():
+                log.info("大模型服务起来了")
+                return True
+            time.sleep(0.5)
+        log.warning("等了 %d 秒大模型服务还没起来", int(wait))
+        return False
+
     def check(self) -> str | None:
         """返回 None 表示正常，否则返回给人看的错误说明。"""
-        if self.remote:
+        if self.remote:   # 远程接口：不去拉起本机 Ollama
             return self._check_remote()
+        self.ensure_server()
         try:
             if self.provider == "ollama":
                 r = self.client.get(f"{self.base}/api/tags")
@@ -185,27 +291,31 @@ class LLM:
         return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
 
     def stream(self, messages: list[dict], tools: list[dict] | None = None,
-               max_tokens: int = 400) -> Iterator[Chunk]:
+               max_tokens: int = 400, temperature: float | None = None) -> Iterator[Chunk]:
         if tools and not self.tools_supported:
             tools = None
+        temp = self.temperature if temperature is None else float(temperature)
+        messages = self._vram_guard(messages)
+        if self._local() and not self.ensure_server(wait=20):
+            raise LLMDown(f"连不上本机大模型服务 {self.base}")
         try:
             if self.provider == "ollama":
-                yield from self._ollama(messages, tools, max_tokens)
+                yield from self._ollama(messages, tools, max_tokens, temp)
             else:
-                yield from self._openai(messages, tools, max_tokens)
+                yield from self._openai(messages, tools, max_tokens, temp)
         except httpx.HTTPStatusError as e:
             body = e.response.text[:300] if e.response is not None else ""
             if e.response is not None and e.response.status_code == 400 and _has_image(messages):
                 # 模型看不了图：记下来，这次去掉图片重试，以后也不再截图
                 log.info("模型 %s 不支持看图，去掉图片重试", self.model)
                 self._vision = False
-                yield from self.stream(_drop_images(messages), tools, max_tokens)
+                yield from self.stream(_drop_images(messages), tools, max_tokens, temperature)
                 return
             if tools and ("tool" in body.lower() or e.response.status_code == 400):
                 # 模型不支持工具调用：关掉工具重试
                 log.info("模型不支持工具调用，改用关键词触发攻略搜索")
                 self.tools_supported = False
-                yield from self.stream(messages, None, max_tokens)
+                yield from self.stream(messages, None, max_tokens, temperature)
                 return
             if self.remote and e.response is not None:
                 msg = remote_error(e.response.status_code, self.label)
@@ -213,15 +323,16 @@ class LLM:
                     raise RemoteError(msg) from e
             raise
 
-    def complete(self, messages: list[dict], max_tokens: int = 400) -> str:
-        return "".join(c.text for c in self.stream(messages, None, max_tokens))
+    def complete(self, messages: list[dict], max_tokens: int = 400, temperature: float | None = None) -> str:
+        return "".join(c.text for c in self.stream(messages, None, max_tokens, temperature))
 
     # ---------------------------------------------------------------- Ollama
-    def _ollama(self, messages, tools, max_tokens):
+    def _ollama(self, messages, tools, max_tokens, temp=None):
         body = {
             "model": self.model, "messages": messages, "stream": True,
-            "options": {"temperature": self.temperature, "num_predict": max_tokens, "num_ctx": self.num_ctx},
-            "keep_alive": "30m",
+            "options": {"temperature": self.temperature if temp is None else temp, "num_predict": max_tokens,
+                        "num_ctx": self.num_ctx},
+            "keep_alive": self.keep_alive,
         }
         if not self.think:
             body["think"] = False
@@ -233,7 +344,7 @@ class LLM:
                 if not self.think and "think" in r.text.lower():
                     # 老版本 Ollama 不认识 think 参数
                     self.think = True
-                    yield from self._ollama(messages, tools, max_tokens)
+                    yield from self._ollama(messages, tools, max_tokens, temp)
                     return
                 r.raise_for_status()
             for line in r.iter_lines():
@@ -254,9 +365,9 @@ class LLM:
                 yield Chunk(text=msg.get("content", "") or "", tool_calls=calls, done=d.get("done", False))
 
     # ---------------------------------------------------------------- OpenAI 兼容
-    def _openai(self, messages, tools, max_tokens):
+    def _openai(self, messages, tools, max_tokens, temp=None):
         body = {"model": self.model, "messages": messages, "stream": True,
-                "temperature": self.temperature, "max_tokens": max_tokens}
+                "temperature": self.temperature if temp is None else temp, "max_tokens": max_tokens}
         body.update(self._extra)
         if tools:
             body["tools"] = tools

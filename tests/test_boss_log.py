@@ -12,6 +12,8 @@ with tempfile.TemporaryDirectory() as d:
     b.memory = Memory(Path(d) / "m.json")
     b.session = {"start": 0, "deaths": 0, "beaten": [], "met": []}
     b.banter_on = False
+    from collections import deque
+    b._events, b._last_fight = deque(maxlen=40), 0.0
 
     def ev(**k):
         e = dict(k)
@@ -28,7 +30,7 @@ with tempfile.TemporaryDirectory() as d:
     b.memory.data["boss_log"]["鬼王"]["_last_seen"] -= 30
     e = ev(type="boss_appeared", boss="鬼王")
     n = Brain.boss_note("boss_appeared", e)
-    assert "第 2 次" in n and "30%" in n, n
+    assert "第 2 次" in n and "不到一半" in n and "%" not in n, n  # 不给百分比（回放：“残 8%”）
     e = ev(type="boss_gone", boss="鬼王", likelyDefeated=True)
     assert "挑战了 2 次" in Brain.boss_note("boss_gone", e)
     rec = Memory(Path(d) / "m.json").data["boss_log"]["鬼王"]
