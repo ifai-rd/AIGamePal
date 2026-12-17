@@ -35,6 +35,7 @@ def test_size_by_gait_and_perch_flutter():
     L = new_lua()
     r = L.execute(r'''
     local cfg = require("config")
+    cfg.IdleStyle = "perch"   -- 默认改成飘在身边（12-16），这里测落肩
     local F = require("follow")
     local function run(speed, secs)
       local f = F.new(cfg)

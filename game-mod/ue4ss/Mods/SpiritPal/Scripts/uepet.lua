@@ -135,18 +135,120 @@ function M.build(body, cfg)
     local staleNote = M.clearStale(comp, mesh)
     U.ok(comp, "SetCastShadow", cfg.PetCastShadow ~= false)
     local matNote = "包里自带材质"
+    if (cfg.PetMatProbe or 0) > 0 then pcall(M.probeMaterial, comp) end
+    -- 运行时改材质标量参数（只在生成宠物时做一次，给槽 0 做一个动态材质实例）：
+    --   PetMatScalars = "Roughness_Min=0.7;Roughness_Max=1"（下划线当空格）。第二十五轮：她被竹林染绿，试着提高粗糙度下限压环境反光
+    --   PetMatFade = 数：旧的排查开关，等于 "Fade=数"（第二十四轮查过，对显示没影响）
+    local scal = cfg.PetMatScalars
+    if type(scal) ~= "string" or scal == "" then scal = nil end
+    if tonumber(cfg.PetMatFade) then scal = (scal and scal .. ";" or "") .. "Fade=" .. tostring(cfg.PetMatFade) end
+    -- 12-17 站长：衣服贴图很白很亮、又灰灰脏脏的。颜色（Albedo Controls：R 饱和度、G 亮度、B 对比度）原来打包时写死，
+    -- 现在也能在 settings.txt 里实时试：PetMatVectors = "Albedo_Controls=1.2,0.8,1.3,0"
+    local vecs = cfg.PetMatVectors
+    if type(vecs) ~= "string" or vecs == "" then vecs = nil end
+    if scal or vecs then
+        pcall(function()
+            local m0 = U.call(comp, "GetMaterial", 0)
+            local mid = U.valid(m0) and U.call(comp, "CreateDynamicMaterialInstance", 0, m0, FName("None"))
+            if not U.valid(mid) then U.log("材质参数：做不出动态材质实例"); return end
+            for item in (vecs or ""):gmatch("[^;]+") do
+                local k, a, b, c_, d = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,?%s*([-%d%.]*)%s*$")
+                if k then
+                    k = k:gsub("_", " "):gsub("%s+$", "")
+                    local col = { R = tonumber(a), G = tonumber(b), B = tonumber(c_), A = tonumber(d) or 0 }
+                    local ok = U.ok(mid, "SetVectorParameterValue", FName(k), col)
+                    U.log(string.format("材质颜色参数：%s 设成 %s,%s,%s,%s（%s）", k, a, b, c_, tostring(col.A), ok and "成功" or "失败"))
+                end
+            end
+            for item in (scal or ""):gmatch("[^;]+") do
+                local k, v = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*$")
+                if k and tonumber(v) then
+                    k = k:gsub("_", " "):gsub("%s+$", "")
+                    local ok = U.ok(mid, "SetScalarParameterValue", FName(k), tonumber(v))
+                    local back = U.call(mid, "K2_GetScalarParameterValue", FName(k))
+                    U.log(string.format("材质参数：%s 设成 %s（%s），读回 %s", k, v, ok and "成功" or "失败", tostring(back)))
+                end
+            end
+        end)
+    end
     -- PetMaterial：
     --   auto（默认）：模型槽上是包里带的材质实例（MI_<名字>，打包时用“替身母材质”接到游戏角色材质上、贴图烹好写死）就用它；
     --     不是的话（旧包）按 char 处理。12-15 实机：这样宠物有颜色、受光照，和游戏角色一个质感。
     --   keep：不动模型槽上的材质；char：运行时借场景里角色身上的材质、换上我们的贴图（贴图参数要写到材质图层 0）；
     --   skin：不受光照的 Widget3DPassThrough（骨骼模型上不显示，留作对照）；也可以写包里某个材质的名字
     local want = cfg.PetMaterial
+    if (want == nil or want == "" or want == "auto") and (cfg.HumanMaterial or "") ~= "" then
+        -- 人形宠物（有姿势表 pose_<名字>.lua）默认用 HumanMaterial（12-17 站长：不受光版颜色对了；受光版留着切换用）
+        local nm = path and (path:match("/SK_([%w_]+)%.") or path:match("/SK_([%w_]+)$"))
+        local okp, lib = false, "模型路径里找不到 SK_<名字>"
+        if nm then okp, lib = pcall(require, "pose_" .. nm:lower()) end
+        local isHuman = okp and type(lib) == "table" and lib.poses ~= nil
+        if isHuman then want = cfg.HumanMaterial end
+        -- 12-17 实机第四十六轮：默认 HumanMaterial=unlit 没生效（还是写实材质），打一行日志查是哪一步没成立
+        U.log(string.format("材质选择：PetMaterial=%s，HumanMaterial=%s，姿势表 pose_%s：%s → 用 %s",
+            tostring(cfg.PetMaterial), tostring(cfg.HumanMaterial), tostring(nm and nm:lower()),
+            isHuman and "有" or ("没有（" .. tostring(okp and "没有 poses" or lib) .. "）"), tostring(want)))
+    else
+        U.log(string.format("材质选择：PetMaterial=%s，HumanMaterial=%s", tostring(want), tostring(cfg.HumanMaterial)))
+    end
     if want == nil or want == "" or want == "auto" then
         local m0 = U.call(comp, "GetMaterial", 0)
         local full = U.valid(m0) and (U.str(U.call(m0, "GetFullName")) or "") or ""
         want = (full:find("/AIGamePal/", 1, true) and full:find("MI_", 1, true)) and "keep" or "char"
     end
-    if want == "char" or want == "skin" then
+    if want == "unlit" then
+        -- 12-17（对比 DigitalLife 卡通材质）：借来的写实角色材质被光照和色调映射压得发灰发绿。
+        -- 改借游戏里不受光的特效母材质（默认 M_FX_ClipMaster_001，遮罩、MainTex 贴图），贴上包里的普通贴图 T_<名字>
+        local parent = U.load(cfg.PetUnlitParent or
+            "/PBZVFXPack/VFX/A_Materials/Template/Original/M_FX_ClipMaster_001.M_FX_ClipMaster_001")
+        local dir = path:match("^(.*)/[^/]*$") or ""
+        local pname = path:match("/SK_([%w_]+)%.") or path:match("/SK_([%w_]+)$") or ""
+        -- 12-17 站长：不受光版又黄又亮，要莫兰迪那种颜色。贴图可以从另一个包拿（PetUnlitTexture 写包名，比如 AureliaR52M），
+        -- 那个包用 rig_humanoid.py --tex-vivid 0 --tex-morandi 打；写实版还用模型自己包里的贴图
+        local ut = M.unlitTextureName(cfg)
+        if type(ut) == "string" and ut ~= "" and ut ~= "auto" then
+            if not ut:find("/", 1, true) then ut = ("/Game/AIGamePal/%s/T_%s.T_%s"):format(ut, ut, ut) end
+        else
+            ut = nil
+        end
+        local tex = (ut and U.load(ut)) or U.load(dir .. "/T_" .. pname .. ".T_" .. pname)
+        if ut and tex then pname = ut:match("/T_([%w_]+)%.") or pname end
+        if not parent then
+            matNote = "不受光材质加载不了（PetUnlitParent）"
+        elseif not tex then
+            matNote = "不受光材质：包里找不到普通贴图 T_" .. pname
+        else
+            local n = tonumber((U.call(comp, "GetNumMaterials"))) or 1
+            local okn = 0
+            for i = 0, math.max(0, n - 1) do
+                local mid = U.call(comp, "CreateDynamicMaterialInstance", i, parent, FName("None"))
+                if U.valid(mid) then
+                    okn = okn + 1
+                    U.ok(mid, "SetTextureParameterValue", FName(cfg.PetUnlitTexParam or "MainTex"), tex)
+                    -- 额外参数：PetUnlitScalars = "名=值;…"，PetUnlitVectors = "名=R,G,B,A;…"（特效材质的参数名本身带下划线，原样用）
+                    for item in (cfg.PetUnlitScalars or ""):gmatch("[^;]+") do
+                        local k, v = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*$")
+                        if k then U.ok(mid, "SetScalarParameterValue", FName((k:gsub("%s+$", ""))), tonumber(v)) end
+                    end
+                    -- 亮度（12-17 站长：不受光版有点太亮，和游戏光照不搭）。实机第四十六轮：Main_Color_0 的 RGB 调不暗，
+                    -- A 通道是遮罩（必须 1）；唯一有效的是 Tex_Color_Pow（贴图颜色的幂，越大中间调越暗）。亮度 0.8 ≈ Pow 1.3
+                    -- 设置页的“模型亮度”（PetBrightness，默认 1）乘上去
+                    local br = (tonumber(cfg.PetUnlitBrightness) or 0.7) * (tonumber(cfg.PetBrightness) or 1)
+                    -- 设置页“对比度”（PetContrast，默认 1）也乘在这里：Pow 越大，对比和饱和越高、中间调越暗
+                    U.ok(mid, "SetScalarParameterValue", FName("Tex_Color_Pow"), (1 + (1 - br) * 1.5) * (tonumber(cfg.PetContrast) or 1))
+                    for item in (cfg.PetUnlitVectors or ""):gmatch("[^;]+") do
+                        local k, a, b, c_, d = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,?%s*([-%d%.]*)%s*$")
+                        if k then
+                            U.ok(mid, "SetVectorParameterValue", FName((k:gsub("%s+$", ""))),
+                                { R = tonumber(a), G = tonumber(b), B = tonumber(c_), A = tonumber(d) or 1 })
+                        end
+                    end
+                end
+            end
+            matNote = ("不受光材质 %d 槽，贴图 T_%s"):format(okn, pname)
+        end
+        U.log("材质：" .. matNote)
+    elseif want == "char" or want == "skin" then
         local nm = U.call(comp, "GetNumMaterials")
         local n = tonumber(nm) or 1
         local okn, bad, why = 0, 0, nil
@@ -183,7 +285,7 @@ function M.build(body, cfg)
             matNote = "材质加载不了 " .. mp
         end
     end
-    if want == "keep" or not (want == "char" or want == "skin") then
+    if want == "keep" or not (want == "char" or want == "skin" or want == "unlit") then
         -- 写出现在每个槽实际用的材质，确认用的是包里哪一个
         local used = {}
         local n = tonumber((U.call(comp, "GetNumMaterials"))) or 0
@@ -197,6 +299,9 @@ function M.build(body, cfg)
     if mode == "anim" then U.ok(comp, "SetAnimationMode", 1) end   -- 1 = 直接放动作资源（不用动画蓝图）
     local s = cfg.PetScale or 1
     local foot = cfg.PetFootOffset or 20
+    -- 变大以后脚要往下放（12-17 实机：1.2 米时 PetFootOffset 60 合适）：比默认 37 厘米每高 1 厘米多放 0.5 厘米。
+    -- 只对人形宠物（姿势表）生效，别的模型照旧
+    if cfg.PetAnimMode == "bones" then foot = foot + math.max(0, 43 * (cfg.Scale or 1) * s - (cfg.SizeBaseH or 37)) * (cfg.SizeFootK or 0.5) end
     local hy = math.rad(cfg.PetYaw or 0) / 2
     U.ok(comp, "K2_SetRelativeTransform", {
         Translation = { X = 0, Y = 0, Z = -foot },
@@ -247,6 +352,13 @@ function M.build(body, cfg)
             end
         end
         note = note .. "；转骨头动（" .. (#found > 0 and table.concat(found, " ") or "没找到能动的骨头") .. "）"
+        local P, pn = M.loadPoses(comp, path)
+        if P then
+            pet.poses = P
+            note = note .. "；关键姿势 " .. pn
+        end
+        pet.eyes = M.findEyes(comp)
+        if pet.eyes then note = note .. "；会眨眼" end
     end
     if staleNote then note = note .. "；" .. staleNote end
     return pet, note
@@ -335,15 +447,547 @@ function M.pose(pet, m)
             Scale3D = { X = s * h.Scale3D.X, Y = s * h.Scale3D.Y, Z = s * h.Scale3D.Z },
         }, false, {}, true)
     end
+    local P = pet.poses
+    M.blinkStep(pet, m)
+    local done = M.poseStep(pet, P, m)
+    if m.flowDebug and P and P.flowOf and P.flowOf["twintail3.L"] then M.flowDebug(pet, P, m, done) end
+    local flowing = M.flowStep(pet, P, m, done) > 0 or (P and P.flow and #P.flow > 0 and (m.flowPerFrame or 2) > 0)
     local roles = pet.roles or {}
     local n = #roles
     for i, role in ipairs(roles) do
-        if n <= 2 or ((m.frame or 0) % 2) == (i % 2) then
-            local d = m.part(role)
-            local q = M.qmul(M.rotToQuat(d), pet.bones[role])
+        -- 有飘荡骨头时双马尾、裙摆的总根不再设（它们不动了，省下的调用给飘荡）
+        local skip = flowing and (role == "hair" or role == "skirt")
+        if not skip and not done[role] and (n <= 2 or ((m.frame or 0) % 2) == (i % 2)) then
+            local d = M.poseSway(P, role, m.part(role))
+            local base = pet.bones[role]
+            if P and P.cur[role] then base = M.qmul(P.cur[role], base) end
+            local q = M.qmul(M.rotToQuat(d), base)
             U.ok(pet.comp, "SetBoneRotationByName", FName(role), M.quatToRot(q), 1)
         end
     end
+end
+
+-- 材质排查（PetMatProbe=1，默认关）：12-16 站长说她的衣服像半透明、背景从身后透过来。
+-- 生成宠物时把槽 0 材质的父链、混合模式、着色模型、所有标量/向量/贴图参数写进日志，只读，只在生成时做一次
+function M.probeMaterial(comp)
+    local function nm(o) return U.valid(o) and (U.str(U.call(o, "GetFullName")) or "?") or "无" end
+    local function fstr(f)
+        local ok, v = pcall(function() return f:ToString() end)
+        return ok and v or tostring(f)
+    end
+    local function prop(o, k)
+        local ok, v = pcall(function() return o[k] end)
+        if not ok or v == nil then return "?" end
+        if type(v) == "userdata" then
+            local ok2, n = pcall(function() return v:ToString() end)
+            if ok2 then return n end
+        end
+        return tostring(v)
+    end
+    local m = U.call(comp, "GetMaterial", 0)
+    local depth = 0
+    while U.valid(m) and depth < 8 do
+        local lines = { "材质排查 第" .. depth .. "层 " .. nm(m) }
+        for _, k in ipairs({ "BlendMode", "ShadingModel", "TwoSided", "bUsedWithSkeletalMesh", "DitheredLODTransition",
+                             "bScreenSpaceReflections", "OpacityMaskClipValue" }) do
+            lines[#lines + 1] = k .. "=" .. prop(m, k)
+        end
+        for _, arr in ipairs({ "ScalarParameterValues", "VectorParameterValues", "TextureParameterValues" }) do
+            pcall(function()
+                local a = m[arr]
+                if not a then return end
+                a:ForEach(function(_, e)
+                    local v = e:get()
+                    local n = fstr(v.ParameterInfo.Name)
+                    local val
+                    if arr == "ScalarParameterValues" then val = string.format("%.3f", v.ParameterValue)
+                    elseif arr == "VectorParameterValues" then
+                        local c = v.ParameterValue
+                        val = string.format("(%.2f,%.2f,%.2f,%.2f)", c.R, c.G, c.B, c.A)
+                    else val = nm(v.ParameterValue) end
+                    lines[#lines + 1] = arr:sub(1, 1) .. ":" .. n .. "=" .. val
+                end)
+            end)
+        end
+        U.log(table.concat(lines, "；"))
+        local ok, par = pcall(function() return m.Parent end)
+        if not ok or not U.valid(par) then break end
+        m, depth = par, depth + 1
+    end
+end
+
+-- ---------------- 关键姿势（12-16 金发女王）
+-- 游戏放打包动作必崩（12-14 大肥鱼、12-16 金发女王都试过），所以人形宠物在 Blender 里先把动作挑几帧做成“关键姿势表”
+-- （tools/ue_pet/rig_humanoid.py 生成 Scripts/pose_<名字>.lua：每根骨头相对静止姿势的转角），
+-- 这里按状态挑一个姿势，在 PoseBlend 秒里从当前姿势平滑转过去：
+--   停着悬停 hover、快飞 flyfast、说话 talk、落地站着/走 stand、小动作 wave stretch scratch doze；正常跟飞就是静止姿势（飞行姿势）。
+-- 引擎调用：只在切换的那一秒里、每帧轮流设表里三分之一的骨头（约 17 根，按父在前的顺序）；切换完就不再调用，
+-- 平时还是原来的“几根骨头轮流轻摆”。
+M.ID = { X = 0, Y = 0, Z = 0, W = 1 }
+
+-- 眨眼（12-17 站长：不会眨眼，有点愣）：模型里每只眼睛有一根骨头 eye.L / eye.R（rig_humanoid.py 加的，管眼珠、上睫毛、
+-- 眼角线），骨头朝上。眨眼 = 沿骨头那根轴把眼睛压扁，睫毛合到眼睛下沿成一条线（Blender 里看过）。
+-- 一次眨眼：半闭 → 闭 → 半闭 → 睁，只在变化的那一帧设（每步两只眼 2 次引擎调用，几秒一次）
+-- 不受光版用哪张贴图（包名）。设置页“饱和度”（PetSaturation）：材质没有饱和度参数，打包时按几档饱和度各烘一张贴图
+-- （PetUnlitSatSet = 包名前缀，PetUnlitSatLevels = "70,80,90,100"，包名 = 前缀 .. 档位），滑块取最近的一档；没配就用 PetUnlitTexture
+function M.unlitTextureName(cfg)
+    local set, sat = cfg.PetUnlitSatSet, tonumber(cfg.PetSaturation)
+    if type(set) == "string" and set ~= "" and sat then
+        local best, bd
+        for lv in tostring(cfg.PetUnlitSatLevels or ""):gmatch("%d+") do
+            local d = math.abs(tonumber(lv) / 100 - sat)
+            if not bd or d < bd then best, bd = lv, d end
+        end
+        if best then return set .. best end
+    end
+    return cfg.PetUnlitTexture
+end
+
+function M.findEyes(comp)
+    local eyes = {}
+    for _, side in ipairs({ "L", "R" }) do
+        for _, nm in ipairs({ "eye." .. side, "eye_" .. side }) do
+            local idx = tonumber((U.call(comp, "GetBoneIndex", FName(nm))))
+            if idx and idx >= 0 then eyes[#eyes + 1] = FName(nm); break end
+        end
+    end
+    if #eyes == 0 then return nil end
+    -- 第四十八轮实机：骨头在组件空间的缩放不是 1（导入时整体放大了，约 26.9），直接设 1 眼睛就缩没了。先读出原来的缩放，压扁时乘上去
+    local rest = {}
+    for i, nm in ipairs(eyes) do
+        local sc = U.call(comp, "GetBoneScaleByName", nm, 1)
+        local x, y, z = sc and tonumber(sc.X), sc and tonumber(sc.Y), sc and tonumber(sc.Z)
+        rest[i] = (x and y and z and x > 0 and y > 0 and z > 0) and { X = x, Y = y, Z = z } or nil
+    end
+    if not rest[1] then U.log("眨眼：读不到眼睛骨头原来的缩放，不眨"); return nil end
+    U.log(string.format("眨眼：眼睛骨头原来的缩放 %.2f %.2f %.2f", rest[1].X, rest[1].Y, rest[1].Z))
+    return { names = eyes, rest = rest, level = 1, next = nil }
+end
+
+-- 这一刻眼睛睁开多少（1 = 睁，0 = 闭），纯 Lua
+function M.blinkLevel(E, now, m)
+    if m.eyesClosed then return 0 end
+    local every = math.max(0.5, m.blinkEvery or 4)
+    -- 12-17 站长：说话时眨得勤一点。人说话时比安静时眨得多（约多一半），而且常在开口、转头看人的时候眨一下
+    -- 第四十九轮实机：说话标记会抖（约 1.4 秒一跳），每跳一次都“开口眨一下”，结果一直眨。
+    -- 说话要稳 0.5 秒才算开口；开口、转头这种顺势眨一下，5 秒内最多一次
+    local talking = m.talking and true or false
+    if talking ~= E.talkRaw then E.talkRaw, E.talkSince = talking, now end
+    local talkOn = talking and (now - (E.talkSince or now)) >= 0.5
+    if talkOn then every = every * (m.blinkTalkMul or 0.6) end
+    local function nudge(delay)
+        if E.next and E.next - now > 0.3 and now - (E.nudged or -99) >= (m.blinkNudgeGap or 5) then
+            E.next, E.nudged = now + delay, now
+        end
+    end
+    if talkOn ~= (E.wasTalking or false) then
+        E.wasTalking = talkOn
+        if talkOn then nudge(0.1) end   -- 开口时眨一下
+    end
+    local turning = math.abs(m.glanceHead or 0) > 8
+    if turning ~= (E.wasTurning or false) then
+        E.wasTurning = turning
+        if turning then nudge(0.05) end   -- 转头看人时眨一下
+    end
+    E.next = E.next or (now + every * (0.5 + math.random()))
+    local d = now - E.next
+    if d < 0 then return 1 end
+    local bt = math.max(0.03, m.blinkTime or 0.12)
+    local q = bt / 4
+    if d < q then return 0.5 end
+    if d < 3 * q then return 0 end
+    if d < 4 * q then return 0.5 end
+    -- 下一次：平均 blinkEvery 秒，偶尔（约 15%）连眨两下
+    -- 第五十轮实机：安静时每分钟 23 次、出现三连眨。连眨的第二下不再接连眨；顺势眨的冷却从 3 秒加到 5 秒
+    if not E.dbl and math.random() < 0.15 then
+        E.next, E.dbl = now + 0.2, true
+    else
+        E.next, E.dbl = now + every * (0.5 + math.random()), false
+    end
+    return 1
+end
+
+function M.blinkStep(pet, m)
+    local E = pet.eyes
+    if not E or (m.blink or 1) <= 0 then return end
+    local lv = M.blinkLevel(E, m.t or 0, m)
+    if lv ~= E.level then
+        E.level = lv
+        local sq = lv >= 1 and 1 or (lv > 0 and 0.5 or (m.blinkClosed or 0.1))
+        local axis = m.blinkAxis or "Y"
+        for i, nm in ipairs(E.names) do
+            local r = E.rest[i] or E.rest[1]
+            local sc = { X = r.X, Y = r.Y, Z = r.Z }
+            if axis == "all" then
+                sc = { X = r.X * sq, Y = r.Y * sq, Z = r.Z * sq }
+            elseif sc[axis] then
+                sc[axis] = sc[axis] * sq
+            end
+            U.ok(pet.comp, "SetBoneScaleByName", nm, sc, 1)
+        end
+    end
+end
+
+function M.loadPoses(comp, path)
+    local nm = path and (path:match("/SK_([%w_]+)%.") or path:match("/SK_([%w_]+)$"))
+    if not nm then return nil end
+    local ok, lib = pcall(require, "pose_" .. nm:lower())
+    if not ok or type(lib) ~= "table" or type(lib.bones) ~= "table" or type(lib.poses) ~= "table" then return nil end
+    -- 12-16 实机：双马尾（twintail1.L …）摆了姿势也不动。骨头名里的点，虚幻导入时可能换成了下划线，两种都试；找不到的写进日志
+    local rest, bones, fname, missing = {}, {}, {}, {}
+    for _, b in ipairs(lib.bones) do
+        local rot
+        for _, nm in ipairs({ b, (b:gsub("%.", "_")) }) do
+            local idx = tonumber((U.call(comp, "GetBoneIndex", FName(nm))))
+            rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(nm), 1) or nil
+            if rot then
+                fname[b] = FName(nm)
+                break
+            end
+        end
+        if rot then
+            rest[b] = M.rotToQuat(rot)
+            bones[#bones + 1] = b
+        else
+            missing[#missing + 1] = b
+        end
+    end
+    if #bones == 0 then return nil end
+    local names = {}
+    for k in pairs(lib.poses) do names[#names + 1] = k end
+    table.sort(names)
+    -- 飘荡（12-16 站长：头发和裙摆像一块塑料片）：双马尾前三节 + 裙摆 8 片，每帧轮流设两三根，各自错开相位小幅摆
+    local flow = {}
+    for _, b in ipairs({ "twintail1.L", "twintail1.R", "twintail2.L", "twintail2.R", "twintail3.L", "twintail3.R" }) do
+        if rest[b] then
+            local k = tonumber(b:match("twintail(%d)"))
+            flow[#flow + 1] = { b = b, kind = "tail", k = k, side = b:sub(-1) == "L" and 1 or -1 }
+        end
+    end
+    for i = 0, 7 do
+        local b = "skirt" .. i
+        local idx = tonumber((U.call(comp, "GetBoneIndex", FName(b))))
+        local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(b), 1) or nil
+        if rot then
+            rest[b] = M.rotToQuat(rot)
+            fname[b] = FName(b)
+            flow[#flow + 1] = { b = b, kind = "skirt", a = 2 * math.pi * i / 8, i = i }
+        end
+    end
+    local note = table.concat(names, " ") .. "（" .. #bones .. " 根骨头，飘荡 " .. #flow .. " 根"
+        .. (#missing > 0 and ("，找不到 " .. table.concat(missing, " ")) or "") .. "）"
+    local flowOf, tailFlow, skirtFlow = {}, {}, {}
+    for _, f in ipairs(flow) do
+        flowOf[f.b] = f
+        if f.kind == "tail" then tailFlow[#tailFlow + 1] = f else skirtFlow[#skirtFlow + 1] = f end
+    end
+    -- 迎风扬起的方向（12-17 站长：起飞往前冲时两条长发也要飘起来）：用姿势表里快飞和站立两个姿势的差，
+    -- 正负号、轴向都从做好的姿势里来，不用猜虚幻的坐标轴
+    local wind = {}
+    local pf, ps = lib.poses.flyfast, lib.poses.stand
+    if pf and ps then
+        for _, f in ipairs(tailFlow) do
+            local a, b = pf[f.b], ps[f.b]
+            if a and b then
+                local qa = { X = a[1], Y = a[2], Z = a[3], W = a[4] }
+                local qb = { X = -b[1], Y = -b[2], Z = -b[3], W = b[4] }   -- 站立姿势取逆
+                wind[f.b] = M.qmul(qa, qb)
+            end
+        end
+    end
+    return { lib = lib, bones = bones, rest = rest, fname = fname, flow = flow, flowOf = flowOf, tailFlow = tailFlow,
+        skirtFlow = skirtFlow, wind = wind, flowAt = 0, tailAt = 0, skirtAt = 0, cur = {}, from = {}, to = false, t = 1 }, note
+end
+
+-- 现在该摆哪个姿势（纯 Lua）。nil = 静止姿势
+-- opts：{ talkPose = 说话时摆说话姿势（默认不摆）, actPoses = 小动作摆姿势表里的抬手姿势（默认不摆） }
+function M.posePick(P, st, talking, act, force, opts)
+    local poses = P.lib.poses
+    opts = opts or {}
+    -- 排查用：settings.txt 里写 PoseForce<Tab>wave 就一直摆这个姿势（rest = 静止姿势），空着就按状态选
+    if force and force ~= "" then
+        if force == "rest" then return nil end
+        if poses[force] then return force end
+    end
+    -- 12-16 站长：手抬起来就不放下，说话时不需要抬手，保持漂浮就好。挥手、伸懒腰这些抬手姿势默认也不摆
+    if opts.actPoses and act and poses[act] then return act end
+    local s = M.stateOf(st, opts.talkPose and talking)
+    if opts.talkPose and talking and (s == "fly" or s == "perch" or s == "hover") then s = "talk" end
+    if s == "walk" or s == "idle" or s == "perch" then s = "hover" end
+    -- 12-17 站长：主角已经站稳了，她还一只脚翘着摆飞行姿势。她自己停下来时会慢慢飘、被推开一点，速度一会儿过 60，
+    -- 就一直在飞行姿势（静止姿势本身就是飞行姿势，腿往后屈）。改成：速度过 flyEnter 才进飞行，降到 flyExit 以下就回漂浮
+    if P.lib.poses.stand then
+        local sp = (st and st.speed) or 0
+        -- 12-17 站长（老问题，又出现）：角色走几步停下，她还翘着脚保持飞行姿势。只看她自己的速度不够：
+        -- 停下后她还在飘、被防遮挡推开、补位，速度可能一直在出飞行线上面。所以再看角色：
+        -- 角色站定超过 landStill 秒、她也离自己的位置不远（lag 小于 landLag，不是在追），就一定落停，不管她自己的速度；
+        -- 这种时候也不准再起飞（除非离得远了要追）
+        local settled = st ~= nil and (st.still or 0) > (opts.landStill or 0.6) and (st.lag or 0) < (opts.landLag or 120) or false
+        if P.flying then
+            if sp < (opts.flyExit or 120) or settled then P.flying = false end
+        elseif sp > (opts.flyEnter or 150) and not settled then
+            P.flying = true
+        end
+        if settled and (s == "fly" or s == "flyfast") then s = "hover" end
+        if (s == "fly" or s == "flyfast") and not P.flying then s = "hover" end
+    end
+    -- 12-16 站长：停下后她一直用像在飞的姿势（两手张开）停在旁边。停着就用一个待机漂浮姿势：
+    -- 身子直、腿自然垂下、手放松垂在身侧（姿势表里的 stand），手、头发、裙摆的轻摆另外叠
+    if s == "hover" and poses.stand then s = "stand" end
+    if poses[s] then return s end
+    return nil
+end
+
+function M.slerp(a, b, k)
+    local d = a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.W * b.W
+    local bx, by, bz, bw = b.X, b.Y, b.Z, b.W
+    if d < 0 then d, bx, by, bz, bw = -d, -bx, -by, -bz, -bw end
+    local ka, kb
+    if d > 0.9995 then
+        ka, kb = 1 - k, k
+    else
+        local th = math.acos(d)
+        local sn = math.sin(th)
+        ka, kb = math.sin((1 - k) * th) / sn, math.sin(k * th) / sn
+    end
+    local q = { X = a.X * ka + bx * kb, Y = a.Y * ka + by * kb, Z = a.Z * ka + bz * kb, W = a.W * ka + bw * kb }
+    local l = math.sqrt(q.X * q.X + q.Y * q.Y + q.Z * q.Z + q.W * q.W)
+    if l > 0 then q.X, q.Y, q.Z, q.W = q.X / l, q.Y / l, q.Z / l, q.W / l end
+    return q
+end
+
+-- 摆着姿势时手的轻摆收小：轻摆是按“手垂着”调的（往外张、一前一后），手举起来时同样的转角会让两只手往里收、一高一低
+-- （12-16 实机：伸懒腰左手只到头顶高度、两手不对称）
+M.POSE_ARM_SWAY = 0.2
+M.POSE_ARMS_UP = { wave = true, stretch = true, scratch = true, talk = true }   -- 手抬起来的姿势才收小（悬停时手照常轻轻飘）
+function M.poseSway(P, role, d)
+    if P and P.to and M.POSE_ARMS_UP[P.to] and d and role:match("^arm_") then
+        local k = M.POSE_ARM_SWAY
+        return { Pitch = (d.Pitch or 0) * k, Yaw = (d.Yaw or 0) * k, Roll = (d.Roll or 0) * k }
+    end
+    return d
+end
+
+-- 一根飘荡骨头现在的转角（组件空间四元数）。t：秒，amp：倍数
+function M.flowQuat(f, t, amp, bobHz, H)
+    local pi2 = 2 * math.pi
+    amp = amp or 1
+    if f.kind == "tail" and H and (H.lift or 0) > 0.02 then
+        -- 迎风飘（12-17 站长：往前飞时长发要扬起来、快速摆，要像有空气流动）。像旗子：
+        -- 频率随风速升高（相位是累加出来的，变速时不跳）；一道波从发根传到发梢（越往后越晚半拍），越往发梢摆得越大；
+        -- 左右两束错开一点，不同步
+        local L = math.min(1.3, H.lift)
+        local ph = (H.ph or 0) - f.k * 1.1 + (f.side > 0 and 0 or 1.9)
+        local quiet = math.max(0, 1 - L)
+        local ax = (math.rad(3 + 1.5 * f.k) * quiet + math.rad(H.flapDeg or 6) * (0.4 + 0.35 * f.k) * L) * amp * math.sin(ph)
+        local ay = (math.rad(2.5 + 1 * f.k) * quiet + math.rad((H.flapDeg or 6) * 0.6) * (0.4 + 0.3 * f.k) * L) * amp
+            * math.sin(ph * 0.83 + 1.3)
+        local sx, sy = math.sin(ax / 2), math.sin(ay / 2)
+        return M.qmul({ X = sx, Y = 0, Z = 0, W = math.cos(ax / 2) }, { X = 0, Y = sy, Z = 0, W = math.cos(ay / 2) })
+    end
+    if f.kind == "tail" then
+        -- 双马尾：越往发梢摆得越大、越慢半拍，左右两束错开
+        -- 12-16 实机第十一轮：发尾摆得偏快（连拍有运动模糊），频率和幅度都降一点
+        local ph = t * pi2 * 0.2 - f.k * 0.9 + (f.side > 0 and 0 or 2.2)
+        local ax = math.rad(3 + 1.5 * f.k) * amp * math.sin(ph)                 -- 前后
+        local ay = math.rad(2.5 + 1 * f.k) * amp * math.sin(ph * 0.73 + 1.3)  -- 左右
+        local sx, sy = math.sin(ax / 2), math.sin(ay / 2)
+        return M.qmul({ X = sx, Y = 0, Z = 0, W = math.cos(ax / 2) }, { X = 0, Y = sy, Z = 0, W = math.cos(ay / 2) })
+    end
+    if f.kind == "skirt" and H and (H.lift or 0) > 0.02 and (H.skirt or 0) > 0 then
+        -- 迎风裙摆（12-17 站长：飞的时候裙摆也要快速摆，要符合物理）。往前飞时风从前面来：
+        -- 前片被风压向腿（往里收一点），后片被兜起来往外掀（掀得最多），两侧居中；
+        -- 再叠一层拍打：波从前片往后片传（后片晚半拍），后缘像旗尾摆得最大，频率比头发低（裙片面积大、更重）。
+        -- 掀起角度有上限（SkirtWindMaxDeg），不会翻上去穿模
+        local L = math.min(1.3, H.lift)
+        local back = (1 - math.cos(f.a)) / 2          -- 0 = 正前，1 = 正后
+        local side = math.sin(f.a) >= 0 and 0 or 0.6  -- 左右两边错开一点，不对称才像风
+        local mx = math.rad(H.skirtMax or 22)
+        local flare = math.rad(H.skirtDeg or 16) * L * (back * 1.0 - (1 - back) * 0.35)
+        local ph = (H.ph or 0) * 0.62 - back * 2.2 + side
+        local flap = math.rad(H.skirtFlapDeg or 5) * L * (0.35 + 0.65 * back) * math.sin(ph)
+        local quiet = math.max(0, 1 - L)
+        local th0 = -math.rad(3.5) * amp * quiet * math.sin(t * pi2 * 0.45 - f.i * pi2 / 8 * 2)
+        local th = math.max(-mx, math.min(mx, (flare + flap) * amp)) + th0
+        local sn = math.sin(th / 2)
+        return { X = math.sin(f.a) * sn, Y = math.cos(f.a) * sn, Z = 0, W = math.cos(th / 2) }
+    end
+    -- 裙摆：一圈波浪绕着转，每片往外、往里轻轻扇（绕这片的切线转；Blender 的切线轴 (cos a, sin a, 0) 换到虚幻是 (sin a, cos a, 0)）
+    local th
+    if bobHz then
+        -- 分层漂浮：裙摆跟着身体起伏扇，比身体领先一点（约 35°），各片再错开一点像波浪（12-16 晚，参考数字生命的披风）
+        th = -math.rad(3.5) * amp * math.sin(t * pi2 * bobHz + 0.7 + 0.6 - f.i * 0.5)
+    else
+        th = -math.rad(3.5) * amp * math.sin(t * pi2 * 0.45 - f.i * pi2 / 8 * 2)
+    end
+    local sn = math.sin(th / 2)
+    return { X = math.sin(f.a) * sn, Y = math.cos(f.a) * sn, Z = 0, W = math.cos(th / 2) }
+end
+
+-- 排查双马尾抖动（HumanFlowDebug=1）：每 5 秒连着 30 帧，在设骨头之前读左发梢（twintail3.L）现在的位置、朝向，
+-- 和“想要的朝向”一起写进日志。能看出：位置有没有一帧一帧跳、朝向是不是被别处改掉
+function M.flowDebug(pet, P, m, done)
+    local t = m.t or 0
+    if t % 5 > 0.5 then return end
+    local b = "twintail3.L"
+    local fn = P.fname[b] or FName(b)
+    local loc = U.call(pet.comp, "GetBoneLocationByName", fn, 1)
+    local rot = U.call(pet.comp, "GetBoneRotationByName", fn, 1)
+    local want = M.qmul(M.flowQuat(P.flowOf[b], t, m.flowAmp), M.qmul(P.cur[b] or M.ID, P.rest[b]))
+    local w = M.quatToRot(want)
+    local function f(v) return v and string.format("%.2f", tonumber(v) or 0) or "?" end
+    U.log(string.format("飘荡排查 帧%d t=%.2f 位置(%s,%s,%s) 朝向(%s,%s,%s) 想要(%.2f,%.2f,%.2f)%s",
+        m.frame or 0, t, f(loc and loc.X), f(loc and loc.Y), f(loc and loc.Z),
+        f(rot and rot.Pitch), f(rot and rot.Yaw), f(rot and rot.Roll), w.Pitch, w.Yaw, w.Roll, done[b] and " 本帧姿势表设过" or ""))
+end
+
+-- 迎风扬起（纯 Lua，每帧一次）：H.lift 0～1 跟着她自己的速度走，用欠阻尼弹簧（头发有惯性）：
+-- 起飞时头发慢半拍才扬起，停下时落下来还会往下多甩一点再回来（后摇）。H.ph 是摆动相位，频率随风速升高
+function M.hairWind(P, m)
+    local H = P.hair or { lift = 0, v = 0, ph = 0 }
+    P.hair = H
+    local dt = math.min(0.1, m.dt or 1 / 60)
+    local sp = (m.st and m.st.speed) or 0
+    local want = 0
+    if (m.hairWind or 1) > 0 then
+        want = math.max(0, math.min(1, (sp - (m.hairWindFrom or 80)) / math.max(1, (m.hairWindFull or 520) - (m.hairWindFrom or 80))))
+        want = want ^ 0.8
+    end
+    -- 风不是一下子就有的：她加速要时间，气流也要建立，先过一层 0.15 秒的平滑，再给弹簧
+    H.wind = (H.wind or 0) + (want - (H.wind or 0)) * math.min(1, dt / (m.hairWindTau or 0.15))
+    want = H.wind
+    local w = 2 * math.pi * (m.hairHz or 1.1)
+    local z = m.hairDamp or 0.3
+    H.v = H.v + ((want - H.lift) * w * w - 2 * z * w * H.v) * dt
+    H.lift = math.max(-0.35, math.min(1.3, H.lift + H.v * dt))
+    -- 摆动频率：静风时 0.2 赫兹（原来的轻飘），满风速约 2.6 赫兹
+    local hz = 0.2 + (m.hairFlapHz or 2.4) * math.max(0, H.lift)
+    H.ph = (H.ph + dt * 2 * math.pi * hz) % (2 * math.pi * 1000)
+    H.flapDeg = m.hairFlapDeg or 6
+    H.skirt = m.skirtWind or 1
+    H.skirtDeg, H.skirtFlapDeg, H.skirtMax = m.skirtWindDeg or 16, m.skirtFlapDeg or 5, m.skirtWindMax or 22
+    return H
+end
+
+-- 每帧轮流设 n 根飘荡骨头（切换姿势中设过的跳过）。返回设了几根
+function M.flowStep(pet, P, m, done)
+    if not P or not P.flow or #P.flow == 0 then return 0 end
+    local H = M.hairWind(P, m)
+    local n = math.min(#P.flow, m.flowPerFrame or 2)
+    local cnt = 0
+    -- 迎风时摆得快：只轮流设双马尾（6 根，每 3 帧轮一遍，约 20 次/秒，跟得上 2～3 赫兹的摆动），裙摆在飞行姿势里本来就往后飘
+    -- 真快飞时（扬起过半，约 330 以上）裙摆也迎风（SkirtWind=1），每帧再多设一片裙摆；平常跟飞不多调：2 根头发 + 1 片裙摆，裙片每 8 帧轮一遍（约 7 次/秒，跟得上 1.5 赫兹的拍打）
+    local list, fast = P.flow, (H.lift > 0.2) and P.tailFlow and #P.tailFlow > 0
+    if fast then list = P.tailFlow end
+    local sk = fast and H.lift > 0.5 and (m.skirtWind or 1) > 0 and P.skirtFlow and #P.skirtFlow > 0
+    if sk then n = n + 1 end
+    for j = 1, n do
+        local f
+        if sk and j == n then
+            P.skirtAt = (P.skirtAt or 0) % #P.skirtFlow + 1
+            f = P.skirtFlow[P.skirtAt]
+        elseif fast then
+            P.tailAt = P.tailAt % #list + 1
+            f = list[P.tailAt]
+        else
+            P.flowAt = P.flowAt % #list + 1
+            f = list[P.flowAt]
+        end
+        if not done[f.b] then
+            local base = P.rest[f.b]
+            if P.cur[f.b] then base = M.qmul(P.cur[f.b], base) end
+            local wq = P.wind and P.wind[f.b]
+            if wq and H.lift ~= 0 then
+                -- 往后扬：快飞姿势里的扬起角度（约 20°）乘 hairWindMul（默认 1.8，满风速再扬约 35°）
+                base = M.qmul(M.slerp(M.ID, wq, H.lift * (m.hairWindMul or 1.8)), base)
+            end
+            base = M.qmul(M.flowQuat(f, m.t or 0, m.flowAmp, m.bobHz, H), base)
+            U.ok(pet.comp, "SetBoneRotationByName", P.fname[f.b] or FName(f.b), M.quatToRot(base), 1)
+            cnt = cnt + 1
+        end
+    end
+    return cnt
+end
+
+-- 腿上的骨头（大腿、小腿、脚）：切换姿势时要一起动，不然膝盖会反折
+function M.isLegBone(b)
+    return (b:find("^thigh") or b:find("^shin") or b:find("^foot") or b:find("^leg_")) and true or false
+end
+
+-- 每帧调用：选姿势、切换中就把表里的骨头设一遍。返回这一帧已经设过的骨头 { 名字 = true }
+function M.poseStep(pet, P, m)
+    local done = {}
+    if not P then return done end
+    local want = M.posePick(P, m.st, m.talking, m.act, m.force,
+        { talkPose = m.talkPose, actPoses = m.actPoses, flyEnter = m.flyEnter, flyExit = m.flyExit,
+          landStill = m.landStill, landLag = m.landLag }) or false
+    if want ~= P.to then
+        -- 12-16 实机：飘着时自己的速度一会儿过 60 一会儿不过，悬停和飞行姿势来回切，双马尾一甩一甩、腿一会儿弯一会儿直。
+        -- 按状态选出来的姿势要稳定 PoseHold 秒才换；小动作、说话、排查开关马上换
+        if want ~= P.pend then P.pend, P.pendT = want, 0 end
+        P.pendT = P.pendT + (m.dt or 1 / 60)
+        -- 12-16 站长：手“抬起来嗖一下又收回去”。说话时速度一会儿过快飞线一会儿不过，说话姿势马上进、过一会儿又被换掉，手就一抬一收。
+        -- 所以说话姿势也要稳一小会儿才进（0.25 秒），离开说话姿势要稳 1.5 秒
+        local now = (m.force and m.force ~= "") or (m.act and want == m.act)
+        local hold = m.hold or 0.6
+        -- 落地（从飞行回漂浮）多稳一会儿：刚停又走，不用腿收了又踢
+        if want == "talk" then hold = math.min(hold, 0.25) elseif P.to == "talk" then hold = math.max(hold, m.talkHold or 1.5) end
+        -- 第四十八轮实机：停下后要等速度降到门槛以下、再稳 0.6 秒才开始收腿，身子早就转正了，看着腿慢半拍。落停只稳一小会儿
+        if (P.to == false or P.to == "flyfast") and want and want ~= "flyfast" then hold = math.min(hold, m.landHold or 0.2) end
+        if now or P.pendT >= hold then
+            for _, b in ipairs(P.bones) do P.from[b] = P.cur[b] or M.ID end
+            -- 12-17 站长：起飞时“脚嗖一下就抬上去，然后就往前飞了”。进出飞行姿势（静止姿势 / flyfast）放慢：用 flyBlend 秒
+            local fly = function(x) return x == false or x == "flyfast" end
+            P.blendNow = (fly(want) ~= fly(P.to)) and math.max(m.blend or 0.45, m.flyBlend or 1.4) or (m.blend or 0.45)
+            P.legFirst = fly(P.to) and not fly(want)   -- 落停：腿先垂下、身子后回正；起飞：身子先倾、腿后跟上
+            U.log(string.format("姿势：%s → %s（速度 %d，%.1f 秒过去）", tostring(P.to or "飞行"), tostring(want or "飞行"),
+                math.floor((m.st and m.st.speed) or 0), P.blendNow))
+            P.to, P.t, P.pend = want, 0, nil
+        end
+    else
+        P.pend = nil
+    end
+    if P.t >= 1 then return done end
+    P.t = math.min(1, P.t + (m.dt or 1 / 60) / math.max(0.05, P.blendNow or m.blend or 0.45))
+    -- 姿势表约 17 根骨头（含双马尾三节）：切换中每帧轮流设三分之一，最后一下全设
+    local grp = P.t < 1 and ((m.frame or 0) % 3) or nil
+    local k = P.t * P.t * (3 - 2 * P.t)
+    -- 前摇后摇（12-17 站长：脚嗖一下抬上去就飞走了）：起飞时身子先倾、腿晚一点跟上；落停时腿先垂下、身子后回正。
+    -- legLag 是晚的那部分晚多少（比例），不像一下子整个人折过去
+    local lag = math.max(0, math.min(0.8, m.legLag or 0.35))
+    local tl = math.max(0, math.min(1, (P.t - lag) / (1 - lag)))
+    local kLate = tl * tl * (3 - 2 * tl)
+    local kLeg, kBody = kLate, k
+    if P.legFirst then
+        -- 第四十七轮实机：落停时腿照常速垂、要 1.2 秒，身子的前倾（跟随的前倾弹簧）0.6 秒就回正了，看着是身子先回正。
+        -- 落停时腿提前垂完（用前 1 - legLag 的时间），身子晚一点
+        -- 第四十九轮：腿用前 65% 还是和身子转正差不多同时，再快点：前 40% 垂完
+        local te = math.min(1, P.t / math.max(0.2, m.landLegFrac or 0.4))
+        kLeg, kBody = te * te * (3 - 2 * te), kLate
+    end
+    local target = want and P.lib.poses[want] or {}
+    for i, b in ipairs(P.bones) do
+      if not grp or (i % 3) == grp then
+        local tq = target[b]
+        tq = tq and { X = tq[1], Y = tq[2], Z = tq[3], W = tq[4] } or M.ID
+        -- 12-17 站长：落停时膝盖像反折。大腿在游戏里叫 leg_l / leg_r，原来只认 thigh，大腿被当成身子晚动，
+        -- 小腿先伸直、大腿还往后抬着，膝盖就反着弯了。大腿、小腿、脚必须同一个进度
+        local q = M.slerp(P.from[b], tq, M.isLegBone(b) and kLeg or kBody)
+        P.cur[b] = q
+        local fl0 = P.flowOf and P.flowOf[b]
+        if fl0 and (m.flowPerFrame or 2) > 0 then
+            -- 飘荡骨头（双马尾、裙摆）这里只更新目标角度，由飘荡轮流去设（省引擎调用；
+            -- 12-16 站长说双马尾疯狂抖：原来这里设不带飘荡的角度、下一帧飘荡又设带飘荡的，来回跳）
+            goto continue
+        end
+        local base = M.qmul(q, P.rest[b])
+        if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(M.poseSway(P, b, m.part(b))), base) end
+        U.ok(pet.comp, "SetBoneRotationByName", P.fname[b] or FName(b), M.quatToRot(base), 1)
+        done[b] = true
+        ::continue::
+      end
+    end
+    return done
 end
 
 -- 每帧调用：状态变了才放新的动作。act：待机小动作的代号（伸懒腰、挥手……有对应动作就放一次）
