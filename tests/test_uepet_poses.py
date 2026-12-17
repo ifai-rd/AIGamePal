@@ -75,6 +75,17 @@ def test_pose_table_loads_and_picks():
     assert pick("{ speed = 600 }", True, None, on) == "flyfast"
     assert pick("{ speed = 0 }", False, "wave", on) == "wave"
     assert pick("{ speed = 0 }", False, "spin", on) == "stand", "姿势表里没有的小动作照旧"
+    # 12-17 站长（老问题）：角色走几步停下，她自己还在飘、被推开，速度一直在飞行线上面，于是一直翘着脚。
+    # 角色站定 0.6 秒以上、她也不是在追（lag 小），就一定落停、也不再起飞
+    Pz.flying = False
+    assert pick("{ speed = 300, still = 0.1, lag = 30 }") is None, "角色刚停：照常飞"
+    assert pick("{ speed = 300, still = 1.0, lag = 30 }") == "stand", "角色站定了：她自己再快也落停"
+    assert not Pz.flying
+    for sp in (130, 200, 400, 700):
+        assert pick("{ speed = %d, still = 3, lag = 60 }" % sp) == "stand", sp
+    assert pick("{ speed = 400, still = 3, lag = 300 }") is None, "离得远、正在追：照常飞"
+    Pz.flying = False
+    assert pick("{ speed = 200, still = 0 }") is None, "角色在走：照常飞"
     force = lambda f: L.globals().P.posePick(Pz, L.eval("{ speed = 0 }"), False, None, f)  # noqa: E731
     assert force("wave") == "wave" and force("rest") is None and force("") == "stand"
 

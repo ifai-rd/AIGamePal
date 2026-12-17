@@ -715,11 +715,17 @@ function M.posePick(P, st, talking, act, force, opts)
     -- 就一直在飞行姿势（静止姿势本身就是飞行姿势，腿往后屈）。改成：速度过 flyEnter 才进飞行，降到 flyExit 以下就回漂浮
     if P.lib.poses.stand then
         local sp = (st and st.speed) or 0
+        -- 12-17 站长（老问题，又出现）：角色走几步停下，她还翘着脚保持飞行姿势。只看她自己的速度不够：
+        -- 停下后她还在飘、被防遮挡推开、补位，速度可能一直在出飞行线上面。所以再看角色：
+        -- 角色站定超过 landStill 秒、她也离自己的位置不远（lag 小于 landLag，不是在追），就一定落停，不管她自己的速度；
+        -- 这种时候也不准再起飞（除非离得远了要追）
+        local settled = (st.still or 0) > (opts.landStill or 0.6) and (st.lag or 0) < (opts.landLag or 120)
         if P.flying then
-            if sp < (opts.flyExit or 120) then P.flying = false end
-        elseif sp > (opts.flyEnter or 150) then
+            if sp < (opts.flyExit or 120) or settled then P.flying = false end
+        elseif sp > (opts.flyEnter or 150) and not settled then
             P.flying = true
         end
+        if settled and (s == "fly" or s == "flyfast") then s = "hover" end
         if (s == "fly" or s == "flyfast") and not P.flying then s = "hover" end
     end
     -- 12-16 站长：停下后她一直用像在飞的姿势（两手张开）停在旁边。停着就用一个待机漂浮姿势：
@@ -910,7 +916,8 @@ function M.poseStep(pet, P, m)
     local done = {}
     if not P then return done end
     local want = M.posePick(P, m.st, m.talking, m.act, m.force,
-        { talkPose = m.talkPose, actPoses = m.actPoses, flyEnter = m.flyEnter, flyExit = m.flyExit }) or false
+        { talkPose = m.talkPose, actPoses = m.actPoses, flyEnter = m.flyEnter, flyExit = m.flyExit,
+          landStill = m.landStill, landLag = m.landLag }) or false
     if want ~= P.to then
         -- 12-16 实机：飘着时自己的速度一会儿过 60 一会儿不过，悬停和飞行姿势来回切，双马尾一甩一甩、腿一会儿弯一会儿直。
         -- 按状态选出来的姿势要稳定 PoseHold 秒才换；小动作、说话、排查开关马上换

@@ -678,6 +678,8 @@ function Follow:step(dt, input)
         scaleMul = (1 - (1 - (c.CombatScale or 1)) * cb) * self.sizeMul,
         combat = cb, gait = gname, tooClose = self.tooClose,
         teleported = self.teleported, speed = myspeed, idle = self.idleBlend, perch = self.perchBlend,
+        still = self.idleTime,                       -- 角色站着不动多少秒了（人形宠物落停用，见 uepet.posePick）
+        lag = len3(target.X - p.X, target.Y - p.Y, 0), -- 她离自己该在的位置还差多远（厘米，水平）
         walk = self.walkBlend, step = self.stepPhase,
         talking = input.talking and true or false,
         glanceHead = self.glanceHead or 0,           -- 看一眼时头额外转的角度（人形宠物，见 idleYaw 的 gl）   -- 在说话（整句话期间一直为真；头部挤压是一跳一跳的，不能拿来判断）
