@@ -613,7 +613,9 @@ function M.blinkStep(pet, m)
     local lv = M.blinkLevel(E, m.t or 0, m)
     if lv ~= E.level then
         E.level = lv
-        local sq = lv >= 1 and 1 or (lv > 0 and 0.5 or (m.blinkClosed or 0.1))
+        -- 闭眼压扁到多少：姿势表里写了就用这只宠物自己的（yolumo 眼珠有绿边，0.1 还露着，要 0.02），否则用 config
+        local closed = pet.poses and pet.poses.lib and tonumber(pet.poses.lib.blinkClosed) or m.blinkClosed or 0.1
+        local sq = lv >= 1 and 1 or (lv > 0 and 0.5 or closed)
         local axis = m.blinkAxis or "Y"
         for i, nm in ipairs(E.names) do
             local r = E.rest[i] or E.rest[1]

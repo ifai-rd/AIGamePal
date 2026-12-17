@@ -7,6 +7,13 @@
     blender -b -P tools/ue_pet/rig_humanoid.py -- 输入.glb 输出文件夹 [--preview]
     （也可以 pip install bpy 后直接 python rig_humanoid.py -- ...）
 
+两种体型（--profile）：
+- girl（默认）：金发女王那种穿裙子、双马尾、由很多零件拼成的人形，下面 1～8 步都按她写的。
+- creature（12-17 加，给 GPT 做的 yolumo）：一整块连着的圆身子小动物，没有裙子、头发。关节表用 CREATURE_JOINTS
+  （GPT 交接说明里量的），不分零件、不补髋，接缝顶点合并后用 Blender 自动权重；姿势用 c_float_ops / c_fly_ops
+  （手垂在肚子两侧、飞时略前倾收腿、说话只转头）；默认不调暖白、不调鲜艳，先看原色；眨眼压扁到 0.02（写进姿势表）。
+    python tools/ue_pet/rig_humanoid.py -- assets/pets/yolumo/yolumo.glb 输出文件夹 --profile creature --preview
+
 做了什么：
 1. 读入模型，按“互不相连的部件”分组，再按位置认出是头、双马尾、身子、袖子、手臂、手指、裙子、腿、鞋。
 2. 补结构（12-16 检查发现衣服下面没有身体）：在裙子里补一个髋部（白色衬裤），腿往后弯时大腿根不会露出空洞。
@@ -39,8 +46,15 @@ from mathutils import Matrix, Vector
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 if len(argv) < 2:
-    raise SystemExit("用法：rig_humanoid.py -- 输入.glb 输出文件夹 [--preview] [--size 512] [--height 43] [--rest fly|a] [--turn 90]")
+    raise SystemExit("用法：rig_humanoid.py -- 输入.glb 输出文件夹 [--preview] [--size 512] [--height 43] [--rest fly|a] [--turn 90]"
+                     " [--profile girl|creature]")
 SRC, OUT = argv[0], argv[1]
+# 体型（12-17 加）：girl = 金发女王那种穿裙子、双马尾、拆成很多零件的人形（默认）；
+# creature = yolumo 那种一整块连着的圆身子小动物（没有裙子、头发），关节表用 CREATURE_JOINTS，权重用 Blender 自动权重
+PROFILE = argv[argv.index("--profile") + 1] if "--profile" in argv else "girl"
+if PROFILE not in ("girl", "creature"):
+    raise SystemExit("--profile 只能是 girl 或 creature：" + PROFILE)
+CREATURE = PROFILE == "creature"
 PREVIEW = "--preview" in argv
 SIZE = int(argv[argv.index("--size") + 1]) if "--size" in argv else 512
 # 导出高度（厘米）。12-16 实机：160 厘米原大要 PetScale=0.27 才和大肥鱼一样大（约 43 厘米）。导出时直接缩好，游戏里 PetScale=1
@@ -53,10 +67,11 @@ REST = argv[argv.index("--rest") + 1] if "--rest" in argv else "fly"
 TURN_DEG = float(argv[argv.index("--turn") + 1]) if "--turn" in argv else 90.0
 # 白色部分（裙子、丝袜、袖子）往暖白、米白靠，再压暗一点：12-16 实机游戏的光把白裙子、白丝袜照得发蓝发白，
 # 像灯笼一样亮；打包调色参数和混合图都试过，几乎没用。--warm-whites 0 关掉
-WARM_WHITES = float(argv[argv.index("--warm-whites") + 1]) if "--warm-whites" in argv else 1.0
+WARM_WHITES = float(argv[argv.index("--warm-whites") + 1]) if "--warm-whites" in argv else (0.0 if CREATURE else 1.0)
 # 12-17 对比（DigitalLife 的卡通材质 vs 游戏借来的写实材质）：同一张贴图在写实材质下被光照和色调映射压淡，
 # 发白发灰。打包前先在贴图上补回来：饱和度、对比度提高，亮部压一点。--tex-vivid 0 关掉，1 是默认强度
-TEX_VIVID = float(argv[argv.index("--tex-vivid") + 1]) if "--tex-vivid" in argv else 1.0
+# 小动物（--profile creature）默认 0：GPT 12-17 交接 yolumo 时要先看原图配色进游戏的样子，再定补偿
+TEX_VIVID = float(argv[argv.index("--tex-vivid") + 1]) if "--tex-vivid" in argv else (0.0 if CREATURE else 1.0)
 # 12-17 站长：不受光版又黄又亮，要莫兰迪那种不那么亮的颜色。--tex-morandi 饱和度,明度,灰度混合[,对比度]（比如 0.70,0.88,0.10），
 # 给不受光版单独出一个包用（配 --tex-vivid 0）；游戏里 PetUnlitTexture 写这个包的名字，写实版仍用原来的包
 TEX_MORANDI = ([float(x) for x in argv[argv.index("--tex-morandi") + 1].split(",")]
@@ -84,6 +99,23 @@ PARENT = {
     "upperarm": "chest", "forearm": "upperarm", "hand": "forearm",
     "thigh": "pelvis", "shin": "thigh", "foot": "shin",
 }
+# 圆身子小动物 yolumo（GPT 12-17 交付，assets/pets/yolumo/HANDOFF.md 里的肩、肘、腕、髋、膝、踝、脖子坐标）。
+# 身高也是 1.6 米；肚子圆、腿短，手臂垂在肚子两侧。--profile creature 时用这张表
+CREATURE_JOINTS = {
+    "pelvis": ((0, 0.0, 0.53), (0, 0.0, 0.79)),
+    "spine": ((0, 0.0, 0.79), (0, 0.005, 1.0)),
+    "chest": ((0, 0.005, 1.0), (0, 0.01, 1.2)),
+    "neck": ((0, 0.01, 1.2), (0, 0.015, 1.293)),
+    "head": ((0, 0.015, 1.293), (0, 0.015, 1.58)),
+    "upperarm.L": ((0.256, 0.028, 1.159), (0.452, 0.056, 0.904)),
+    "forearm.L": ((0.452, 0.056, 0.904), (0.501, 0.009, 0.67)),
+    "hand.L": ((0.501, 0.009, 0.67), (0.52, 0.0, 0.55)),
+    "thigh.L": ((0.205, 0.007, 0.526), (0.195, 0.024, 0.3)),
+    "shin.L": ((0.195, 0.024, 0.3), (0.197, 0.057, 0.12)),
+    "foot.L": ((0.197, 0.057, 0.12), (0.23, -0.1, 0.02)),
+}
+if CREATURE:
+    JOINTS = CREATURE_JOINTS
 # 双马尾骨链：从发圈往下沿发束中心
 TAIL_PTS = [(0.146, 0.078, 1.494), (0.182, 0.104, 1.407), (0.21, 0.121, 1.27),
             (0.27, 0.165, 1.132), (0.298, 0.176, 1.007), (0.312, 0.171, 0.88)]
@@ -103,7 +135,7 @@ def N(name):
 
 # 贴图修补（12-16 检查：后脑发片贴图上画了一道锯齿分缝，近看像头裂开）。
 # 每项 (上, 下, 左, 右)，像素坐标（2048 贴图、左上角为原点）：这几行用上下两行的颜色渐变盖掉。换模型要重新找
-TEXTURE_FIXES = [(1044, 1078, 440, 735)]
+TEXTURE_FIXES = [] if CREATURE else [(1044, 1078, 440, 735)]
 # 眼睛（12-17 站长：不会眨眼，有点愣）：眼珠是脸前面单独的两小片（每只 44 个顶点），贴图在 UV 这个范围
 # （u 左、u 右、v 下、v 上，Blender UV 原点在左下）。脸的贴图上眼珠后面本来就画着闭眼的睫毛线，
 # 所以给每只眼睛一根骨头 eye.L / eye.R：管眼珠，加上旁边的上睫毛、睫毛尖、眼角线这几小片（不含眉毛），
@@ -111,6 +143,9 @@ TEXTURE_FIXES = [(1044, 1078, 440, 735)]
 EYE_UV = (0.18, 0.38, 0.04, 0.19)
 EYE_PIVOT = 0.15   # 压扁的中心在眼珠高度的这个比例（从下往上）：睫毛往下合到这里
 EYE_EXTRA_TOP = 0.014   # 睫毛这些小片的上沿最多高出眼珠这么多（米），再高是眉毛，不算
+# 闭眼时压扁到原来的多少，写进 pose_<名字>.lua，游戏里优先用它（没写就用 config 的 BlinkClosed）。
+# yolumo 的眼珠有一圈绿边，0.1 还露着，GPT 在 Blender 里比过 0.02 才像闭上
+BLINK_CLOSED = 0.02 if CREATURE else None
 
 
 def warm_whites(px, amount):
@@ -324,6 +359,11 @@ def build_armature(eyes=None):
                 par + ".R" if par in ("upperarm", "forearm", "thigh", "shin") else par)
         else:
             add(name, h, t, par)
+    if CREATURE:   # 没有裙子、头发
+        for side, piv in (eyes or {}).items():
+            add(f"eye.{side}", piv, (piv[0], piv[1], piv[2] + 0.02), "head")
+        bpy.ops.object.mode_set(mode="OBJECT")
+        return rig
     add("hair", (0, 0.06, 1.47), (0, 0.13, 1.42), "head")       # 双马尾总根（后脑），没有权重，转它两条一起甩
     add("skirt", (0, SKIRT_CY, SKIRT_TOP), (0, SKIRT_CY, SKIRT_BOT + 0.1), "pelvis")   # 裙摆总根
     for side, f in (("L", lambda p: p), ("R", mirror)):
@@ -436,6 +476,7 @@ def apply_pose(rig, ops, lift=0.0, turn=0.0):
     bpy.context.view_layer.update()
     root = rig.pose.bones["root"]
     root.matrix = Matrix.Translation((0, 0, lift)) @ Matrix.Rotation(math.radians(turn), 4, "Z") @ root.matrix
+    ops = [op for op in ops if N(op[0]) in rig.pose.bones]   # 小动物没有双马尾、裙摆，那些转角跳过
     order = sorted(range(len(ops)), key=lambda i: (bone_depth(rig, ops[i][0]), i))
     for i in order:
         name, axis, deg = ops[i]
@@ -475,6 +516,8 @@ def fly_ops(lean=24.0, arms_back=40.0, arms_out=12.0, knee=70.0, thigh=30.0, oth
             skirt_back=7.0, head_up=None):
     """飞行姿势（参考站长给的图）：身体前倾、双臂往后张开、左腿屈膝往后、双马尾往后飘。
     角度都绕世界轴（右手定则）：绕 X 转正角度 = 朝下的骨头往后（+Y）摆、朝上的骨头往前（-Y）倒。"""
+    if CREATURE:   # 圆身子：前倾、手往后摆都减半，短腿往后收
+        return c_fly_ops(lean * 0.5, arms_back * 0.4, knee * 0.5, thigh * 0.8)
     head_up = lean * 0.75 if head_up is None else head_up
     ops = [("pelvis", X, lean), ("chest", X, -lean / 3), ("head", X, -head_up), ("head", Z, -8)]
     ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -arms_out * sg), (f"upperarm.{s}", X, arms_back),
@@ -484,6 +527,28 @@ def fly_ops(lean=24.0, arms_back=40.0, arms_out=12.0, knee=70.0, thigh=30.0, oth
             ("thigh.R", X, thigh * 0.2), ("shin.R", X, other_knee), ("foot.R", X, 30)]
     ops += tails_ops(tail_back)
     ops += skirt_ops(skirt_back, 3.0, 6.0)
+    return ops
+
+
+# ---------------- 圆身子小动物（--profile creature）的姿势
+# GPT 12-17 交接（yolumo）：要保留原图那种呆呆的、慢半拍的感觉。悬停时双臂自然垂在肚子两侧，不要平举；
+# 飞行时身体略前倾、短腿往后收、手臂轻轻摆；说话只轻轻转头，不挥手。
+# 手臂本来就贴着肚子垂着，往里收会插进肚子，所以只往外、往后转，角度都小
+def c_float_ops(bob=0.0, arm=0.0, leg=0.0):
+    ops = [("pelvis", X, 3 + bob), ("chest", X, -bob * 0.5), ("head", X, -2)]
+    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -(3 + arm * 0.5) * sg), (f"upperarm.{s}", X, 3 - arm * 0.3),
+                                (f"forearm.{s}", X, -6)])
+    ops += [("thigh.L", X, 10 + leg * 0.5), ("shin.L", X, 15 + leg * 0.5), ("foot.L", X, 20),
+            ("thigh.R", X, 6 - leg * 0.3), ("shin.R", X, 20 - leg * 0.3), ("foot.R", X, 18)]
+    return ops
+
+
+def c_fly_ops(lean=12.0, arms_back=16.0, knee=35.0, thigh=24.0):
+    ops = [("pelvis", X, lean), ("chest", X, -lean / 3), ("head", X, -lean * 0.7)]
+    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -4 * sg), (f"upperarm.{s}", X, arms_back),
+                                (f"forearm.{s}", X, arms_back * 0.2)])
+    ops += [("thigh.L", X, thigh), ("shin.L", X, knee), ("foot.L", X, 25),
+            ("thigh.R", X, thigh * 0.7), ("shin.R", X, knee * 0.8), ("foot.R", X, 25)]
     return ops
 
 
@@ -507,6 +572,8 @@ def bell(u, edge=0.2):
 def stand_ops(breath=0.0, sway=0.0):
     """站着：手臂比 A 字站姿收一点，自然下垂。"""
     ops = [("pelvis", Y, sway), ("chest", X, -breath), ("head", X, breath * 0.5)]
+    if CREATURE:   # 手本来就垂在肚子两侧，不再往里收
+        return ops
     ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, 14 * sg), (f"forearm.{s}", X, -8)])
     ops += tails_ops(0, sway * 0.5)
     return ops
@@ -525,6 +592,8 @@ def float_ops(bob=0.0, arm=0.0, leg=0.0):
     躯干略前倾 5°、头相对后仰 4°；两手往外张 30° 左右自然下垂、肘几乎直；大腿近乎竖直，
     两条小腿往后收、一条弯得少（约 40°）一条弯得多（约 75°），不对称更自然；脚尖绷直。
     说话和闲着的小动作都在这上面做。bob/arm/leg：随时间的小幅变化，由 a_float 给（游戏里另有 Lua 叠加）。"""
+    if CREATURE:
+        return c_float_ops(bob, arm, leg)
     ops = [("pelvis", X, 5 + bob), ("chest", X, -1 - bob * 0.5), ("head", X, -4), ("head", Y, 2)]
     # 第二十九轮实机：手贴着身体被双马尾挡住、正面看不见。改成离身体约 45°（Y 取负是往外张），前臂再往外、往前一点，手离开身体和头发
     ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -(14 + arm) * sg), (f"upperarm.{s}", X, 4 - arm * 0.3),
@@ -548,6 +617,8 @@ def stand_float_ops(bob=0.0, arm=0.0, leg=0.0):
     """站稳后的待机（12-17 站长：主角站稳了，她还一只脚翘着，像在飞）。
     上身和手沿用 float_ops；腿自然垂下：大腿竖直，小腿只弯十度左右、两条略有差别，脚尖朝下。"""
     ops = [o for o in float_ops(bob, arm, 0.0) if not o[0].startswith(("thigh", "shin", "foot"))]
+    if CREATURE:   # 短腿直直垂着
+        return ops + [("thigh.L", X, 2 + leg * 0.3), ("shin.L", X, 4), ("thigh.R", X, -1 - leg * 0.2), ("shin.R", X, 3)]
     ops += [("thigh.L", X, -2 - leg * 0.3), ("shin.L", X, 12 + leg * 0.5), ("foot.L", X, 30),
             ("thigh.R", X, 2 + leg * 0.2), ("shin.R", X, 8 - leg * 0.3), ("foot.R", X, 26),
             ("thigh.L", Y, -2), ("thigh.R", Y, 2)]
@@ -589,6 +660,8 @@ def make_fly(lean, flutter, bob, tail, skirt, arms_back, knee):
 
 def a_talk(u):
     p = u * pi2
+    if CREATURE:   # 说话只轻轻点头、转头，不比划
+        return float_ops() + [("head", X, 4 * s_(p * 3)), ("head", Z, 8 * s_(p)), ("head", Y, 3 * s_(p + 1))], 0.01 * s_(p), 0.0
     ops = float_ops()
     ops += [("head", X, 6 * s_(p * 3)), ("head", Y, 4 * s_(p)),
             ("upperarm.R", X, -75 - 8 * s_(p * 2)), ("upperarm.R", Y, -22), ("forearm.R", X, -35)]
@@ -774,7 +847,10 @@ def export_pose_lib(rig, rec, path):
     order = [b.name for b in sorted(rig.data.bones, key=lambda b: bone_depth(rig, b.name)) if b.name in used]
     lines = ["-- 由 tools/ue_pet/rig_humanoid.py 生成，别手改。宠物 " + NAME + " 的关键姿势：",
              "-- 每根骨头相对静止姿势的转角（虚幻组件空间四元数 X Y Z W）。bones 按父骨头在前排好。",
-             "return {", "    bones = { " + ", ".join(f'"{n}"' for n in order) + " },", "    poses = {"]
+             "return {", "    bones = { " + ", ".join(f'"{n}"' for n in order) + " },"]
+    if BLINK_CLOSED is not None:
+        lines.append(f"    blinkClosed = {BLINK_CLOSED},   -- 闭眼时眼睛压扁到原来的多少（这只宠物专用，优先于 config 的 BlinkClosed）")
+    lines.append("    poses = {")
     for pose in POSE_FRAMES:
         lines.append(f"        {pose} = {{")
         for n in order:
@@ -901,6 +977,47 @@ def pose_sheet(cam, rig, path, views=(0, 90)):
 
 def main():
     obj = load()
+    rig = rig_creature(obj) if CREATURE else rig_girl(obj)
+    finish(obj, rig)
+
+
+def rig_creature(obj):
+    """一整块连着的圆身子：不分零件，用 Blender 的自动权重（按骨头到表面的“热扩散”算，关节处过渡柔和，
+    肚子这种大块不会被手臂骨头随便拽走）。眼珠单独两片，只跟自己的眼睛骨头。"""
+    # glb 读进来时贴图接缝处的顶点是断开的，自动权重会整块算失败（“Bone Heat Weighting: failed”），先按位置合并
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    n0 = len(bm.verts)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    print("合并接缝顶点：", n0, "→", len(bm.verts))
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+    co = np.array([v.co[:] for v in obj.data.vertices])
+    eyes, balls = eye_parts(obj, loose_parts(obj))
+    print("眼睛：", {k: len(v) for k, v in eyes.items()} or "没找到（EYE_UV 不对？），不加眨眼骨头")
+    rig = build_armature({k: eye_pivot(co, balls[k]) for k in eyes})
+    off = [b for b in rig.data.bones if b.name == "root" or b.name.startswith("eye.")]
+    for b in off:   # 自动权重只算身体骨头
+        b.use_deform = False
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    rig.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+    for b in off:
+        b.use_deform = b.name != "root"
+    for side, ids in eyes.items():   # 眼珠只跟自己的骨头（头转它跟着转）
+        if "eye." + side not in obj.vertex_groups:
+            obj.vertex_groups.new(name="eye." + side)
+        for g in obj.vertex_groups:
+            g.remove(ids)
+        obj.vertex_groups["eye." + side].add(ids, 1.0, "REPLACE")
+    print("自动权重：", ", ".join(g.name for g in obj.vertex_groups))
+    return rig
+
+
+def rig_girl(obj):
     parts = loose_parts(obj)
     co = np.array([v.co[:] for v in obj.data.vertices])
     kinds = [classify(co, p) for p in parts]
@@ -921,6 +1038,10 @@ def main():
     obj.parent = rig
     mod = obj.modifiers.new("Armature", "ARMATURE")
     mod.object = rig
+    return rig
+
+
+def finish(obj, rig):
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "rigged.blend"))
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
