@@ -522,7 +522,17 @@ function M.findEyes(comp)
             if idx and idx >= 0 then eyes[#eyes + 1] = FName(nm); break end
         end
     end
-    return #eyes > 0 and { names = eyes, level = 1, next = nil } or nil
+    if #eyes == 0 then return nil end
+    -- 第四十八轮实机：骨头在组件空间的缩放不是 1（导入时整体放大了，约 26.9），直接设 1 眼睛就缩没了。先读出原来的缩放，压扁时乘上去
+    local rest = {}
+    for i, nm in ipairs(eyes) do
+        local sc = U.call(comp, "GetBoneScaleByName", nm, 1)
+        local x, y, z = sc and tonumber(sc.X), sc and tonumber(sc.Y), sc and tonumber(sc.Z)
+        rest[i] = (x and y and z and x > 0 and y > 0 and z > 0) and { X = x, Y = y, Z = z } or nil
+    end
+    if not rest[1] then U.log("眨眼：读不到眼睛骨头原来的缩放，不眨"); return nil end
+    U.log(string.format("眨眼：眼睛骨头原来的缩放 %.2f %.2f %.2f", rest[1].X, rest[1].Y, rest[1].Z))
+    return { names = eyes, rest = rest, level = 1, next = nil }
 end
 
 -- 这一刻眼睛睁开多少（1 = 睁，0 = 闭），纯 Lua
@@ -550,9 +560,14 @@ function M.blinkStep(pet, m)
         E.level = lv
         local sq = lv >= 1 and 1 or (lv > 0 and 0.5 or (m.blinkClosed or 0.1))
         local axis = m.blinkAxis or "Y"
-        local sc = { X = 1, Y = 1, Z = 1 }
-        if axis == "all" then sc = { X = sq, Y = sq, Z = sq } else sc[axis] = sq end
-        for _, nm in ipairs(E.names) do
+        for i, nm in ipairs(E.names) do
+            local r = E.rest[i] or E.rest[1]
+            local sc = { X = r.X, Y = r.Y, Z = r.Z }
+            if axis == "all" then
+                sc = { X = r.X * sq, Y = r.Y * sq, Z = r.Z * sq }
+            elseif sc[axis] then
+                sc[axis] = sc[axis] * sq
+            end
             U.ok(pet.comp, "SetBoneScaleByName", nm, sc, 1)
         end
     end
@@ -631,7 +646,7 @@ function M.posePick(P, st, talking, act, force, opts)
     if P.lib.poses.stand then
         local sp = (st and st.speed) or 0
         if P.flying then
-            if sp < (opts.flyExit or 90) then P.flying = false end
+            if sp < (opts.flyExit or 120) then P.flying = false end
         elseif sp > (opts.flyEnter or 150) then
             P.flying = true
         end
@@ -752,6 +767,8 @@ function M.poseStep(pet, P, m)
         local hold = m.hold or 0.6
         -- 落地（从飞行回漂浮）多稳一会儿：刚停又走，不用腿收了又踢
         if want == "talk" then hold = math.min(hold, 0.25) elseif P.to == "talk" then hold = math.max(hold, m.talkHold or 1.5) end
+        -- 第四十八轮实机：停下后要等速度降到门槛以下、再稳 0.6 秒才开始收腿，身子早就转正了，看着腿慢半拍。落停只稳一小会儿
+        if (P.to == false or P.to == "flyfast") and want and want ~= "flyfast" then hold = math.min(hold, m.landHold or 0.2) end
         if now or P.pendT >= hold then
             for _, b in ipairs(P.bones) do P.from[b] = P.cur[b] or M.ID end
             -- 12-17 站长：起飞时“脚嗖一下就抬上去，然后就往前飞了”。进出飞行姿势（静止姿势 / flyfast）放慢：用 flyBlend 秒

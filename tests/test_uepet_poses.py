@@ -62,7 +62,7 @@ def test_pose_table_loads_and_picks():
     Pz.flying = False
     assert pick("{ speed = 120 }") == "stand", "12-17：慢慢飘（没过 HumanFlyEnter）不换飞行姿势"
     assert pick("{ speed = 200 }") is None, "正常跟飞就是静止姿势（飞行姿势）"
-    assert pick("{ speed = 100 }") is None, "进了飞行姿势，降到 HumanFlyExit 以下才回漂浮"
+    assert pick("{ speed = 130 }") is None, "进了飞行姿势，降到 HumanFlyExit 以下才回漂浮"
     assert pick("{ speed = 0 }", True) == "stand", "说话时保持漂浮"
     assert pick("{ speed = 200 }", True) is None, "跟着飞时说话也不抬手"
     assert pick("{ speed = 50 }") == "stand"

@@ -17,6 +17,7 @@ CALLS = {}
 function COMP(names)
   return { IsValid = function() return true end,
     GetBoneIndex = function(self, n) return names[n] or -1 end,
+    GetBoneScaleByName = function(self, n, space) return { X = 2, Y = 2, Z = 2 } end,
     SetBoneScaleByName = function(self, n, sc, space) CALLS[#CALLS + 1] = n .. "=" .. sc.X .. "," .. sc.Y .. "," .. sc.Z end }
 end
 function RUN(pet, secs, m)
@@ -40,7 +41,7 @@ def test_blinks_a_few_times():
     assert 8 <= blinks <= 30, blinks
     assert L.eval("PET.eyes.level") in (0, 0.5, 1)
     seq = [L.eval(f"CALLS[{i}]") for i in (1, 3, 5, 7)]
-    assert seq == ["eye_L=1,0.5,1", "eye_L=1,0.1,1", "eye_L=1,0.5,1", "eye_L=1,1,1"], seq
+    assert seq == ["eye_L=2,1.0,2", "eye_L=2,0.2,2", "eye_L=2,1.0,2", "eye_L=2,2,2"], seq
     print(f"60 秒眨了 {blinks:.0f} 次")
 
 
