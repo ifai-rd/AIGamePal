@@ -57,3 +57,4 @@
 - 往前飞的时候说话，身体朝前不转向角色（头最多偏 15°）
 - 人形宠物往前快飞时，两条长马尾会迎风往后上方扬起，比腿慢半拍；飞得越快摆得越快越密，波从发根传到发梢。停下时头发落回来会多甩一下再静下来。设置项 HairWind、HairWindMul、HairFlapHz、HairFlapDeg、HairSpringHz、HairSpringDamp。
 - 快飞时裙摆也迎风：后片兜风往外掀、前片贴腿，叠一层从前往后传的拍打（后缘最大），角度有上限防穿模。设置项 SkirtWind、SkirtWindDeg、SkirtFlapDeg、SkirtWindMaxDeg。快飞时每帧多调一次引擎（2 根头发 + 1 片裙摆），SkirtWind=0 可关。
+- 修好停止飞行时膝盖像反折：大腿（游戏里叫 leg_l / leg_r）原来没被认成腿，落停时小腿先伸直、大腿还抬着。现在大腿、小腿、脚一起收。

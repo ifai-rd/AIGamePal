@@ -900,6 +900,11 @@ function M.flowStep(pet, P, m, done)
     return cnt
 end
 
+-- 腿上的骨头（大腿、小腿、脚）：切换姿势时要一起动，不然膝盖会反折
+function M.isLegBone(b)
+    return (b:find("^thigh") or b:find("^shin") or b:find("^foot") or b:find("^leg_")) and true or false
+end
+
 -- 每帧调用：选姿势、切换中就把表里的骨头设一遍。返回这一帧已经设过的骨头 { 名字 = true }
 function M.poseStep(pet, P, m)
     local done = {}
@@ -955,7 +960,9 @@ function M.poseStep(pet, P, m)
       if not grp or (i % 3) == grp then
         local tq = target[b]
         tq = tq and { X = tq[1], Y = tq[2], Z = tq[3], W = tq[4] } or M.ID
-        local q = M.slerp(P.from[b], tq, (b:find("^thigh") or b:find("^shin") or b:find("^foot")) and kLeg or kBody)
+        -- 12-17 站长：落停时膝盖像反折。大腿在游戏里叫 leg_l / leg_r，原来只认 thigh，大腿被当成身子晚动，
+        -- 小腿先伸直、大腿还往后抬着，膝盖就反着弯了。大腿、小腿、脚必须同一个进度
+        local q = M.slerp(P.from[b], tq, M.isLegBone(b) and kLeg or kBody)
         P.cur[b] = q
         local fl0 = P.flowOf and P.flowOf[b]
         if fl0 and (m.flowPerFrame or 2) > 0 then
