@@ -1,0 +1,60 @@
+"""人形宠物眨眼（12-17 站长：不会眨眼，有点愣）：眼珠骨头缩小 = 闭眼，只在睁闭变化时调引擎；打瞌睡一直闭着；没有眼睛骨头就不眨。"""
+import pathlib
+
+from lupa import lua54
+
+SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "game-mod/ue4ss/Mods/SpiritPal/Scripts"
+
+
+def new_lua():
+    L = lua54.LuaRuntime(unpack_returned_tuples=True)
+    L.execute(f'package.path = [[{SCRIPTS.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end')
+    L.execute(r'''
+U = require("util")
+U.log = function() end
+P = require("uepet")
+CALLS = {}
+function COMP(names)
+  return { IsValid = function() return true end,
+    GetBoneIndex = function(self, n) return names[n] or -1 end,
+    SetBoneScaleByName = function(self, n, sc, space) CALLS[#CALLS + 1] = n .. "=" .. sc.X .. "," .. sc.Y .. "," .. sc.Z end }
+end
+function RUN(pet, secs, m)
+  local n0 = #CALLS
+  for i = 1, math.floor(secs * 60) do
+    m.t = (m.t or 0) + 1 / 60
+    P.blinkStep(pet, m)
+  end
+  return #CALLS - n0
+end
+''')
+    return L
+
+
+def test_blinks_a_few_times():
+    L = new_lua()
+    L.execute('math.randomseed(3); C = COMP({ eye_L = 40, eye_R = 41 }); PET = { comp = C, eyes = P.findEyes(C) }')
+    assert L.eval("#PET.eyes.names") == 2
+    n = L.eval("RUN(PET, 60, { blinkEvery = 4, blinkTime = 0.16 })")
+    blinks = n / 8   # 每次 4 步（半闭、闭、半闭、睁），两只眼
+    assert 8 <= blinks <= 30, blinks
+    assert L.eval("PET.eyes.level") in (0, 0.5, 1)
+    seq = [L.eval(f"CALLS[{i}]") for i in (1, 3, 5, 7)]
+    assert seq == ["eye_L=1,0.5,1", "eye_L=1,0.1,1", "eye_L=1,0.5,1", "eye_L=1,1,1"], seq
+    print(f"60 秒眨了 {blinks:.0f} 次")
+
+
+def test_doze_keeps_closed_and_off_switch():
+    L = new_lua()
+    L.execute('C = COMP({ ["eye.L"] = 1, ["eye.R"] = 2 }); PET = { comp = C, eyes = P.findEyes(C) }')
+    n = L.eval("RUN(PET, 10, { eyesClosed = true })")
+    assert n == 2 and L.eval("PET.eyes.level") == 0, n
+    assert L.eval("RUN(PET, 10, { blink = 0 })") == 0, "关掉就不动"
+    L.execute('C2 = COMP({}); PET2 = { comp = C2, eyes = P.findEyes(C2) }')
+    assert L.eval("PET2.eyes") is None
+
+
+if __name__ == "__main__":
+    test_blinks_a_few_times()
+    test_doze_keeps_closed_and_off_switch()
+    print("ok")

@@ -343,6 +343,8 @@ function M.build(body, cfg)
             pet.poses = P
             note = note .. "；关键姿势 " .. pn
         end
+        pet.eyes = M.findEyes(comp)
+        if pet.eyes then note = note .. "；会眨眼" end
     end
     if staleNote then note = note .. "；" .. staleNote end
     return pet, note
@@ -432,6 +434,7 @@ function M.pose(pet, m)
         }, false, {}, true)
     end
     local P = pet.poses
+    M.blinkStep(pet, m)
     local done = M.poseStep(pet, P, m)
     if m.flowDebug and P and P.flowOf and P.flowOf["twintail3.L"] then M.flowDebug(pet, P, m, done) end
     local flowing = M.flowStep(pet, P, m, done) > 0 or (P and P.flow and #P.flow > 0 and (m.flowPerFrame or 2) > 0)
@@ -507,6 +510,53 @@ end
 -- 引擎调用：只在切换的那一秒里、每帧轮流设表里三分之一的骨头（约 17 根，按父在前的顺序）；切换完就不再调用，
 -- 平时还是原来的“几根骨头轮流轻摆”。
 M.ID = { X = 0, Y = 0, Z = 0, W = 1 }
+
+-- 眨眼（12-17 站长：不会眨眼，有点愣）：模型里每只眼睛有一根骨头 eye.L / eye.R（rig_humanoid.py 加的，管眼珠、上睫毛、
+-- 眼角线），骨头朝上。眨眼 = 沿骨头那根轴把眼睛压扁，睫毛合到眼睛下沿成一条线（Blender 里看过）。
+-- 一次眨眼：半闭 → 闭 → 半闭 → 睁，只在变化的那一帧设（每步两只眼 2 次引擎调用，几秒一次）
+function M.findEyes(comp)
+    local eyes = {}
+    for _, side in ipairs({ "L", "R" }) do
+        for _, nm in ipairs({ "eye." .. side, "eye_" .. side }) do
+            local idx = tonumber((U.call(comp, "GetBoneIndex", FName(nm))))
+            if idx and idx >= 0 then eyes[#eyes + 1] = FName(nm); break end
+        end
+    end
+    return #eyes > 0 and { names = eyes, level = 1, next = nil } or nil
+end
+
+-- 这一刻眼睛睁开多少（1 = 睁，0 = 闭），纯 Lua
+function M.blinkLevel(E, now, m)
+    if m.eyesClosed then return 0 end
+    local every = math.max(0.5, m.blinkEvery or 4)
+    E.next = E.next or (now + every * (0.5 + math.random()))
+    local d = now - E.next
+    if d < 0 then return 1 end
+    local bt = math.max(0.03, m.blinkTime or 0.12)
+    local q = bt / 4
+    if d < q then return 0.5 end
+    if d < 3 * q then return 0 end
+    if d < 4 * q then return 0.5 end
+    -- 下一次：平均 blinkEvery 秒，偶尔（约 15%）连眨两下
+    E.next = (math.random() < 0.15) and (now + 0.2) or (now + every * (0.5 + math.random()))
+    return 1
+end
+
+function M.blinkStep(pet, m)
+    local E = pet.eyes
+    if not E or (m.blink or 1) <= 0 then return end
+    local lv = M.blinkLevel(E, m.t or 0, m)
+    if lv ~= E.level then
+        E.level = lv
+        local sq = lv >= 1 and 1 or (lv > 0 and 0.5 or (m.blinkClosed or 0.1))
+        local axis = m.blinkAxis or "Y"
+        local sc = { X = 1, Y = 1, Z = 1 }
+        if axis == "all" then sc = { X = sq, Y = sq, Z = sq } else sc[axis] = sq end
+        for _, nm in ipairs(E.names) do
+            U.ok(pet.comp, "SetBoneScaleByName", nm, sc, 1)
+        end
+    end
+end
 
 function M.loadPoses(comp, path)
     local nm = path and (path:match("/SK_([%w_]+)%.") or path:match("/SK_([%w_]+)$"))
