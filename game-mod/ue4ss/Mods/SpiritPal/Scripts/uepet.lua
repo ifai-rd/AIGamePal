@@ -539,6 +539,18 @@ end
 function M.blinkLevel(E, now, m)
     if m.eyesClosed then return 0 end
     local every = math.max(0.5, m.blinkEvery or 4)
+    -- 12-17 站长：说话时眨得勤一点。人说话时比安静时眨得多（约多一半），而且常在开口、转头看人的时候眨一下
+    local talking = m.talking and true or false
+    if talking then every = every * (m.blinkTalkMul or 0.6) end
+    if talking ~= (E.wasTalking or false) then
+        E.wasTalking = talking
+        if talking and E.next and E.next - now > 0.3 then E.next = now + 0.15 end   -- 开口时眨一下
+    end
+    local turning = math.abs(m.glanceHead or 0) > 8
+    if turning ~= (E.wasTurning or false) then
+        E.wasTurning = turning
+        if turning and E.next and E.next - now > 0.3 then E.next = now + 0.05 end   -- 转头看人时眨一下
+    end
     E.next = E.next or (now + every * (0.5 + math.random()))
     local d = now - E.next
     if d < 0 then return 1 end

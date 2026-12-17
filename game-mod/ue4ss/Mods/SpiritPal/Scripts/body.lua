@@ -614,7 +614,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             frame = self.hdFrame, dt = dt, st = st, talking = (st and st.talking ~= nil) and st.talking or talking,
             act = actKey, blend = self.cfg.PoseBlend, force = self.cfg.PoseForce,
             hold = self.cfg.PoseHold, t = t_, flyBlend = self.cfg.PoseFlyBlend, legLag = self.cfg.PoseLegLag,
-            flyEnter = self.cfg.HumanFlyEnter, flyExit = self.cfg.HumanFlyExit, blink = self.cfg.HumanBlink, blinkEvery = self.cfg.BlinkEvery, blinkTime = self.cfg.BlinkTime, blinkAxis = self.cfg.BlinkAxis, blinkClosed = self.cfg.BlinkClosed,
+            flyEnter = self.cfg.HumanFlyEnter, flyExit = self.cfg.HumanFlyExit, blink = self.cfg.HumanBlink, blinkEvery = self.cfg.BlinkEvery, blinkTime = self.cfg.BlinkTime, blinkAxis = self.cfg.BlinkAxis, blinkTalkMul = self.cfg.BlinkTalkMul, glanceHead = st and st.glanceHead, blinkClosed = self.cfg.BlinkClosed,
             eyesClosed = (actKey == "doze") or (self.cfg.PoseForce == "doze"), flowPerFrame = self.cfg.HumanFlowPerFrame, flowAmp = self.cfg.HumanFlowAmp, bobHz = cfgM.HumanLayer and cfgM.HDBobHz or nil, talkPose = (self.cfg.HumanTalkPose or 0) > 0, actPoses = (self.cfg.HumanActPoses or 0) > 0, flowDebug = (self.cfg.HumanFlowDebug or 0) > 0,
         })
     end

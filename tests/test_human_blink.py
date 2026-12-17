@@ -45,6 +45,14 @@ def test_blinks_a_few_times():
     print(f"60 秒眨了 {blinks:.0f} 次")
 
 
+def test_talking_blinks_more():
+    L = new_lua()
+    L.execute('math.randomseed(5); C = COMP({ eye_L = 1, eye_R = 2 }); A = { comp = C, eyes = P.findEyes(C) }; B = { comp = C, eyes = P.findEyes(C) }')
+    quiet = L.eval("RUN(A, 120, { blinkEvery = 4 })")
+    talk = L.eval("RUN(B, 120, { blinkEvery = 4, talking = true })")
+    assert talk > quiet * 1.3, (quiet, talk)
+
+
 def test_doze_keeps_closed_and_off_switch():
     L = new_lua()
     L.execute('C = COMP({ ["eye.L"] = 1, ["eye.R"] = 2 }); PET = { comp = C, eyes = P.findEyes(C) }')
@@ -58,4 +66,5 @@ def test_doze_keeps_closed_and_off_switch():
 if __name__ == "__main__":
     test_blinks_a_few_times()
     test_doze_keeps_closed_and_off_switch()
+    test_talking_blinks_more()
     print("ok")
