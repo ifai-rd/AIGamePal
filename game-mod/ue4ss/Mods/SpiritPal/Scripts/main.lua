@@ -370,6 +370,9 @@ local function frame()
     if cfg.AvoidObstacles ~= false and S.body.actor and (S.clearFails or 0) < 3 and now >= (S.nextClear or 0) then
         S.nextClear = now + 0.15
         local tg = S.follow.wantTarget
+        -- 12-17 站长：角色原地一跳，她就往角色身上靠。原因：起点跟着角色跳高了，她的目标点却不跟着跳（高度冻住），
+        -- 射线斜着往下打，常常擦到地面或台阶，算成“被挡住”，于是往右肩上方收。角色在空中时不重新打，沿用起跳前的结果
+        if S.follow.airT then tg = nil end
         if tg then
             -- 起点往她那边挪 35 厘米，不打到角色身上背的武器
             local hx, hy = tg.X - ploc.X, tg.Y - ploc.Y
