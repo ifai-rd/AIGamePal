@@ -689,6 +689,13 @@ def main():
     if args.preview_skin or args.voxelize:
         cmd_skin_tools(args)
         return
+    if not (args.check or args.voices):
+        # 12-17 实机：开了 7 个陪伴程序，一动就一起说一串。只留一个（日志也要在拿到锁之后再开，不然会把正在跑的那个的日志清空）
+        from .singleton import acquire
+
+        if not acquire(APP_DIR / "spiritpal.lock"):
+            print("陪伴程序已经在运行了，这个不再重复启动。（想重开请先在托盘里退出原来那个）")
+            return
     setup_logging()
     cfg = load_config(args.config)
     global _CFG_PATH

@@ -6,19 +6,21 @@ local U = require("util")
 local M = {}
 
 local NUM = {
-    Scale = { 0.4, 2.5 }, SideOffset = { 20, 200 }, HeightOffset = { 20, 220 }, BackOffset = { -60, 120 },
+    Scale = { 0.4, 2.5 }, SideOffset = { 20, 250 }, HeightOffset = { 20, 220 }, BackOffset = { -60, 120 },
     LightIntensity = { 0, 5000 }, LightRadius = { 50, 800 }, BubbleFontSize = { 12, 40 },
     WingAmplitude = { 0.3, 1.8 }, IdleOrbitRadius = { 40, 250 },
     PerchDelay = { 2, 60 }, PerchSide = { 0, 80 }, PerchHeight = { 20, 140 },
-    PetScale = { 0.01, 200 }, PetCharMaterialSkip = { 0, 20 }, PetYaw = { -180, 180 }, PetFootOffset = { -100, 200 },
+    FlyZDeadband = { 0, 200 }, FlyZFollow = { 0.1, 10 }, FlyZCenter = { 0, 5 }, FlyZAirSpeed = { 50, 1000 }, FlyZAirHold = { 0, 5 }, HumanLeanScale = { 0, 1 }, HumanBobScale = { 0, 2 }, HumanFlowPerFrame = { 0, 6 }, HumanFlowAmp = { 0, 3 }, HumanFlowDebug = { 0, 1 }, FollowDebug = { 0, 1 }, AvoidCenterMaxPush = { 0, 300 }, FlyZLead = { 0, 1 }, HumanTalkPose = { 0, 1 }, HumanActPoses = { 0, 1 }, PetMatProbe = { 0, 1 }, HumanFloatLayer = { 0, 1 }, HumanFloatSide = { 0, 0.5 }, HumanFloatUp = { 0, 0.5 }, HumanFastBob = { 0, 0.2 }, HumanFastBobHz = { 0.1, 3 }, HumanYawDrift = { 0, 30 }, HumanGlanceBody = { 0, 180 }, HumanGlanceHead = { 0, 80 }, HumanAnchorStill = { 0, 1 }, AnchorTurnRate = { 0, 10 }, LeadSmoothRate = { 0.5, 30 }, HumanAvoidUpScale = { 0, 1 }, HumanAccelLean = { 0, 0.2 }, HumanAccelLeanMul = { 1, 5 }, HumanLeanHz = { 0.2, 5 }, HumanLeanDamp = { 0.1, 2 }, PetUnlitBrightness = { 0.1, 2 }, FlyZLeadDead = { 0, 300 }, HumanIdleTurnToCamera = { 0, 180 }, HumanTalkTurn = { 0, 180 }, TalkWhileMovingFaceFwd = { 0, 1 }, TalkMoveHead = { 0, 60 }, HumanBubbleUp = { 0, 3 }, HumanBubbleOffset = { -200, 200 }, BubbleScreenW = { 0, 10000 }, BubbleSideGap = { 0, 400 }, HumanLayerSwayScale = { 0, 1 }, PetMatFade = { -5, 5 }, FlyZLeadMax = { 0, 200 }, PoseHold = { 0, 3 }, PoseFlyBlend = { 0.1, 5 }, PoseLegLag = { 0, 0.8 }, HumanFlyEnter = { 0, 1000 }, HumanFlyExit = { 0, 1000 }, HumanLandStill = { 0, 10 }, BodyClearance = { 0, 200 }, BodyAbove = { 0, 300 }, BodyBelow = { 0, 300 }, HumanLandLag = { 0, 1000 }, HumanBlink = { 0, 1 }, BlinkEvery = { 0.5, 30 }, BlinkTime = { 0.03, 1 }, BlinkClosed = { 0, 1 }, HairWind = { 0, 1 }, HairWindMul = { 0, 5 }, HairFlapHz = { 0, 6 }, HairFlapDeg = { 0, 30 }, HairSpringHz = { 0.2, 6 }, HairSpringDamp = { 0.05, 2 }, SkirtWind = { 0, 1 }, SkirtWindDeg = { 0, 40 }, SkirtFlapDeg = { 0, 20 }, SkirtWindMaxDeg = { 0, 45 }, PetBrightness = { 0.2, 2 }, PetContrast = { 0.5, 2 }, PetSaturation = { 0.3, 1.5 }, BlinkTalkMul = { 0.1, 2 },
+    PoseBlend = { 0.1, 3 }, HumanSwayScale = { 0, 2 }, HumanHairSway = { 0, 30 },
+    PetScale = { 0.01, 200 }, SizeBaseH = { 10, 200 }, SizeSideK = { 0, 3 }, SizeUpK = { 0, 2 }, SizeFootK = { 0, 2 }, SizeRunBackK = { 0, 3 }, SizeClearK = { 0, 2 }, SizeAvoidK = { 0, 2 }, SizeCorridorK = { 0, 2 }, PetCharMaterialSkip = { 0, 20 }, PetYaw = { -180, 180 }, PetFootOffset = { -100, 200 },
 }
 -- 改了这些键要把精灵重新生成一遍才看得到（虚幻打包的宠物：模型、大小、朝向、脚底高度）
-local REBUILD = { PetAsset = true, PetScale = true, PetYaw = true, PetFootOffset = true, PetAnimate = true, PetMaterial = true, PetAnimMode = true, PetCharMaterialSkip = true, PetCharFill = true, PetCharTexture = true, PetCharMaterialMatch = true, PetCharScalar = true, PetCharSource = true, PetCharVector = true }
+local REBUILD = { PetAsset = true, PetScale = true, SizeFootK = true, SizeBaseH = true, PetYaw = true, PetFootOffset = true, PetAnimate = true, PetMaterial = true, PetAnimMode = true, PetCharMaterialSkip = true, PetCharFill = true, PetCharTexture = true, PetCharMaterialMatch = true, PetCharScalar = true, PetCharSource = true, PetCharVector = true, PetMatScalars = true, PetMatFade = true, PetMatVectors = true, PetUnlitBrightness = true, PetBrightness = true, PetUnlitTexture = true, PetContrast = true, PetSaturation = true, PetUnlitSatSet = true, PetUnlitSatLevels = true, PetUnlitParent = true, PetUnlitTexParam = true, PetUnlitScalars = true, PetUnlitVectors = true, HumanMaterial = true }
 -- 头顶名字换了个键（ShowName）：老的 settings.txt 里存着 ShowNameTag = 1，默认改成不显示后不能被它顶回去
 local BOOL = { ShowBubble = true, HideInCombat = true, PetAnimate = true }
 local ALIAS = { ShowName = "ShowNameTag" }
 local COLOR = { BodyColor = "body", WingColor = "wing", AccentColor = "accent", HairColor = "hair" }
-local STR = { Mode = true, NameTag = true, BossBehavior = true, IdleStyle = true, Skin = true }
+local STR = { Mode = true, NameTag = true, BossBehavior = true, IdleStyle = true, Skin = true, PoseForce = true, PetMatScalars = true, PetMatVectors = true, BlinkAxis = true }
 
 local function parseColor(s)
     local r, g, b = (s or ""):match("^%s*([%d%.]+)%s*,%s*([%d%.]+)%s*,%s*([%d%.]+)")
@@ -58,7 +60,7 @@ function M.apply(text, cfg, S)
                 if REBUILD[k] and cfg[k] ~= b and not (cfg[k] == nil and b) then S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin end
                 cfg[ALIAS[k] or k] = b
                 n = n + 1
-            elseif k == "PetMaterial" or k == "PetAnimMode" or k == "PetCharFill" or k == "PetCharTexture" or k == "PetCharMaterialMatch" or k == "PetCharScalar" or k == "PetCharSource" or k == "PetCharVector" then
+            elseif k == "PetMaterial" or k == "PetAnimMode" or k == "PetCharFill" or k == "PetCharTexture" or k == "PetCharMaterialMatch" or k == "PetCharScalar" or k == "PetCharSource" or k == "PetCharVector" or k == "PetUnlitParent" or k == "PetUnlitTexParam" or k == "PetUnlitScalars" or k == "PetUnlitVectors" or k == "HumanMaterial" or k == "PetUnlitTexture" or k == "PetUnlitSatSet" or k == "PetUnlitSatLevels" then
                 if (cfg[k] or "") ~= v then
                     cfg[k] = v
                     S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin
@@ -90,8 +92,11 @@ function M.apply(text, cfg, S)
                     S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin
                 end
                 n = n + 1
-            elseif STR[k] and v ~= "" then
-                cfg[k] = v
+            elseif STR[k] and (v ~= "" or REBUILD[k]) then
+                -- 第二十六轮：PetMatScalars 改了宠物不重新生成（这里原来不看 REBUILD）；写空值表示清掉
+                local nv = (v ~= "") and v or nil
+                if REBUILD[k] and cfg[k] ~= nv then S.pendingSkin = S.pendingSkin or S.skinId or cfg.Skin end
+                cfg[k] = nv
                 if k == "Mode" and S.follow then S.follow:setMode(v) end
                 if k == "Skin" and S.skinId ~= v then S.pendingSkin = v end
                 n = n + 1

@@ -381,8 +381,12 @@ function Body.hdMotion(t, w, hs, cfg, act, wgt, walk)
     local b = math.sin(t * pi2 * 0.32)                        -- 呼吸：约 3 秒一次
     local roll = math.sin(t * pi2 * 0.23 + 1.3) * swayDeg * (0.75 + 0.5 * flap)
     local pitch = math.sin(t * pi2 * 0.17 + 0.4) * swayDeg * 0.35
-    local z = math.sin(t * pi2 * 0.45 + 0.7) * bob * (0.8 + 0.4 * flap)
+    local z = math.sin(t * pi2 * (cfg.HDBobHz or 0.45) + 0.7) * bob * (0.8 + 0.4 * flap)
     local yaw, dsx, dsz = 0, 0, 0
+    if cfg.HDYawDrift then
+        -- 人形宠物慢慢左右转一点身（两个正弦叠加，约 2.5 秒和 7 秒）
+        yaw = (math.sin(t * pi2 * 0.4 + 0.2) * 0.6 + math.sin(t * pi2 * 0.14 + 1.9) * 0.4) * cfg.HDYawDrift
+    end
     if walk and walk.w > 0 then
         -- 在地上：不再上下飘（脚要踩地），走起来一颠一颠、左右晃
         local mv = (walk.mv or 0) * walk.w
@@ -394,7 +398,7 @@ function Body.hdMotion(t, w, hs, cfg, act, wgt, walk)
         wgt = wgt or 1
         pitch = pitch + (act.pitch or 0) * wgt
         roll = roll + (act.roll or 0) * wgt
-        yaw = (act.yaw or 0) * wgt
+        yaw = yaw + (act.yaw or 0) * wgt
         z = z + (act.z or 0) * wgt
         dsx, dsz = (act.sx or 0) * wgt, (act.sz or 0) * wgt
     end
@@ -432,6 +436,27 @@ function Body.partMotion(role, t, w, hs, cfg, act, wgt, walk)
     local p, y, r = 0, 0, 0
     if kind == "wing" then
         r = side * (w or 0) * (cfg.HDWingFlap or 0.9)            -- 和方块版翅膀一样扇
+    elseif kind == "arm" and cfg.HumanLimbs then
+        -- 人形宠物（12-16 站长）：手不要绕肩膀画圈，只是自己轻轻上下飘，像在水里
+        -- 12-16 晚：跟着整体上下浮动的节奏（BobHz）轻轻上下，比身体慢四分之一拍，两手稍微错开一点，不机械
+        local hz = cfg.BobHz or 0.55
+        if cfg.HumanLayer then
+            -- 分层漂浮：和身体起伏反着来（身体往上时手往里收、往下落，像被空气托着），±3.5°
+            local ph = t * pi2 * (cfg.HDBobHz or 0.77) + 0.7
+            r = -side * (3.5 * math.sin(ph + math.pi) + 0.6 * math.sin(t * pi2 * 0.13 + side))
+        else
+            r = -side * (3 + 3 * math.sin(t * pi2 * hz - 1.57 + (side > 0 and 0 or 0.5)) + 0.8 * math.sin(t * pi2 * 0.13 + side))
+        end
+    elseif kind == "leg" and cfg.HumanLimbs then
+        -- 小腿也跟着浮动轻轻前后荡，再晚一点，左右错开
+        local hz = cfg.BobHz or 0.55
+        if cfg.HumanLayer then
+            -- 分层漂浮：腿比身体慢约 0.45 秒跟上，±5°，两条腿稍微错开
+            local bhz = cfg.HDBobHz or 0.77
+            p = 5 * math.sin(t * pi2 * bhz + 0.7 - pi2 * bhz * 0.45 + (side > 0 and 0 or 0.4))
+        else
+            p = 2.5 * math.sin(t * pi2 * hz - 2.2 + (side > 0 and 0 or 0.6))
+        end
     elseif kind == "arm" then
         local ph = side > 0 and 0 or math.pi                      -- 两只手一前一后
         p = math.sin(t * pi2 * 0.5 + ph) * (8 + 10 * flap)
@@ -443,6 +468,8 @@ function Body.partMotion(role, t, w, hs, cfg, act, wgt, walk)
         p = math.sin(t * pi2 * 0.25) * 3 - talk * 40              -- 说话时点头
         r = math.sin(t * pi2 * 0.18 + 0.8) * 5
         y = math.sin(t * pi2 * 0.11 + 2.1) * 6                    -- 偶尔左右看看
+    elseif kind == "skirt" and cfg.HumanFlow then
+        -- 人形宠物的裙摆每片自己飘（uepet.flowStep），总根不动
     elseif kind == "skirt" then
         r = math.sin(t * pi2 * 0.6 + 0.5) * 3
         p = math.sin(t * pi2 * 0.45) * 2 - 4 * flap               -- 飞快时裙摆往后飘
@@ -452,8 +479,9 @@ function Body.partMotion(role, t, w, hs, cfg, act, wgt, walk)
     elseif kind == "ear" then
         r = side * (math.sin(t * pi2 * 0.3 + (side > 0 and 0 or 1.7)) * 5)
     elseif kind == "hair" then
-        r = math.sin(t * pi2 * 0.4 + 1.2) * 3
-        p = -3 * flap
+        local ha = cfg.HDHairSway or 3                             -- 人形宠物的双马尾摆得大一点（像被风吹）
+        r = math.sin(t * pi2 * 0.4 + 1.2) * ha
+        p = math.sin(t * pi2 * 0.27 + 0.3) * ha * 0.5 - 3 * flap
     end
     if walk and walk.w > 0 then
         -- 走路：两条腿一前一后迈，手反着摆，尾巴跟着甩
@@ -492,7 +520,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
         walk = { w = st.walk, step = st.step or 0, mv = math.min(1, (st.speed or 0) / 90) }
     end
     -- 待机小动作：平静时（没在使劲扇翅飞、没在说话）隔一阵做一个；纯 Lua 计算，不多调引擎
-    local actBody, actParts, actW
+    local actBody, actParts, actW, actKey, talking
     if self.hdPartCount > 0 or self.hasHD then
         if self.acts == nil then
             local roles = {}
@@ -508,9 +536,13 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
                 for _, k in ipairs(IA.ORDER) do if self.uePet.anims[k] then only[#only + 1] = k end end
                 acfg = setmetatable({ HDActs = only }, { __index = self.cfg })
             end
+            if self.uePet and self.uePet.poses and (self.cfg.HumanActPoses or 0) <= 0 then
+                -- 人形宠物（12-16 站长：一个待机姿势做好就行）：不做挥手、伸懒腰、转圈这些，只留东张西望
+                acfg = setmetatable({ HDActs = self.cfg.HumanIdleActs or { "look" } }, { __index = acfg })
+            end
             self.acts = IA.new(acfg, IA.hasFrom(roles))
         end
-        local talking = headScale and math.abs((headScale.Z or 1) - 1) > 0.02
+        talking = headScale and math.abs((headScale.Z or 1) - 1) > 0.02
         -- 站着不动或落在肩上、不在战斗、不在说话时才做
         local calm = not talking
         if st then
@@ -519,6 +551,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
         end
         local key
         actBody, actParts, key, actW = self.acts:update(dt or 1 / 60, calm)
+        actKey = key
         if key and key ~= self.actLogged then
             self.actLogged = key
             U.log("小动作：" .. tostring(require("idleacts").CLIPS[key].name))
@@ -533,10 +566,58 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
     if self.uePet and self.uePet.mode == "bones" and self.cfg.HDAnimate ~= false then
         -- 转骨头：和导入模型的部件一样的算法，每帧整体 1 次 + 骨头轮流
         local t_ = self.hdTime or 0
+        -- 有关键姿势表（人形宠物）而且表里有这个小动作：手脚由姿势表摆，不再叠小动作原来的部件转角（那是给大肥鱼调的）
+        local P = self.uePet.poses
+        local partsAct = actParts
+        if P and actKey and P.lib.poses[actKey] then partsAct = nil end
+        -- 人形宠物（12-16 站长试玩）：手跟着翅膀扇的幅度一抖一抖，像机器人；说话时整个人跟着头部挤压一跳一跳。
+        -- 她没有翅膀：不拿扇翅角度和头部挤压驱动，整体摇摆减半，手脚只做慢慢的轻摆，双马尾摆得明显一点
+        local wingM, hsM, cfgM = wing, headScale, self.cfg
+        if P then
+            wingM, hsM = 0, nil
+            if not self.humanCfg or self.humanCfgOf ~= self.cfg then
+                self.humanCfgOf = self.cfg
+                self.humanCfg = setmetatable({}, { __index = self.cfg })
+            end
+            cfgM = self.humanCfg
+            -- 每帧重算（settings.txt 实时改了也跟得上）
+            cfgM.HDSwayDeg = (self.cfg.HDSwayDeg or 8) * (self.cfg.HumanSwayScale or 0.5)
+            -- 有飘荡骨头（双马尾每节、裙摆每片单独摆）时，总根就不再摆：子骨头是按绝对朝向设的，总根再转会一跳一跳
+            local flowing = P.flow and #P.flow > 0 and (self.cfg.HumanFlowPerFrame or 2) > 0
+            cfgM.HumanFlow = flowing
+            cfgM.HDHairSway = flowing and 0 or (self.cfg.HumanHairSway or 8)
+            cfgM.HumanLimbs = true
+            cfgM.HDBob = (self.cfg.HDBob or 4) * (self.cfg.HumanBobScale or 0.35)
+            cfgM.HDBobHz, cfgM.HDYawDrift, cfgM.HumanLayer = nil, nil, nil
+            if (self.cfg.HumanFloatLayer or 1) > 0 then
+                -- 分层漂浮的快层（12-16 晚，参考数字生命）：身体约 1.3 秒一次上下 ±3% 身高；手和身体反着来，腿慢半拍；
+                -- 整体摇摆收小，加一点慢慢的左右转身（±4°）
+                local h = 43 * (self.cfg.PetScale or 1)
+                cfgM.HumanLayer = true
+                cfgM.HDBob = h * (self.cfg.HumanFastBob or 0.03)
+                cfgM.HDBobHz = self.cfg.HumanFastBobHz or 0.77
+                cfgM.HDYawDrift = self.cfg.HumanYawDrift or 4
+                cfgM.HDSwayDeg = (self.cfg.HDSwayDeg or 8) * (self.cfg.HumanLayerSwayScale or 0.25)
+            end
+        end
         require("uepet").pose(self.uePet, {
-            body = (Body.hdMotion(t_, wing, headScale, self.cfg, actBody, actW, walk)),
-            part = function(role) return Body.partMotion(role, t_, wing, headScale, self.cfg, actParts, actW, walk) end,
-            frame = self.hdFrame,
+            body = (Body.hdMotion(t_, wingM, hsM, cfgM, actBody, actW, walk)),
+            part = function(role)
+                local r = Body.partMotion(role, t_, wingM, hsM, cfgM, partsAct, actW, walk)
+                -- 人形宠物看一眼角色或镜头：身体只转一点，头补上剩下的（follow.lua 算好的 glanceHead）
+                if P and role == "head" and st and st.glanceHead and st.glanceHead ~= 0 then
+                    r.Yaw = r.Yaw + st.glanceHead
+                end
+                return r
+            end,
+            -- 12-16 实机：说话时头部挤压一跳一跳，拿它判断“在说话”会每 0.1 秒变一次，说话姿势一直摆不出来；用跟随状态里的说话标记
+            frame = self.hdFrame, dt = dt, st = st, talking = (function() if st and st.talking ~= nil then return st.talking end return talking end)(),  -- 原来 st.talking 为 false 时会落回会抖的 talking
+            act = actKey, blend = self.cfg.PoseBlend, force = self.cfg.PoseForce,
+            hold = self.cfg.PoseHold, t = t_, flyBlend = self.cfg.PoseFlyBlend, legLag = self.cfg.PoseLegLag,
+            flyEnter = self.cfg.HumanFlyEnter, flyExit = self.cfg.HumanFlyExit, landStill = self.cfg.HumanLandStill, landLag = self.cfg.HumanLandLag, hairWind = self.cfg.HairWind, hairWindMul = self.cfg.HairWindMul, hairFlapHz = self.cfg.HairFlapHz,
+            hairFlapDeg = self.cfg.HairFlapDeg, hairHz = self.cfg.HairSpringHz, hairDamp = self.cfg.HairSpringDamp, skirtWind = self.cfg.SkirtWind, skirtWindDeg = self.cfg.SkirtWindDeg,
+            skirtFlapDeg = self.cfg.SkirtFlapDeg, skirtWindMax = self.cfg.SkirtWindMaxDeg, blink = self.cfg.HumanBlink, blinkEvery = self.cfg.BlinkEvery, blinkTime = self.cfg.BlinkTime, blinkAxis = self.cfg.BlinkAxis, blinkTalkMul = self.cfg.BlinkTalkMul, glanceHead = st and st.glanceHead, blinkClosed = self.cfg.BlinkClosed,
+            eyesClosed = (actKey == "doze") or (self.cfg.PoseForce == "doze"), flowPerFrame = self.cfg.HumanFlowPerFrame, flowAmp = self.cfg.HumanFlowAmp, bobHz = cfgM.HumanLayer and cfgM.HDBobHz or nil, talkPose = (self.cfg.HumanTalkPose or 0) > 0, actPoses = (self.cfg.HumanActPoses or 0) > 0, flowDebug = (self.cfg.HumanFlowDebug or 0) > 0,
         })
     end
     for pi_, p in ipairs(self.parts) do

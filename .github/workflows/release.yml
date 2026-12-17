@@ -13,12 +13,13 @@ permissions:
   contents: write
 jobs:
   release:
-    runs-on: ubuntu-latest
+    # GitHub 自带的 runner 因账号付款问题停了（2026-12-17），改在 Mac Studio 的自托管 runner（Lima 虚拟机 gamepal-studio-1）上跑。
+    # 恢复 GitHub 自带的机器：改回 runs-on: ubuntu-latest。仓库公开前要先把这里改回去，或在设置里要求 fork 的 PR 先批准再运行。
+    runs-on: [self-hosted, gamepal-studio]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - name: 建虚拟环境（用机器自带的 Python 3.12；Studio 的 runner 和 ubuntu-latest 都是 3.12）
+        run: python3 -m venv .venv && echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - name: 版本号
         id: v
         run: |
@@ -30,7 +31,7 @@ jobs:
           grep -q "^## $V" CHANGELOG.md || { echo "::error::CHANGELOG.md 里没有 ## $V 这一节"; exit 1; }
       - name: 测试
         run: |
-          pip install lupa numpy httpx trimesh scipy pillow
+          pip install --retries 5 --timeout 60 lupa numpy httpx trimesh scipy pillow
           python tests/test_lua.py
           python tests/test_main_mock.py
           python tests/test_livecfg.py

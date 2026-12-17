@@ -28,7 +28,7 @@ from .persona_kit import (CALL_PRESETS, GREETING_MODES, SELF_PRESETS, STARTERS, 
                           default_greeting, fill)
 from .config import APP_DIR
 from .tts import kokoro_voices
-from .settings_store import GAME_DEFAULTS, PERSONA_DIR, SettingsStore
+from .settings_store import GAME_DEFAULTS, PERSONA_DIR, SettingsStore, pet_height_cm, pet_scale_for_height
 from . import skins as skinlib
 from .llm import REMOTE_PRESETS, is_remote
 
@@ -1038,7 +1038,7 @@ class SettingsWindow(QWidget):
         kc.lay.addWidget(self.palette_box)
 
         self.s_scale = LabeledSlider(0.5, 2.0, 1.0, 0.05, "{:.2f}×")
-        self.s_scale.changed.connect(lambda v: (self.preview.set(scale=v), self._game_set("Scale", round(v, 2))))
+        self.s_scale.changed.connect(lambda v: (self.preview.set(scale=v), self._game_set("Scale", round(v, 2)), self._pet_height_show()))
         kc.lay.addWidget(row("大小", self.s_scale, "1.00 = 默认，大约巴掌大"))
         self.s_wing = LabeledSlider(0.4, 1.6, 1.0, 0.05, "{:.2f}×")
         self.s_wing.changed.connect(lambda v: (self.preview.set(wing_amp=v), self._game_set("WingAmplitude", round(v, 2))))
@@ -1046,6 +1046,23 @@ class SettingsWindow(QWidget):
         self.s_light = LabeledSlider(0, 3000, 900, 50)
         self.s_light.changed.connect(lambda v: (self.preview.set(light=v), self._game_set("LightIntensity", int(v))))
         kc.lay.addWidget(row("灯光亮度", self.s_light, "0 = 不发光。打 Boss 嫌晃眼就调暗"))
+        # 12-17 站长：金发女王这类虚幻模型宠物看着有点亮，要能自己调
+        self.s_pet_bright = LabeledSlider(0.4, 1.2, 1.0, 0.05, "{:.2f}")
+        self.s_pet_bright.changed.connect(lambda v: self._game_set("PetBrightness", round(v, 2)))
+        kc.lay.addWidget(row("模型亮度", self.s_pet_bright, "金发女王这类模型宠物的明暗。1.00 = 默认，觉得太亮就往左拉，游戏里马上生效"))
+        self.s_pet_contrast = LabeledSlider(0.7, 1.5, 1.0, 0.05, "{:.2f}")
+        self.s_pet_contrast.changed.connect(lambda v: self._game_set("PetContrast", round(v, 2)))
+        kc.lay.addWidget(row("模型对比度", self.s_pet_contrast, "往右更浓、明暗更分明（中间调会略暗一点）"))
+        self.s_pet_sat = LabeledSlider(0.5, 1.0, 0.7, 0.1, "{:.1f}")
+        self.s_pet_sat.changed.connect(lambda v: self._game_set("PetSaturation", round(v, 2)))
+        kc.lay.addWidget(row("模型饱和度", self.s_pet_sat, "0.7 = 默认的淡莫兰迪色；往右更鲜艳，往左更灰。按档切换"))
+        # 12-17 站长：金发女王这类人形模型要能调大小，最大 1.2 米。身高 ≈ 43 厘米 × 大小(Scale) × PetScale，
+        # 这里按厘米显示，改的是 PetScale。改它游戏里要重建模型，所以拖动时不发，松手才发
+        self.s_pet_height = LabeledSlider(30, 120, 37, 1, "{:.0f} 厘米")
+        self.s_pet_height.changed.connect(self._pet_height_changed)
+        self.s_pet_height.s.sliderReleased.connect(self._pet_height_commit)
+        kc.lay.addWidget(row("模型身高", self.s_pet_height,
+                             "金发女王这类人形模型宠物的身高，最大 1.2 米。变大后会自动离远一点、放低一点，跑步时让到侧后方。松手后游戏里约 2 秒生效"))
         pg.add(kc)
 
         # ---- ④ 性格
@@ -1877,15 +1894,15 @@ class SettingsWindow(QWidget):
         self.seg_mode = Segmented([("shoulder_right", "右肩"), ("shoulder_left", "左肩"), ("above", "头顶")], "shoulder_right")
         self.seg_mode.changed.connect(lambda k: self._game_set("Mode", k))
         c.lay.addWidget(row("位置", self.seg_mode, "游戏里也可以按 Ctrl+F10 切换"))
-        self.s_side = LabeledSlider(30, 160, 70, 5, "{:.0f} cm")
+        self.s_side = LabeledSlider(30, 220, 110, 5, "{:.0f} cm")
         self.s_side.changed.connect(lambda v: self._game_set("SideOffset", int(v)))
         c.lay.addWidget(row("离你多远", self.s_side))
-        self.s_height = LabeledSlider(40, 180, 85, 5, "{:.0f} cm")
+        self.s_height = LabeledSlider(20, 180, 60, 5, "{:.0f} cm")
         self.s_height.changed.connect(lambda v: self._game_set("HeightOffset", int(v)))
         c.lay.addWidget(row("飞多高", self.s_height))
-        self.seg_idle = Segmented([("perch", "落在肩上"), ("orbit", "绕着你飞")], "perch")
+        self.seg_idle = Segmented([("float", "飘在身边"), ("perch", "落在肩上"), ("orbit", "绕着你飞")], "float")
         self.seg_idle.changed.connect(lambda k: self._game_set("IdleStyle", k))
-        c.lay.addWidget(row("你站着不动时", self.seg_idle, "落在肩上：站 7 秒后落到你肩上收起翅膀歇着，一动就起飞，最不挡视线。"))
+        c.lay.addWidget(row("你站着不动时", self.seg_idle, "飘在身边（默认）：停在你身侧偏后的地方轻轻浮动。落在肩上：站 7 秒后落到你肩上歇着，一动就起飞（人形宠物会和角色穿模）。"))
         pg.add(c)
 
         c2 = Card("战斗中", "in combat")
@@ -2015,13 +2032,17 @@ class SettingsWindow(QWidget):
         self.s_scale.set_value(g["Scale"])
         self.s_wing.set_value(g["WingAmplitude"])
         self.s_light.set_value(g["LightIntensity"])
+        self.s_pet_bright.set_value(g["PetBrightness"])
+        self.s_pet_contrast.set_value(g["PetContrast"])
+        self.s_pet_sat.set_value(g["PetSaturation"])
+        self.s_pet_height.set_value(pet_height_cm(g.get("PetScale", 1.0), g["Scale"]))
         self.preview.set(scale=g["Scale"], wing_amp=g["WingAmplitude"], light=g["LightIntensity"])
         self.seg_mode.set_value(g["Mode"])
         self.s_side.set_value(g["SideOffset"])
         self.s_height.set_value(g["HeightOffset"])
         self.seg_combat.set_value(g["CombatMode"])
         self.seg_boss.set_value(g.get("BossBehavior", "hide"))
-        self.seg_idle.set_value(g.get("IdleStyle", "perch"))
+        self.seg_idle.set_value(g.get("IdleStyle", "float"))
         self._reload_skins()
         self.first_run = not (self.store.app_dir / "config.local.toml").exists()
         if self.first_run:
@@ -2163,6 +2184,25 @@ class SettingsWindow(QWidget):
             st.set(f"hotkeys.{k}", f.text().strip())
 
     # ---------------------------------------------------------- 游戏实时设置
+    def _pet_height_show(self):
+        # “大小”改了，模型身高跟着变：只更新显示，不回写 PetScale
+        sl = getattr(self, "s_pet_height", None)
+        if sl is None:
+            return
+        sl.s.blockSignals(True)
+        sl.set_value(pet_height_cm(self.game.get("PetScale", 1.0), self.game.get("Scale", 1.0)))
+        sl.s.blockSignals(False)
+
+    def _pet_height_changed(self, cm):
+        if self.s_pet_height.s.isSliderDown():
+            return   # 拖动中不发，松手再发（每改一次游戏里都要重建模型）
+        self._pet_height_commit()
+
+    def _pet_height_commit(self):
+        cm = self.s_pet_height.value()
+        scale = float(self.game.get("Scale", GAME_DEFAULTS["Scale"]) or 1.0)
+        self._game_set("PetScale", round(pet_scale_for_height(cm, scale), 3))
+
     def _game_set(self, key, value):
         if getattr(self, "_loading", False):
             return
