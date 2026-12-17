@@ -5,7 +5,9 @@ on:
   pull_request:
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # 在哪跑：默认 GitHub 自带的机器；仓库变量 CI_RUNNER=aigamepal-studio 时改到 Mac Studio 上的自托管 runner
+    # （tools/ci-runner/、docs/ci-runner.md）。删掉变量就切回来。
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
