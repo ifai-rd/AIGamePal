@@ -100,6 +100,13 @@ def N(name):
 # 贴图修补（12-16 检查：后脑发片贴图上画了一道锯齿分缝，近看像头裂开）。
 # 每项 (上, 下, 左, 右)，像素坐标（2048 贴图、左上角为原点）：这几行用上下两行的颜色渐变盖掉。换模型要重新找
 TEXTURE_FIXES = [(1044, 1078, 440, 735)]
+# 眼睛（12-17 站长：不会眨眼，有点愣）：眼珠是脸前面单独的两小片（每只 44 个顶点），贴图在 UV 这个范围
+# （u 左、u 右、v 下、v 上，Blender UV 原点在左下）。脸的贴图上眼珠后面本来就画着闭眼的睫毛线，
+# 所以给每只眼睛一根骨头 eye.L / eye.R：管眼珠，加上旁边的上睫毛、睫毛尖、眼角线这几小片（不含眉毛），
+# 游戏里把它上下压扁，睫毛压到眼睛下沿成一条线，就像闭上了。换模型要重新找
+EYE_UV = (0.18, 0.38, 0.04, 0.19)
+EYE_PIVOT = 0.15   # 压扁的中心在眼珠高度的这个比例（从下往上）：睫毛往下合到这里
+EYE_EXTRA_TOP = 0.014   # 睫毛这些小片的上沿最多高出眼珠这么多（米），再高是眉毛，不算
 
 
 def warm_whites(px, amount):
@@ -237,7 +244,44 @@ def add_hips(obj, co, kinds, parts):
 
 
 # ---------------- 骨骼
-def build_armature():
+def eye_parts(obj, parts=None):
+    """按 UV 找眼珠的顶点，再加上眼珠旁边的睫毛等小片，左右分开：{"L": [顶点号…], "R": […]}。找不到返回 {}。
+    返回第二个值：每只眼珠自己的顶点（定压扁中心用）。"""
+    me = obj.data
+    uv = me.uv_layers.active.data
+    u0, u1, v0, v1 = EYE_UV
+    idx = set()
+    for p in me.polygons:
+        if all(u0 < uv[i].uv.x < u1 and v0 < uv[i].uv.y < v1 for i in p.loop_indices):
+            idx |= set(p.vertices)
+    out, balls = {}, {}
+    co = np.array([v.co[:] for v in me.vertices])
+    for side, sg in (("L", 1), ("R", -1)):
+        ids = [i for i in idx if me.vertices[i].co.x * sg > 0]
+        if not ids:
+            continue
+        balls[side] = ids
+        mn, mx = co[ids].min(0), co[ids].max(0)
+        extra = []
+        for pt in parts or []:
+            if len(pt) > 100 or pt[0] in idx:
+                continue
+            p = co[pt]
+            pmn, pmx = p.min(0), p.max(0)
+            if (pmx[2] <= mx[2] + EYE_EXTRA_TOP + 0.01 and pmn[2] >= mn[2] - 0.005 and pmx[2] - mx[2] < EYE_EXTRA_TOP
+                    and pmn[0] * sg > 0 and pmx[0] * sg > 0 and min(abs(pmn[0]), abs(pmx[0])) < max(abs(mn[0]), abs(mx[0])) + 0.012 and pmn[1] < mx[1] + 0.02):
+                extra += pt
+        out[side] = ids + extra
+    return out, balls
+
+
+def eye_pivot(co, ids):
+    p = co[ids]
+    mn, mx = p.min(0), p.max(0)
+    return ((mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, mn[2] + (mx[2] - mn[2]) * EYE_PIVOT)
+
+
+def build_armature(eyes=None):
     arm = bpy.data.armatures.new(NAME + "_Skeleton")
     rig = bpy.data.objects.new(NAME + "_Rig", arm)
     bpy.context.scene.collection.objects.link(rig)
@@ -277,6 +321,8 @@ def build_armature():
         h = (d[0] * SKIRT_R0, SKIRT_CY + d[1] * SKIRT_R0, SKIRT_TOP)
         t = (d[0] * SKIRT_R1, SKIRT_CY + d[1] * SKIRT_R1, SKIRT_BOT)
         add(f"skirt{i}", h, t, "skirt")
+    for side, piv in (eyes or {}).items():   # 眼睛骨头：头在压扁中心，尾巴朝上（游戏里压扁沿骨头方向那根轴）
+        add(f"eye.{side}", piv, (piv[0], piv[1], piv[2] + 0.02), "head")
     bpy.ops.object.mode_set(mode="OBJECT")
     return rig
 
@@ -847,8 +893,14 @@ def main():
     print("部件分类：", {k: len(v) for k, v in sorted(groups.items())})
     groups["hips"] = add_hips(obj, co, kinds, parts)
     co = np.array([v.co[:] for v in obj.data.vertices])
-    rig = build_armature()
+    eyes, balls = eye_parts(obj, loose_parts(obj))
+    print("眼睛：", {k: len(v) for k, v in eyes.items()} or "没找到（EYE_UV 不对？），不加眨眼骨头")
+    rig = build_armature({k: eye_pivot(co, balls[k]) for k in eyes})
     skin(obj, rig, co, groups)
+    for side, ids in eyes.items():   # 眼珠只跟自己的骨头（头转它跟着转）
+        for g in obj.vertex_groups:
+            g.remove(ids)
+        obj.vertex_groups["eye." + side].add(ids, 1.0, "REPLACE")
     obj.parent = rig
     mod = obj.modifiers.new("Armature", "ARMATURE")
     mod.object = rig
