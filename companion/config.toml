@@ -102,7 +102,7 @@ remote_model = ""
 max_history_turns = 12
 
 [tts]
-# kokoro（默认，CPU 跑，不抢显卡）/ qwen3tts（音质更好，用显卡）/ piper / sapi（Windows 自带）/ gptsovits / none
+# kokoro（默认，CPU 跑，不抢显卡）/ qwen3tts（音质更好，用显卡）/ vits（自己的声音模型，CPU）/ piper / sapi（Windows 自带）/ gptsovits / none
 engine = "kokoro"
 # 输出设备名的一部分，留空 = 系统默认
 output_device = ""
@@ -115,6 +115,16 @@ device = "cpu"
 [tts.qwen3tts]
 model = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
 device = "cuda:0"
+
+[tts.vits]
+# 训练好的 VITS 中文声音模型放这里：xxx.pth 加训练时的 xxx.json（xxx_167k.pth 也能配 xxx.json）
+# 每个角色在设置页“声音”里挑一个；没挑的角色用 Kokoro。CPU 跑，不占显卡
+folder = "my_voices/vits"
+# 0 = 让 PyTorch 自己定用几个 CPU 核
+threads = 0
+# 越大越有起伏、越小越平稳（VITS 默认值）
+noise_scale = 0.667
+noise_scale_w = 0.8
 
 [tts.piper]
 # 下载 Piper 中文模型（.onnx + .onnx.json）后填路径

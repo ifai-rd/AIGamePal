@@ -213,6 +213,56 @@ class PiperTTS(TTS):
         return _wav_bytes_to_np(buf.getvalue())
 
 
+VITS_DIR = "my_voices/vits"
+
+
+def vits_folder(cfg: dict | None = None) -> Path:
+    """放 VITS 声音模型的文件夹（相对路径按陪伴程序目录算）。"""
+    from .config import APP_DIR
+
+    p = Path((cfg or {}).get("folder") or VITS_DIR)
+    return p if p.is_absolute() else APP_DIR / p
+
+
+def vits_models(cfg: dict | None = None) -> list[str]:
+    """设置页下拉框用：文件夹里能用的模型文件名（.pth 且旁边有配套 .json）。不加载 torch。"""
+    from .vits import find_models
+
+    return [p.name for p in find_models(vits_folder(cfg))]
+
+
+class VitsTTS(TTS):
+    """本地 VITS 声音模型（比如自己训练的角色声音）。CPU 跑，不占显卡；每个角色在设置页挑一个模型。
+    模型放在 my_voices/vits/：xxx.pth 加训练时的 xxx.json。角色没选模型时退回 Kokoro。"""
+
+    def __init__(self, cfg: dict, voice: dict):
+        from .vits import VitsVoice
+
+        name = (voice.get("vits_model") or "").strip()
+        if not name:
+            raise RuntimeError("这个角色还没选 VITS 声音模型（设置页“声音”里选）")
+        path = Path(name)
+        if not path.is_absolute():
+            path = vits_folder(cfg) / name
+        self.pitch = max(-6.0, min(8.0, float(voice.get("pitch", 0) or 0)))
+        speed = float(voice.get("speed", 1.0) or 1.0) / (2 ** (self.pitch / 12))  # 先放慢，变调后时长正好还原
+        self.model = VitsVoice(path, speed=speed, noise_scale=float(cfg.get("noise_scale", 0.667)),
+                               noise_scale_w=float(cfg.get("noise_scale_w", 0.8)), threads=int(cfg.get("threads", 0)))
+        self.rate = self.model.rate
+
+    @property
+    def length_scale(self) -> float:   # 快捷菜单“语速”改的就是它（quick.set_speed_mul）
+        return self.model.length_scale
+
+    @length_scale.setter
+    def length_scale(self, v: float):
+        self.model.length_scale = float(v)
+
+    def synth(self, text):
+        audio, sr = self.model.synth(text)
+        return pitch_shift(audio, self.pitch), sr
+
+
 class SapiTTS(TTS):
     """Windows 自带语音，零下载。音色一般，但开箱即用。"""
 
@@ -631,7 +681,8 @@ class GptSovitsTTS(TTS):
         return _wav_bytes_to_np(r.content)
 
 
-ENGINES = {"qwen3tts": QwenTTS, "kokoro": KokoroTTS, "piper": PiperTTS, "sapi": SapiTTS, "gptsovits": GptSovitsTTS, "none": NoTTS}
+ENGINES = {"qwen3tts": QwenTTS, "kokoro": KokoroTTS, "piper": PiperTTS, "sapi": SapiTTS, "gptsovits": GptSovitsTTS,
+           "vits": VitsTTS, "none": NoTTS}
 
 
 def build_tts(cfg: dict, voice: dict) -> TTS:
