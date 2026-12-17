@@ -22,7 +22,7 @@
    Lua 在飞行姿势上叠小幅摆动。导出时缩到 --height 厘米（默认 43，游戏里 PetScale=1）、转 --turn 度（默认 90，实机测定；游戏里 PetYaw=0）。
    进虚幻打包时颜色用（12-16 晚第二十五轮定的 V1：饱和度 1.45、亮度 0.95、对比 1.35，比之前的 D/W 不发灰）：
    build_pet_pak.ps1 ... -Name Aurelia -WithMaterial -ExtraArgs '--vec="Albedo_Controls=1.45,0.95,1.35,0"'
-   贴图白色改暖白（--warm-whites，默认开）；游戏里 config 的 PetMatScalars 把粗糙度下限提到 0.85，少吃竹林的绿色反光
+   贴图白色改暖白（--warm-whites，默认开）；贴图预先调鲜艳（--tex-vivid，默认 1，抵消游戏写实材质的压淡）；游戏里 config 的 PetMatScalars 把粗糙度下限提到 0.85，少吃竹林的绿色反光
 8. 关键姿势表 pose_<名字>.lua（12-16：游戏放打包动作必崩）：从动作里挑几帧，写每根骨头相对静止姿势的转角，
    拷到 game-mod/ue4ss/Mods/SpiritPal/Scripts/，游戏里 uepet.lua 按状态在这几个姿势之间平滑切换。
 9. 输出：<名字>.fbx（骨骼模型 + 14 段动作，直接给 build_pet_pak.ps1）、rigged.blend、<名字>_rigged.glb，
@@ -54,6 +54,9 @@ TURN_DEG = float(argv[argv.index("--turn") + 1]) if "--turn" in argv else 90.0
 # 白色部分（裙子、丝袜、袖子）往暖白、米白靠，再压暗一点：12-16 实机游戏的光把白裙子、白丝袜照得发蓝发白，
 # 像灯笼一样亮；打包调色参数和混合图都试过，几乎没用。--warm-whites 0 关掉
 WARM_WHITES = float(argv[argv.index("--warm-whites") + 1]) if "--warm-whites" in argv else 1.0
+# 12-17 对比（DigitalLife 的卡通材质 vs 游戏借来的写实材质）：同一张贴图在写实材质下被光照和色调映射压淡，
+# 发白发灰。打包前先在贴图上补回来：饱和度、对比度提高，亮部压一点。--tex-vivid 0 关掉，1 是默认强度
+TEX_VIVID = float(argv[argv.index("--tex-vivid") + 1]) if "--tex-vivid" in argv else 1.0
 NAME = os.path.splitext(os.path.basename(SRC))[0]
 os.makedirs(OUT, exist_ok=True)
 
@@ -110,14 +113,27 @@ def warm_whites(px, amount):
     return float(w.mean())
 
 
+def vivid(px, amount):
+    """贴图预补偿：饱和度 ×(1+0.45a)、以 0.45 为中心的对比度 ×(1+0.25a)、亮部用伽马压一点（1+0.25a）。返回平均改动。"""
+    rgb = px[..., :3].copy()
+    lum = (rgb * np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)).sum(-1, keepdims=True)
+    out = lum + (rgb - lum) * (1 + 0.45 * amount)
+    out = 0.45 + (out - 0.45) * (1 + 0.25 * amount)
+    out = np.clip(out, 0, 1) ** (1 + 0.25 * amount)
+    px[..., :3] = out
+    return float(np.abs(out - rgb).mean())
+
+
 def fix_texture():
     for im in bpy.data.images:
         w, h = im.size
-        if w == 0 or (not TEXTURE_FIXES and WARM_WHITES <= 0):
+        if w == 0 or (not TEXTURE_FIXES and WARM_WHITES <= 0 and TEX_VIVID <= 0):
             continue
         px = np.array(im.pixels[:], dtype=np.float32).reshape(h, w, 4)[::-1]   # 翻成左上角原点
         if WARM_WHITES > 0:
             print(f"白色部分调成暖白：{im.name} 平均改动 {warm_whites(px, WARM_WHITES):.3f}")
+        if TEX_VIVID > 0:
+            print(f"贴图调鲜艳（抵消游戏写实材质的压淡）：{im.name} 平均改动 {vivid(px, TEX_VIVID):.3f}")
         k = w / 2048.0
         for y0, y1, x0, x1 in TEXTURE_FIXES:
             y0, y1, x0, x1 = int(y0 * k), int(y1 * k), int(x0 * k), int(x1 * k)
