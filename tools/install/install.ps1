@@ -11,8 +11,14 @@ $Companion = Join-Path $Root "companion"
 $Report = New-Object System.Collections.Generic.List[string]
 $Problems = New-Object System.Collections.Generic.List[string]
 
+function Pad($t, $w) {
+    # 中文在终端里占两格，按显示宽度补空格，中英文混排的行才对得齐
+    $n = 0
+    foreach ($ch in $t.ToCharArray()) { if ([int]$ch -gt 0x2E80) { $n += 2 } else { $n += 1 } }
+    return $t + (" " * [math]::Max(1, $w - $n))
+}
 function Line($mark, $k, $v, $color = "Gray") {
-    $s = "{0} {1,-10} {2}" -f $mark, $k, $v
+    $s = "{0} {1}{2}" -f (Pad $mark 6), (Pad $k 18), $v
     Write-Host $s -ForegroundColor $color
     $Report.Add($s) | Out-Null
 }
@@ -32,7 +38,7 @@ function Ask($q) {
 function Test-Url($u) {
     try {
         $sw = [Diagnostics.Stopwatch]::StartNew()
-        Invoke-WebRequest $u -UseBasicParsing -TimeoutSec 6 -Method Head -ErrorAction Stop | Out-Null
+        Invoke-WebRequest $u -UseBasicParsing -TimeoutSec 4 -Method Head -ErrorAction Stop | Out-Null
         return [math]::Round($sw.Elapsed.TotalSeconds, 1)
     } catch {
         # 有的网站不让 HEAD，但能连上就算通
@@ -148,7 +154,15 @@ if ($exeDir) {
     $ue4ss = (Test-Path (Join-Path $exeDir "dwmapi.dll")) -and (Test-Path (Join-Path $exeDir "ue4ss\Mods"))
     if ($ue4ss) { Ok "UE4SS" "已装（mod 加载器）" } else { Warn "UE4SS" "还没装（mod 加载器，下一步会带你装）" }
     $modDir = Join-Path $exeDir "ue4ss\Mods\SpiritPal"
-    if (Test-Path $modDir) { Ok "灵伴 mod" "已装" } else { Info "灵伴 mod" "还没装" }
+    $verOf = { param($f) if (Test-Path $f) { $m = Select-String -Path $f -Pattern 'VERSION = "([^"]+)"' | Select-Object -First 1; if ($m) { $m.Matches[0].Groups[1].Value } } }
+    $here = & $verOf (Join-Path $Root "game-mod\ue4ss\Mods\SpiritPal\Scripts\main.lua")
+    $inGame = & $verOf (Join-Path $modDir "Scripts\main.lua")
+    $modsTxt = Join-Path $exeDir "ue4ss\Mods\mods.txt"
+    $enabled = (Test-Path $modsTxt) -and ((Get-Content $modsTxt -Raw -Encoding UTF8) -match "(?m)^\s*SpiritPal\s*:\s*1")
+    if (-not (Test-Path $modDir)) { Info "灵伴 mod" "还没装" }
+    elseif (-not $enabled) { Warn "灵伴 mod" "装了 v$inGame，但 mods.txt 里没启用（下一步装 mod 时会顺手启用）" }
+    elseif ($here -and $inGame -and $here -ne $inGame) { Warn "灵伴 mod" "游戏里是 v$inGame，这个文件夹里是 v$here（下一步装 mod 会更新）" }
+    else { Ok "灵伴 mod" "已装 v$inGame，已启用" }
 }
 
 # ---- 软件
@@ -158,7 +172,7 @@ $py312 = $false
 if ($py) { $py312 = [bool](& py -0p 2>$null | Select-String -Pattern "3\.1[12]") }
 if ($py312) { Ok "Python" "已有 3.11/3.12" } else { Info "Python" "还没有 3.12（会帮你装，约 30MB）" }
 $venv = Join-Path $Companion ".venv\Scripts\python.exe"
-if (Test-Path $venv) { Ok "陪伴程序" "依赖已装（companion\.venv）" } else { Info "陪伴程序" "依赖还没装（约 2GB）" }
+if (Test-Path $venv) { Ok "陪伴程序" "这个文件夹的依赖已装（companion\.venv）" } else { Info "陪伴程序" "这个文件夹里还没装依赖（约 2GB；别的文件夹装过的不算，每个文件夹各用各的）" }
 $ollama = Get-Command ollama -ErrorAction SilentlyContinue
 if (-not $ollama) { $c = Join-Path $env:LOCALAPPDATA "Programs\Ollama\ollama.exe"; if (Test-Path $c) { $ollama = Get-Item $c } }
 $models = @()
