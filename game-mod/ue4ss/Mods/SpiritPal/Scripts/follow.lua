@@ -443,6 +443,7 @@ function Follow:step(dt, input)
     end
 
     -- 防遮挡：精灵离镜头正前方太近（夹角小）就往侧面推开
+    local t0 = { X = target.X, Y = target.Y, Z = target.Z }
     self.tooClose = false
     local cp = input.camPos
     if cp then
@@ -483,6 +484,13 @@ function Follow:step(dt, input)
             local d = len3(self.pos.X - cp.X, self.pos.Y - cp.Y, self.pos.Z - cp.Z)
             self.tooClose = d < (c.HideNearCameraCm or 55)
         end
+    end
+    -- 12-17 站长：角色原地一跳她就横着贴到角色身上。角色带着镜头往上走、她的高度冻着，在画面里落到中心线下面，
+    -- 不算挡镜头了，推开量一下变 0。角色在空中时沿用起跳前的推开量
+    if self.airT and self.camPush then
+        target = { X = t0.X + self.camPush.X, Y = t0.Y + self.camPush.Y, Z = t0.Z + self.camPush.Z }
+    else
+        self.camPush = { X = target.X - t0.X, Y = target.Y - t0.Y, Z = target.Z - t0.Z }
     end
 
     if not self.pos then
