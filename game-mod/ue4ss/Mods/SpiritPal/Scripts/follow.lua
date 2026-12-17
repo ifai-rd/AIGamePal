@@ -557,6 +557,38 @@ function Follow:step(dt, input)
         end
     end
 
+    -- 大个子不挡在镜头和角色之间（12-17 实机第五十七轮：1.2 米时角色从面向镜头转身往前跑，她留在原地，
+    -- 正好落在镜头转过去以后和角色的连线上，挡住角色约 1 秒，横着追回来太慢）。
+    -- 她实际的位置在“镜头 → 角色”这条通道里（水平距离小于 30 + 0.6 × 多出来的身高）就快速横着让出去，
+    -- 往目标点那一侧让，速度随身高加快。默认大小不管（grow 小于 10）
+    local grow2 = self.petGrow or 0
+    local cp2 = input.camPos
+    if grow2 > 10 and cp2 and pl0 and self.perchBlend < 0.5 then
+        local sx, sy = pl0.X - cp2.X, pl0.Y - cp2.Y
+        local sl2 = sx * sx + sy * sy
+        if sl2 > 100 then
+            local qx, qy = p.X - cp2.X, p.Y - cp2.Y
+            local tpar = (qx * sx + qy * sy) / sl2                 -- 0 = 镜头，1 = 角色
+            if tpar > 0.05 and tpar < 1.05 then
+                local sl = sqrt(sl2)
+                local nx, ny = -sy / sl, sx / sl                     -- 通道的法向（镜头右侧为正）
+                local lat = qx * nx + qy * ny
+                local rc = 30 + grow2 * (c.SizeCorridorK or 0.6)
+                if abs(lat) < rc then
+                    local tl = (target.X - cp2.X) * nx + (target.Y - cp2.Y) * ny
+                    local sg = (abs(tl) > 5) and (tl > 0 and 1 or -1) or ((self.mode == "shoulder_left") and -1 or 1)
+                    local want = sg * rc - lat
+                    local stepMax = (300 + grow2 * 6) * dt
+                    local mv = max(-stepMax, min(stepMax, want))
+                    p.X, p.Y = p.X + nx * mv, p.Y + ny * mv
+                    local vl = vel.X * nx + vel.Y * ny
+                    if vl * sg < 0 then vel.X, vel.Y = vel.X - vl * nx, vel.Y - vl * ny end
+                    self.corridorPushes = (self.corridorPushes or 0) + 1
+                end
+            end
+        end
+    end
+
     -- 情绪/说话的兴奋度
     local wantExcite = input.talking and 1 or (input.emoteExcite or 0)
     self.excite = self.excite + (wantExcite - self.excite) * min(1, dt * 4)

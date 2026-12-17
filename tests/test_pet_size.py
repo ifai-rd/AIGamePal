@@ -111,7 +111,45 @@ def test_above_mode_falls_back_when_big():
     assert big < small - 60, "大个子不飞到头顶上"
 
 
+TURN = r'''
+local petH = ...
+local cfg = require("config")
+local F = require("follow")
+local f = F.new(cfg)
+local p = { X = 0, Y = 0, Z = 0 }
+local blocked = 0
+for i = 1, 60 * 6 do
+  local t = i / 60
+  -- 镜头先在 +X 一侧（角色面向镜头），2 秒时角色转身往 -X 跑，镜头 0.5 秒内绕到角色身后（+X → -X 那一侧的反面）
+  local yaw = 180
+  if t > 2 then yaw = 180 - math.min(180, (t - 2) * 360) end
+  local sp = t > 2 and 600 or 0
+  local vx = sp * math.cos(math.rad(yaw))
+  local vy = sp * math.sin(math.rad(yaw))
+  p = { X = p.X + vx / 60, Y = p.Y + vy / 60, Z = 0 }
+  local cam = { X = p.X - 300 * math.cos(math.rad(yaw)), Y = p.Y - 300 * math.sin(math.rad(yaw)), Z = 60 }
+  f:step(1/60, { player = p, playerVel = { X = vx, Y = vy, Z = 0 }, camYaw = yaw, camPitch = -10, camPos = cam, fps = 60, petH = petH })
+  if t > 2 then
+    local sx, sy = p.X - cam.X, p.Y - cam.Y
+    local sl = math.sqrt(sx * sx + sy * sy)
+    local qx, qy = f.pos.X - cam.X, f.pos.Y - cam.Y
+    local tp = (qx * sx + qy * sy) / (sl * sl)
+    local lat = math.abs((qx * -sy + qy * sx) / sl)
+    if tp > 0.05 and tp < 1 and lat < 40 then blocked = blocked + 1 end
+  end
+end
+return blocked / 60
+'''
+
+
+def test_big_pet_gets_out_of_camera_line_on_turn():
+    secs = new_lua().execute(TURN, 120)
+    print(f"1.2 米、角色转身往前跑：挡在镜头和角色之间 {secs:.2f} 秒")
+    assert secs < 0.25
+
+
 if __name__ == "__main__":
+    test_big_pet_gets_out_of_camera_line_on_turn()
     test_big_pet_not_between_camera_and_player()
     test_above_mode_falls_back_when_big()
     test_height_conversion()
