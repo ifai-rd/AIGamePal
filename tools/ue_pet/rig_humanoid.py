@@ -172,6 +172,13 @@ EYE_EXTRA_TOP = 0.014   # 睫毛这些小片的上沿最多高出眼珠这么多
 # yolumo 的眼珠有一圈绿边，0.1 还露着，GPT 在 Blender 里比过 0.02 才像闭上
 # velissea：GPT 在 Blender 里比过，0.1 和 0.02 特写都还剩一条细线，0.001 才闭严
 MODEL_BLINK = {"velissea": 0.001}
+# 按模型名开的避让（12-18 GPT 交 velissea v2 时列的穿模，见 assets/pets/velissea/HANDOFF.md）。只对列出的模型生效，
+# 金发女王的姿势是实机调了几十轮的，不动。
+#   hair_avoid：举手（挥手、伸懒腰、挠头）时手臂往前一点、同侧马尾往后外让开；快飞时手臂少往后甩、马尾多往后扬
+#   rigid_small：躯干上的小饰件（胸针、领结、扣子，200 个顶点以内）整块跟一组权重走，不会被挤扁
+#   sash_follows_skirt：腰后垂带（躯干类、在背后、比裙腰低）跟后片裙摆一起摆，不再被裙子顶穿
+MODEL_TWEAKS = {"velissea": {"hair_avoid", "rigid_small", "sash_follows_skirt"}}
+TWEAKS = MODEL_TWEAKS.get(NAME.lower(), set())
 BLINK_CLOSED = MODEL_BLINK.get(NAME.lower(), 0.02 if CREATURE else None)
 
 
@@ -471,6 +478,20 @@ def _skin_skirt(p, idx, bones, vg):
     _assign(w, names + ["pelvis"], idx, vg)
 
 
+def rigid_part(obj, idx):
+    """一小片网格整块用同一组权重（各顶点权重的平均），转起来不变形（胸针、扣子被挤扁的问题）。"""
+    me, tot = obj.data, {}
+    for vi in idx:
+        for g in me.vertices[vi].groups:
+            tot[g.group] = tot.get(g.group, 0.0) + g.weight
+    s = sum(tot.values()) or 1.0
+    for g in obj.vertex_groups:
+        g.remove(idx)
+    for gi, w in tot.items():
+        if w / s > 0.01:
+            obj.vertex_groups[gi].add(idx, w / s, "REPLACE")
+
+
 def _assign(w, names, idx, vg):
     k = min(3, len(names))
     top = np.argsort(-w, 1)[:, :k]
@@ -559,7 +580,8 @@ def fly_ops(lean=24.0, arms_back=40.0, arms_out=12.0, knee=70.0, thigh=30.0, oth
     ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -arms_out * sg), (f"upperarm.{s}", X, arms_back),
                                 (f"forearm.{s}", X, arms_back * 0.3)])
     ops += [("upperarm.R", Y, 14),
-            ("thigh.L", X, thigh), ("shin.L", X, knee), ("foot.L", X, 25),
+            # 12-18 站长：飞的时候腿不用翘那么高（脚跟穿出裙子），比平时飘着（float_ops：大腿 -10、小腿 42）多抬约 30° 就好
+            ("thigh.L", X, -3 + min(thigh, 30) * 0.3), ("shin.L", X, 42 + min(knee, 80) * 0.2), ("foot.L", X, 25),
             ("thigh.R", X, thigh * 0.2), ("shin.R", X, other_knee), ("foot.R", X, 30)]
     ops += tails_ops(tail_back)
     ops += skirt_ops(skirt_back, 3.0, 6.0)
@@ -686,6 +708,9 @@ def a_walk(u):
 
 
 def make_fly(lean, flutter, bob, tail, skirt, arms_back, knee):
+    if "hair_avoid" in TWEAKS and not CREATURE:   # v2 交接：快飞第 1 帧前臂穿马尾。手少往后甩，马尾多往后扬
+        arms_back, tail = arms_back * 0.55, tail * 1.8
+
     def f(u):
         p = u * pi2
         ops = fly_ops(lean + 2 * s_(p), arms_back + 6 * s_(p + 0.5), 12, knee + flutter * s_(p * 2),
@@ -710,6 +735,11 @@ def a_talk(u):
 
 def a_stretch(u):
     up = bell(u, 0.3)
+    if "hair_avoid" in TWEAKS and not CREATURE:   # v2 交接：第 39 帧双臂穿过马尾。手往前举，两边马尾往后外分开
+        ops = stand_ops() + [("chest", X, 8 * up), ("head", X, 12 * up)]
+        ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -140 * up * sg), (f"upperarm.{s}", X, -25 * up),
+                                    (f"twintail1.{s}", X, 25 * up), (f"twintail1.{s}", Y, -6 * up * sg)])
+        return ops, 0.02 * up, 0.0
     if CREATURE:   # 12-17 第一轮实测：举过头顶两只上臂插进头两侧。圆身子头大手短，往斜上方张开就好
         ops = stand_ops() + [("chest", X, 6 * up), ("head", X, 10 * up)]
         ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -110 * up * sg), (f"forearm.{s}", Y, -25 * up * sg)])
@@ -751,6 +781,12 @@ def a_wag(u):
 
 def a_wave(u):
     b = bell(u, 0.2)
+    if "hair_avoid" in TWEAKS:   # v2 交接：第 37 帧前臂、泡袖和马尾相交。手往前抬、右边马尾往后外让
+        ops = float_ops()
+        ops += [("upperarm.R", Y, 120 * b), ("upperarm.R", X, -25 * b),
+                ("forearm.R", Y, (30 + 25 * s_(u * pi2 * 3)) * b), ("head", Y, -8 * b),
+                ("twintail1.R", X, 22 * b), ("twintail1.R", Y, 14 * b)]
+        return ops, 0.0, 0.0
     if CREATURE:   # 12-17 第一轮实测：上臂转 130 度整条被拉细。上臂只抬到水平，前臂竖起来摆
         ops = float_ops() + [("upperarm.R", Y, 90 * b), ("forearm.R", Y, (75 + 25 * s_(u * pi2 * 3)) * b),
                              ("head", Y, -6 * b)]
@@ -762,6 +798,12 @@ def a_wave(u):
 
 def a_scratch(u):
     b = bell(u, 0.25)
+    if "hair_avoid" in TWEAKS:   # v2 交接：第 18/34/50 帧左肩和泡袖脱节。少抬一点、手往前到头侧，马尾让开
+        ops = float_ops()
+        ops += [("upperarm.L", Y, -125 * b), ("upperarm.L", X, -20 * b),
+                ("forearm.L", Y, -(95 + 10 * s_(u * pi2 * 6)) * b), ("head", Y, 10 * b),
+                ("twintail1.L", X, 20 * b), ("twintail1.L", Y, -14 * b)]
+        return ops, 0.0, 0.0
     if CREATURE:   # 12-17 第一轮实测：手插进头顶。上臂抬到水平，前臂竖起来，手在头侧边挠
         ops = float_ops() + [("upperarm.L", Y, -95 * b), ("upperarm.L", X, -10 * b),
                              ("forearm.L", Y, -(105 + 8 * s_(u * pi2 * 6)) * b), ("head", Y, 12 * b)]
@@ -1391,6 +1433,22 @@ def rig_girl(obj):
     print("眼睛：", {k: len(v) for k, v in eyes.items()} or "没找到（EYE_UV 不对？），不加眨眼骨头")
     rig = build_armature({k: eye_pivot(co, balls[k]) for k in eyes})
     skin(obj, rig, co, groups)
+    torso_parts = [pt for k, pt in zip(kinds, parts) if k == "torso"]
+    if "sash_follows_skirt" in TWEAKS:
+        bones = {b.name: (np.array(b.head_local), np.array(b.tail_local)) for b in rig.data.bones}
+        vg = {g.name: g for g in obj.vertex_groups}
+        sash = [pt for pt in torso_parts if co[pt].mean(0)[1] > 0.07 and co[pt].mean(0)[2] < SKIRT_TOP + 0.03]
+        for pt in sash:
+            for g in obj.vertex_groups:
+                g.remove(pt)
+            _skin_skirt(co[pt], np.array(pt), bones, vg)
+        print("腰后垂带跟裙摆：", len(sash), "片")
+    if "rigid_small" in TWEAKS:
+        sash_ids = {pt[0] for pt in sash} if "sash_follows_skirt" in TWEAKS else set()
+        small = [pt for pt in torso_parts if len(pt) <= 200 and pt[0] not in sash_ids]
+        for pt in small:
+            rigid_part(obj, pt)
+        print("小饰件整块跟随：", len(small), "片")
     for side, ids in eyes.items():   # 眼珠只跟自己的骨头（头转它跟着转）
         for g in obj.vertex_groups:
             g.remove(ids)

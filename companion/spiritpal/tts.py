@@ -114,6 +114,8 @@ class KokoroTTS(TTS):
 
         repo = cfg.get("repo_id", KOKORO_REPO)
         device = cfg.get("device", "cpu")
+        if device == "npu":   # 试过的 NPU 版（音质太差，12-18 删了）留下的设置，照 CPU 念
+            device = "cpu"
         if device == "auto":
             try:
                 import torch

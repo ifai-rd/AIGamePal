@@ -253,6 +253,11 @@ return {
     PetUnlitSatSet = "",        -- 分档贴图的包名前缀（比如 AureliaR53S，包名 AureliaR53S80…）；空 = 不分档，用 PetUnlitTexture
     PetUnlitSatLevels = "",     -- 有哪几档（百分数，比如 "60,70,80,90,100"）
     PetUnlitBrightness = 0.7,       -- 不受光版的亮度（1 = 贴图原色；12-17 站长：1 太亮，实机第四十六轮选 0.7）。换算成 Tex_Color_Pow = 1 + (1 - 亮度) × 1.5
+    -- 每只宠物自己的贴图设置（按 PetAsset 的名字；只管分档贴图和不受光亮度，切宠物时自动换，见 uepet.lookCfg）
+    -- 12-18 站长：薇莉瑟颜色太突兀，要贴近游戏氛围。实机第二轮选了莫兰迪 80 档（--tex-vivid 0 --tex-morandi 0.8,0.88,0.10）、亮度 0.75
+    PetLooks = {
+        Velissea = { PetUnlitSatSet = "VelisseaS", PetUnlitSatLevels = "50,60,70,80,100", PetUnlitBrightness = 0.75 },
+    },
     PetUnlitVectors = "",           -- 额外颜色参数 "名=R,G,B,A;…"（A 是遮罩，要写 1）
     PetMatVectors = "",         -- 运行时改材质颜色参数，比如 "Albedo_Controls=1.2,0.8,1.3,0"（R 饱和度、G 亮度、B 对比度）；空 = 用打包时的
     PetMatProbe = 0,            -- 排查材质发虚：1 = 生成宠物时把材质父链、混合模式、所有参数写进日志（只读，只做一次）

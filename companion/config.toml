@@ -50,7 +50,8 @@ avatar = true
 engine = "sensevoice"
 # Whisper 模型：tiny / base / small / medium / large-v3-turbo
 whisper_model = "small"
-# cpu / cuda。玩游戏时建议 cpu，把显卡留给游戏和大模型。
+# cpu / cuda / npu。玩游戏时建议 cpu，把显卡留给游戏和大模型。
+# npu：英特尔 Core Ultra 处理器的 NPU 来听（不占 CPU、不占显卡），要先双击 npu.bat 准备模型；用不了自动退回 cpu
 device = "cpu"
 compute_type = "int8"
 language = "zh"
@@ -61,6 +62,8 @@ input_device = ""
 # false = 省显卡模式：完全不用大模型，事件来了念写好的台词（零延迟、不占显卡，但不能聊天）
 enabled = true
 # 本机：ollama（默认）或 openai（兼容 OpenAI 接口的本地服务：LM Studio、llama.cpp server、vLLM 等）
+# 英特尔 NPU（省显存模式）：npu = 大模型跑在 Core Ultra 处理器的 NPU 上，一点显存都不占（腾出约 4GB），
+#   代价是开口慢一两秒、模型是 Qwen3 4B。要先双击 npu.bat 准备模型；陪伴程序会自己拉起 NPU 服务（端口 npu_port）
 # 远程（不用跑本地模型、不占显卡，要联网、按用量付费）：
 #   deepseek  = DeepSeek 官方接口
 #   dashscope = 阿里云百炼（通义千问）
@@ -147,6 +150,8 @@ web_results = 4
 search_backend = "bing,auto"
 # 搜索时自动加的前缀
 query_prefix = "影之刃零"
+# 语义搜索：小向量模型按“意思”找攻略（换个说法问也能找到）。要先双击 npu.bat 准备模型；有英特尔 NPU 就跑在 NPU 上，没有跑 CPU
+semantic = false
 
 [banter]
 # 主动吐槽/闲聊
@@ -202,6 +207,15 @@ idle_opacity = 0.55
 margin_x = 24
 margin_y = 90
 opacity = 0.96
+
+[npu]
+# 英特尔 NPU 加速（Core Ultra 处理器才有）。开关在：[stt] device、[llm] provider、[guides] semantic，
+# 设置页 → 灵智 → “NPU 加速”里都能点。没有 NPU / 没准备模型时这些开关自动不起作用，照常用原来的方式。
+# 模型都放在 companion\models\npu\ 里
+# NPU 大模型从哪下载现成的 OpenVINO 模型（留空 = 从 Qwen/Qwen3-4B 自己转换成 NPU 推荐格式，要 16GB 以上内存、二三十分钟）
+llm_model = ""
+# 攻略语义搜索用的向量模型（留空 = OpenVINO/Qwen3-Embedding-0.6B-int8-ov）
+embed_model = ""
 
 [perf]
 # 语音识别/合成最多用几个 CPU 线程（0 = 不限）。限住它们，玩游戏时她说话不会让游戏顿一下

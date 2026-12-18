@@ -23,7 +23,7 @@ class SenseVoiceSTT:
         from funasr import AutoModel
 
         device = cfg.get("device", "cpu")
-        if device == "auto":
+        if device in ("auto", "npu"):   # npu 的那份走 SenseVoiceNPU，到这里说明 NPU 用不了
             device = "cpu"
         log.info("加载 SenseVoice Small（%s）…首次会从 ModelScope 下载约 1GB", device)
         self.model = AutoModel(model=cfg.get("sensevoice_model", "iic/SenseVoiceSmall"),
@@ -50,14 +50,66 @@ class SenseVoiceSTT:
         return to_simplified(text)
 
 
+class SenseVoiceNPU:
+    """SenseVoice 跑在英特尔 NPU 上（OpenVINO GenAI 的 ASRPipeline），不占 CPU。和 CPU 版一样能听出情绪。
+    NPU 只能编译固定长度的输入：模型固定成约 10 秒一段（npu.build_sensevoice_static），
+    每句话补静音到正好一段，超过的切成几段分别识别再接起来。"""
+
+    def __init__(self, cfg: dict, extra_hint: str = ""):
+        from . import npu
+
+        if not npu.ready(npu.SENSEVOICE_DIR):
+            raise RuntimeError("还没准备 NPU 语音识别模型（双击 npu.bat，或设置页点“准备模型”）")
+        if not npu.has_npu():
+            raise RuntimeError("这台电脑没检测到 NPU")
+        import openvino_genai as og
+
+        log.info("加载 SenseVoice Small（NPU）…第一次要编译几十秒，之后秒开")
+        path = npu.build_sensevoice_static()
+        self.window = npu.sv_samples_for_frames(npu.sv_static_frames())
+        self.pipe = og.ASRPipeline(str(path), "NPU", **npu.compile_props())
+        self.language = cfg.get("language", "zh") or "auto"
+        self.last_emotion = None
+        self._run(np.zeros(16000, dtype=np.float32))   # 先跑一下：编译、检查能用
+
+    def _run(self, piece: np.ndarray):
+        buf = np.zeros(self.window, dtype=np.float32)
+        buf[:len(piece)] = piece[:self.window]
+        return self.pipe.generate(buf.tolist(), language=self.language, use_itn=True)
+
+    def transcribe(self, audio: np.ndarray) -> str:
+        self.last_emotion = None
+        if len(audio) < 16000 * 0.3:
+            return ""
+        audio = audio.astype(np.float32)
+        parts = []
+        for i in range(0, len(audio), self.window):
+            piece = audio[i:i + self.window]
+            if i and len(piece) < 16000 * 0.3:
+                break
+            res = self._run(piece)
+            texts = list(getattr(res, "texts", []) or [])
+            if not texts:
+                continue
+            if not parts:
+                meta = (getattr(res, "metadata", None) or [{}])[0] or {}
+                emo = str(meta.get("emotion", "") or "").strip("<|>").upper()
+                self.last_emotion = EMOTION_ZH.get(emo)
+            parts.append(re.sub(r"<\|[^|]*\|>", "", texts[0]).strip())
+        return to_simplified("".join(parts))
+
+
 def build_stt(cfg: dict, extra_hint: str = ""):
     engine = cfg.get("engine", "sensevoice")
     order = [engine] + [e for e in ("sensevoice", "whisper") if e != engine]
+    if engine == "sensevoice" and cfg.get("device") == "npu":
+        order.insert(0, "sensevoice_npu")
+    classes = {"sensevoice_npu": SenseVoiceNPU, "sensevoice": SenseVoiceSTT, "whisper": WhisperSTT}
     for name in order:
         try:
-            return (SenseVoiceSTT if name == "sensevoice" else WhisperSTT)(cfg, extra_hint)
+            return classes[name](cfg, extra_hint)
         except Exception as e:
-            log.warning("语音识别 %s 加载失败：%s", name, e)
+            log.warning("语音识别 %s 加载失败：%s", "SenseVoice（NPU）" if name == "sensevoice_npu" else name, e)
     raise RuntimeError("没有可用的语音识别引擎")
 
 
@@ -67,6 +119,8 @@ class WhisperSTT:
 
         device = cfg.get("device", "cpu")
         compute = cfg.get("compute_type", "int8")
+        if device == "npu":
+            device = "cpu"
         if device == "auto":
             try:
                 import ctranslate2
