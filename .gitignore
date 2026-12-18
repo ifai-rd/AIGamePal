@@ -10,3 +10,5 @@ companion/personas/*/persona.local.toml
 *.tmp
 companion/my_voices/
 install-report.txt
+companion/models/
+companion/npu_llm.log
