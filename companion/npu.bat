@@ -1,6 +1,9 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
+rem 中文 Windows 默认按 GBK 读写文件，optimum 读模型的 config.json 会报错：统一用 UTF-8
+set PYTHONUTF8=1
+set PYTHONIOENCODING=utf-8
 echo ==== 英特尔 NPU 加速：安装组件、准备模型 ====
 echo 只有英特尔 Core Ultra 处理器有 NPU（任务管理器 - 性能 里能看到“NPU”）。
 echo 没有 NPU 也能装，只是开关不起作用。全程大约 10~30 分钟，大部分时间在下载和转换模型。
@@ -29,5 +32,5 @@ if errorlevel 1 (
 echo.
 python -m spiritpal --npu-setup %1
 echo.
-echo 打开设置 → 灵智 → “NPU 加速”，把要用的开关打开，保存就行。
+echo 准备好的几项开关已经自动打开，下次启动陪伴程序就用上。
 pause
