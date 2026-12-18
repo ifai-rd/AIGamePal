@@ -319,6 +319,9 @@ class App:
         if now < self._watch_next:
             return
         self._watch_next = now + 2.0
+        from .chat_reset import take_flag
+        if take_flag(APP_DIR) and self.brain:
+            self.brain.clear_chat()   # 设置页点了“清空聊天记录”
         sig = self._watch_files()
         if self._watch_sig is None:
             self._watch_sig = sig

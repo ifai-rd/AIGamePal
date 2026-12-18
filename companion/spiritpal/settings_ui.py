@@ -870,6 +870,24 @@ class SettingsWindow(QWidget):
         outer.addWidget(rw, 1)
         self._set_status("长相、大小拖动后游戏里马上变；其他改完点保存，下一句话就生效")
 
+    def _clear_chat(self):
+        from PySide6.QtWidgets import QMessageBox
+
+        from .chat_reset import clear_files
+        ok = QMessageBox.question(
+            self, "清空聊天记录",
+            "确定清空吗？她会忘掉聊过的话、你让她记住的事、上次玩到哪，清了找不回来。\n"
+            "游戏记录（死亡次数、Boss 档案、称号）和攻略偏好不会清。",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if ok != QMessageBox.Yes:
+            return
+        try:
+            clear_files(APP_DIR)
+        except OSError as e:
+            self._set_status(f"清空失败：{e}", warn=True)
+            return
+        self._set_status("聊天记录清空了")
+
     def _set_status(self, text, warn=False):
         self.status.setText(text)
         self.status.setStyleSheet(f"color: {RED_HI if warn else MUTED};")
@@ -1816,6 +1834,12 @@ class SettingsWindow(QWidget):
             self.t_events[key] = t
             c3.lay.addWidget(row(label, t, hint))
         pg.add(c3)
+
+        c4 = Card("聊天记录", "memory")
+        clr = QPushButton("清空聊天记录")
+        clr.clicked.connect(self._clear_chat)
+        c4.lay.addWidget(row("清空", clr, "忘掉聊过的话、你让她记住的事、上次玩到哪。游戏记录（死亡次数、Boss 档案、称号）和攻略偏好留着。马上生效，不用重启"))
+        pg.add(c4)
         pg.finish()
         return pg
 

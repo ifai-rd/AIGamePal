@@ -2032,6 +2032,17 @@ class Brain:
         self._last_guide_boss = (name, time.time())
         return name
 
+    def clear_chat(self):
+        """设置页“清空聊天记录”：忘掉聊过的话、让她记住的事、上次玩到哪。游戏记录和学会的名字留着。"""
+        from .chat_reset import clear_memory_data
+        self.history.clear()
+        self.recent.clear()
+        for k in ("_img_answers", "_last_guide_q", "_last_guide_boss", "_tip_offer", "_boss_ask", "_last_user_text"):
+            self.__dict__.pop(k, None)
+        clear_memory_data(self.memory.data)
+        self.memory.save()
+        log.info("聊天记录清空了（游戏记录和学会的名字还在）")
+
     def _save_last_session(self):
         """记下这局玩到哪、卡在哪个 Boss（下次开游戏时提一句，像老朋友一样接上）。"""
         link = getattr(self, "link", None)
