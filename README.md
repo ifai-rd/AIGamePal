@@ -261,7 +261,7 @@ ollama pull qwen3.5:9b    ← 16GB 以上显存再用，约 6.6GB，演人设更
 
 整套步骤（怎么整理设定图、怎么看预览图、拆得不对怎么调）写成了 AI 助手能照着做的说明：[skills/aigamepal-pet-from-image/SKILL.md](skills/aigamepal-pet-from-image/SKILL.md)。把图交给你的 AI 助手，说一句“照这张图做个宠物放进游戏”就行。
 
-项目自带的金发女王、yolumo 走的是另一条开发者路线（Blender 绑真骨骼 + 虚幻打包，动作更柔和），见 [docs/宠物模型制作规范.md](docs/宠物模型制作规范.md)。
+项目自带的金发女王、yolumo 走的是另一条开发者路线（Blender 绑真骨骼 + 虚幻打包，动作更柔和），见 [docs/宠物模型制作规范.md](docs/宠物模型制作规范.md)。想自己做一只（或让别的建模 AI 照着做），先看 [docs/宠物建模指南.md](docs/宠物建模指南.md)：模型、材质槽、贴图规格、各个脚本和配置管什么、进游戏怎么验收。
 
 ---
 
