@@ -110,6 +110,8 @@ CJK_RE = re.compile(r"[一-鿿]")
 
 # 问“我现在在哪”：直接按游戏给的地图回答，不去查攻略（12-18 实机：被当成攻略联网搜，搜索站全 429，4 秒后只回了“我得翻翻本子”）
 HERE_RE = re.compile(r"(?:我|咱|咱们|我们)(?:现在|这会儿|目前)?(?:是)?在哪|这是哪|这是什么地方|这什么地方|这里是哪|这儿是哪|到哪了|在什么地方")
+# 问“前面是什么 / 前面有什么”：按游戏状态答（区域 + 附近扫到的 Boss），不去查攻略（12-18 站长：她总说“幻影庄园”，是联网搜到的随便一篇）
+AHEAD_RE = re.compile(r"(?:前面|前方|前头|那边)(?:的)?(?:是|有|那个|这个)?(?:个)?(?:什么|啥|谁|哪)")
 HERE_UNKNOWN = (
     "这块地方{me}还认不出来。{call}按一下“看一眼”，把地图打开让{me}瞧瞧，下次就认得了。",
     "{me}一时叫不出这地方的名字，打开地图按“看一眼”给我看看？",
@@ -1349,7 +1351,8 @@ class Brain:
         if self.llm_on and not auto:
             vc0 = self.cfg.get("vision", {}) or {}
             seeing = look or (vc0.get("auto_on_words", True) and LOOK_WORDS.search(text))
-            self._start_ack("look" if seeing else ("guide" if GUIDE_WORDS.search(text) and not HERE_RE.search(text) else "think"), cancel_id)
+            self._start_ack("look" if seeing else ("guide" if GUIDE_WORDS.search(text) and not HERE_RE.search(text)
+                                                   and not AHEAD_RE.search(text) else "think"), cancel_id)
         if not self.llm_on:
             if self.ui:
                 self.ui.user_text(text)
@@ -1380,17 +1383,28 @@ class Brain:
         tools = TOOLS if self.llm.tools_supported else None
         mode = "chat"
         # 听起来像在问攻略：不指望模型自己去查（实测 4 个本地模型 24 次里 0 次主动调用），程序先查
-        here = bool(HERE_RE.search(text)) and not img and not WHERE_RE.search(text)
+        ahead = bool(AHEAD_RE.search(text)) and not img and not GUIDE_WORDS.search(re.sub(r"哪里|在哪|什么", "", text))
+        here = (bool(HERE_RE.search(text)) or ahead) and not img and not WHERE_RE.search(text)
         if here:
             region = self.map_cn(((self.link.state() if self.link else {}) or {}).get("map"))
-            if not region:
+            boss = ""
+            if ahead:
+                code = self._identify_boss(region)
+                boss = self.boss_cn(code) or ("一个认不出名字的大家伙" if code else "")
+            if not region and not boss:
                 self._answer_started = True
                 self._say_plain(self._pick_fresh(HERE_UNKNOWN, "here").format(me=self.persona.names["me"],
                                                                               call=self.persona.names["call"]))
                 return
             tools = None
-            msgs[0]["content"] = self._system(f"【玩家问自己在哪】他现在在“{region}”（游戏告诉你的，准确）。"
-                                              f"直接告诉他在{region}，一两句；可以顺口评一句这地方，别编具体地标和路线。")
+            facts = []
+            if region:
+                facts.append(f"他现在在“{region}”")
+            if ahead:
+                facts.append(f"附近有 Boss：{boss}" if boss else "附近没扫到 Boss")
+            msgs[0]["content"] = self._system(
+                f"【玩家问{'前面是什么' if ahead else '自己在哪'}】游戏告诉你的（准确）：{'；'.join(facts)}。"
+                f"只按这些说，一两句；别编地名、剧情、地标和路线，不知道的就说不知道、让他按“看一眼”。")
         if WHERE_RE.search(text) and not img and not self._region_known():
             self._answer_started = True
             self._say_plain(self._pick_fresh(WHERE_LINES, "where").format(me=self.persona.names["me"],
@@ -1428,7 +1442,9 @@ class Brain:
                     return
             if region and region not in q:
                 q = f"{region} {q}"   # 先找这片区域的攻略（02 悲泣溪谷、03 陆家村……按区域分的文件）
-            ref, confident = self._lookup_scored(q)
+            # 问得含糊（“前面是哪里”）又没对上 Boss：只查攻略本，不联网——网上搜出来的是随便一篇攻略
+            from .guides import GuideFinder
+            ref, confident = self._lookup_scored(q, web=bool(names) or GuideFinder.specific(text))
             if confident and names and not any(n in ref for n in names):
                 log.info("查到的资料没提到 %s，按没查到处理", "、".join(names))
                 confident = False
@@ -1897,8 +1913,8 @@ class Brain:
     def _lookup(self, query: str) -> str:
         return self._lookup_scored(query)[0]
 
-    def _lookup_scored(self, query: str) -> tuple[str, bool]:
-        """返回 (资料, 是否可信)。"""
+    def _lookup_scored(self, query: str, web: bool | None = None) -> tuple[str, bool]:
+        """返回 (资料, 是否可信)。web=False：只查本地攻略本，不联网（问得太含糊时）。"""
         rule = self.address()
         if rule:
             query = rule.strip_call(query)   # 搜索词里不要“主人，”这种称呼
@@ -1908,6 +1924,11 @@ class Brain:
             if not self.guides:
                 return "", False
             if hasattr(self.guides, "lookup_scored"):
+                if web is not None:
+                    try:
+                        return self.guides.lookup_scored(query, web=web)
+                    except TypeError:
+                        pass
                 return self.guides.lookup_scored(query)
             ref = self.guides.lookup(query)
             return ref, bool(ref)

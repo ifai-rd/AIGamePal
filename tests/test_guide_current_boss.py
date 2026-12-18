@@ -299,6 +299,41 @@ def test_where_am_i_uses_map_not_guides():
     assert not g2.queries and len(b2.llm.msgs) == n and "看一眼" in spoken2[-1], spoken2
 
 
+def test_whats_ahead_uses_game_state_not_web():
+    """12-18 站长：问“前面是什么”她总说“幻影庄园”——当成攻略联网搜，搜到的是随便一篇写着“进幻影庄园前”的网页。"""
+    b, g, spoken = queen([{"name": "Monster_HookMan", "max": 18720, "d": 2500}])
+    b.llm.answers = ["【平静】前面是追命，给本小姐小心点。"]
+    b.user_said("主人，前面是什么？")
+    settle(b)
+    assert not g.queries, g.queries
+    sp = b.llm.msgs[-1][0]["content"]
+    assert "玩家问前面是什么" in sp and "追命" in sp and "悲泣溪谷" in sp, sp
+    b2, g2, _ = queen([])
+    b2.user_said("主人，前面是哪里")
+    settle(b2)
+    assert not g2.queries and "附近没扫到 Boss" in b2.llm.msgs[-1][0]["content"]
+
+
+def test_vague_question_never_goes_online():
+    from spiritpal.guides import GuideFinder
+    for t in ["前面是哪里", "主人，前面是什么？", "这个boss怎么打", "这里有什么"]:
+        assert not GuideFinder.specific(t), t
+    for t in ["追命怎么打", "红妆鬼斩在哪", "白赤练 打法"]:
+        assert GuideFinder.specific(t), t
+    called = []
+
+    class Web:
+        def search(self, q):
+            called.append(q)
+            return [{"title": "x", "text": "进幻影庄园前要做完……", "snippet": ""}]
+    gf = GuideFinder({"web_search": False}, ROOT / "companion")
+    gf.web = Web()
+    ref, ok = gf.lookup_scored("前面是哪里")
+    assert not called and not ok and "幻影庄园" not in ref
+    gf.lookup_scored("龙骨长枪在哪拿")
+    assert called, "具体的问题照样联网"
+
+
 def test_lua_scan_nearby():
     from lupa import lua54
     L = lua54.LuaRuntime(unpack_returned_tuples=True)
