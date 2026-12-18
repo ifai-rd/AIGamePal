@@ -49,8 +49,8 @@ build_pet_pak.ps1 ... -Name Velissea -WithMaterial -ExtraArgs "--lit-dir=D:/AI/u
 ```
 
 - 每个槽一个材质实例 `MI_<Name>_<槽名>`：`Skin` 接主角皮肤材质（`MI_Hero_Hun_Young_Skin`），其余接女匪身体材质；`--slot-parent-<槽名>=<游戏材质完整路径>` 换。
-- 只写图层 0 的 `Albedo`、`Normal`、`Mix`（ARM），皮肤再加纯色 `SCMT_Map` 和 `SkinMicroNormalIntensity=0`；雨水湿润四项设 0。贴图全是虚拟贴图。
-- 颜色：`--slot-albedo=1,0.9,1`（Albedo Controls：饱和度、亮度、对比度，全部槽）或 `--slot-albedo-Skin=…`（单个槽）。
+- 只写图层 0 的 `Albedo`、`Normal`、`Mix`（ARM），皮肤再加纯色 `SCMT_Map`（默认 1,0,0，`--scmt=r,g,b` 改；1,1,1 脸灰白没血色）、平的 `SkinNormal_MICRO` 和 `SkinMicroNormalIntensity=0`；雨水湿润四项设 0。贴图全是虚拟贴图。
+- 颜色：`--slot-albedo=1,0.9,1`（Albedo Controls：饱和度、亮度、对比度，全部槽）或 `--slot-albedo-Skin=…`（单个槽）。皮肤默认 1.3,0.85,1，其余 1,1,1。游戏里也能实时试：`PetMatVectors = "Albedo_Controls@Skin=1.3,0.85,1,0"`。
 - 游戏里 `HumanMaterial = "keep"` 用这些材质实例；不受光回退照旧（分档包用 `--base-image <名字>_unlit.png` 另外打）。
 
 ## 动作

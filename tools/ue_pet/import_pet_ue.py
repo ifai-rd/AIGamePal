@@ -496,6 +496,7 @@ LIT_DRY = (("Wetness Min", 0.0), ("Wetness Max", 0.0),
            ("RainDrops | StaticDrops Intensity", 0.0), ("RainDrops | DrippingDrop Intensity", 0.0))
 # 皮肤：残留的主角皮肤细节图（SCMT_Map、微法线）换中性，12-18 实机纯色 1 最干净
 LIT_SKIN_SCALARS = (("SkinMicroNormalIntensity", 0.0),)
+LIT_ALBEDO = {"skin": "1.3,0.85,1,0"}
 
 
 def lit_arg(key, default=None):
@@ -593,8 +594,9 @@ def lit_slot_mi(slot, files, texcache):
     tp = [("Albedo", tex("bc", "bc")), ("Normal", tex("n", "n")), ("Mix", tex("arm", "mask"))]
     if low == "skin":
         if "scmt" not in texcache:
-            # --scmt=r,g,b（0～1）：皮肤 SCMT_Map 的纯色，四个通道的含义还没查清（12-18 实测 1,1,1 比主角原图干净）
-            sc = [float(x) for x in lit_arg("--scmt", "1,1,1").split(",")][:3]
+            # --scmt=r,g,b（0～1）：皮肤 SCMT_Map 的纯色，通道含义还没查清。12-18 实测（第三轮）：1,1,1 脸灰白没血色；
+            # 0,0,0 奶黄；0.5 有淡腮红；1,0,0 腮红最清楚、灰绿最少（G、B 像在压次表面）。默认 1,0,0
+            sc = [float(x) for x in lit_arg("--scmt", "1,0,0").strip("\"'").split(",")][:3]
             texcache["scmt"] = lit_import_tex(lit_solid_png("SCMT", tuple(int(max(0, min(1, v)) * 255) for v in sc)),
                                               f"T_{name}_SCMT", "mask")
         tp.append(("SCMT_Map", texcache["scmt"]))
@@ -619,7 +621,8 @@ def lit_slot_mi(slot, files, texcache):
         svals.append(v)
     mi.set_editor_property("scalar_parameter_values", svals)
     # 颜色：Albedo Controls（R 饱和度、G 亮度、B 对比度），图层 0。默认 1,1,1（不改）；--slot-albedo-<槽名>=1,0.9,1 调
-    ac = lit_arg(f"--slot-albedo-{slot}", lit_arg("--slot-albedo", "1,1,1,0"))
+    # 皮肤默认 1.3,0.85,1（12-18 实测四档里灰绿最少；等皮肤颜色图本身画足血色再看要不要回到 1,1,1）
+    ac = lit_arg(f"--slot-albedo-{slot}", lit_arg("--slot-albedo", LIT_ALBEDO.get(low, "1,1,1,0"))).strip("\"'")
     c = [float(x) for x in ac.split(",")] + [0.0, 0.0]
     v = unreal.VectorParameterValue()
     v.set_editor_property("parameter_info", lit_info("Albedo Controls", True))
