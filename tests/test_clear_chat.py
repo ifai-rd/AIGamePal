@@ -37,6 +37,6 @@ def test_running_brain_forgets():
 
 def test_settings_page_has_button():
     src = (ROOT / "companion" / "spiritpal" / "settings_ui.py").read_text(encoding="utf-8")
-    assert "清空聊天记录" in src and "QMessageBox.question" in src
+    assert "清空聊天记录" in src and "box.clickedButton() is not yes" in src   # 先确认（深色弹窗）
     main = (ROOT / "companion" / "spiritpal" / "__main__.py").read_text(encoding="utf-8")
     assert "take_flag(APP_DIR)" in main and "clear_chat()" in main
