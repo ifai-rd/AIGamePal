@@ -334,6 +334,15 @@ def test_vague_question_never_goes_online():
     assert called, "具体的问题照样联网"
 
 
+def test_who_is_boss_names_it():
+    """12-18 实机：“前面的boss是谁”认出了追命（靠位置），回答却是“前面的 Boss 还没出来呢”。"""
+    b, g, spoken = queen([{"name": "Monster_HookMan", "max": 18720, "d": 2500}])
+    b.user_said("主人主人，我走的这么近了，你知道boss是谁吗？")
+    settle(b)
+    sp = b.llm.msgs[-1][0]["content"]
+    assert "【玩家问的 Boss】" in sp and "追命" in sp.split("【玩家问的 Boss】")[1][:30], sp[:300]
+
+
 def test_lua_scan_nearby():
     from lupa import lua54
     L = lua54.LuaRuntime(unpack_returned_tuples=True)

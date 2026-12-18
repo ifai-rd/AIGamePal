@@ -531,10 +531,18 @@ class Brain:
     MOMENT_COMBAT_TOPICS = ("给他喊一句战斗打气，短一点", "提醒他看准敌人出招再动手，短一点",
                             "提醒他血量和药，短一点（血多就别提药）")
 
+    def _moment_gap(self) -> float:
+        """有事才说模式下多久主动找一句。跟着“找话间隔”和“话多少”走：默认（35 秒、0.8）是 60 秒；
+        12-18 站长让她多说、她把间隔调到 15、话多少调到 0.95，以前这里有 60 秒的下限压着，调了没用，还是一分钟一句。
+        现在 15 秒 / 0.95 大约 18 秒一句；最短 10 秒。"""
+        base = float(self.cfg.get("banter", {}).get("moments_quiet_seconds", 60) or 60)
+        scale = min(3.0, max(0.6, 1 + 2 * (0.8 - self.chattiness)))
+        return max(10.0, base * (self.quiet_seconds / 35.0) * scale)
+
     def _moment_ambient(self, now: float) -> bool:
         """有事才说模式的大定时器：至少 1 分钟没人说话才主动找一句，打架时 2 分钟，而且只说跟眼前有关的。
         她自己调的“找话间隔”比 1 分钟长就按她调的；连着没人理就再拉长（最多 4 分钟）。"""
-        quiet = max(float(self.cfg.get("banter", {}).get("moments_quiet_seconds", 60) or 60), self.quiet_seconds)
+        quiet = self._moment_gap()
         quiet = min(240.0, quiet * 2 ** max(0, self._ambient_streak - 2))
         s = self.link.state() if self.link else {}
         fighting = bool(s.get("boss") or s.get("combat"))
@@ -727,7 +735,8 @@ class Brain:
             self.__dict__.setdefault("_half_seen", set()).discard(ev.get("boss"))
             if self.auto_look(f"Boss {ev.get('boss') or ''}出场了，看看画面，预判它会怎么打、该注意什么。"):
                 return
-        if self.moments() and not self._is_moment(kind, ev):
+        if self.moments() and not self._is_moment(kind, ev) and self.chattiness < 0.9:
+            # 话多少调到 0.9 以上（玩家让她多说）：小事也能说，照样受冷却和最短间隔管着
             log.debug("事件 %s 不说：有事才说模式，这不算大事", kind)
             return
         rule = EVENT_RULES.get(kind)
@@ -1449,7 +1458,10 @@ class Brain:
                 log.info("查到的资料没提到 %s，按没查到处理", "、".join(names))
                 confident = False
             if ref and confident:
-                msgs[0]["content"] = self._system(GUIDE_EXTRA.format(ref=ref)
+                # 认出来是哪个 Boss 就明说（12-18 实机：日志里认出了追命，她却说“前面的 Boss 还没出来呢”）
+                who = (f"【玩家问的 Boss】是“{'、'.join(sorted(names))}”（游戏里认出来的，准确）。他问是谁就先报这个名字。\n"
+                       if names else "")
+                msgs[0]["content"] = self._system(who + GUIDE_EXTRA.format(ref=ref)
                                                   + (WHERE_EXTRA.format(beaten=self._beaten_names()) if WHERE_RE.search(text) else ""))
             else:
                 # 查不到就不让模型说任何具体内容（实测会编出不存在的招式和宝箱位置）
