@@ -68,3 +68,8 @@ return table.concat(CALLS, ",")
     assert "1:vec:Albedo Controls:1.15" in calls and "1:veclayer:Albedo Controls:0" in calls
     assert "0:scal:Roughness Min:0.9" in calls
     assert "Metal" not in calls, "没有的槽跳过"
+
+
+def test_skinbody_defaults():
+    src = (ROOT / "tools" / "ue_pet" / "import_pet_ue.py").read_text(encoding="utf-8")
+    assert '"skinbody": "1.15,0.9,0.95,0"' in src

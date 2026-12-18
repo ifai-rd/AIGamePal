@@ -496,7 +496,9 @@ LIT_DRY = (("Wetness Min", 0.0), ("Wetness Max", 0.0),
            ("RainDrops | StaticDrops Intensity", 0.0), ("RainDrops | DrippingDrop Intensity", 0.0))
 # 皮肤：残留的主角皮肤细节图（SCMT_Map、微法线）换中性，12-18 实机纯色 1 最干净
 LIT_SKIN_SCALARS = (("SkinMicroNormalIntensity", 0.0),)
-LIT_ALBEDO = {"skin": "1.3,0.85,1,0"}
+# 12-18 v3 实测：主角皮肤材质对部分 UV 区域有隐藏取样，v3 的手臂、手、大腿落进去就发青（换 UV 或换母材质都不青）。
+# 所以露出的身体皮肤单独一个槽 SkinBody，接女匪身体材质（不受影响），肤色调到和脸接近：1.15,0.9,0.95 最接近
+LIT_ALBEDO = {"skin": "1.3,0.85,1,0", "skinbody": "1.15,0.9,0.95,0"}
 
 
 def lit_arg(key, default=None):
