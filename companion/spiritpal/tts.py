@@ -365,7 +365,7 @@ class GptSovitsTTS(TTS):
             "text": text, "text_lang": "zh",
             "ref_audio_path": self.ref,
             "prompt_text": self.prompt,
-            "prompt_lang": self.cfg.get("prompt_lang", "zh"),
+            "prompt_lang": getattr(self, "prompt_lang", None) or self.cfg.get("prompt_lang", "zh"),
             "media_type": "wav", "streaming_mode": streaming, "speed_factor": self.speed,
         }
 
@@ -436,7 +436,20 @@ class GptSovitsTTS(TTS):
         self._kokoro = None
         # 角色自己的克隆录音（设置页“克隆声音”）优先；没勾“已同意”就不用
         self.ref, self.prompt = cfg.get("ref_audio_path", ""), cfg.get("prompt_text", "")
-        if voice.get("clone_audio"):
+        self.prompt_lang = cfg.get("prompt_lang", "zh")
+        if voice.get("gsv_voice"):
+            # 设置页选了声音包（别人训练好的声音）：用它自己的一对权重和参考录音，优先于克隆录音
+            from .gsv_voices import find_voice
+
+            v = find_voice(cfg, voice["gsv_voice"])
+            if not v:
+                raise RuntimeError(f"找不到声音包里的声音 {voice['gsv_voice']}（看 my_voices\\gsv 里的 voices.json）")
+            if v["problem"]:
+                raise RuntimeError(f"声音“{v['name']}”不能用：{v['problem']}")
+            self.ref, self.prompt, self.prompt_lang = v["ref_audio"], v["ref_text"], v["ref_lang"]
+            self._weights = (v["gpt_weights"], v["sovits_weights"])
+            log.info("GPT-SoVITS 用声音包里的“%s”", v["name"])
+        elif voice.get("clone_audio"):
             from .voice_clone import check
 
             why = check(voice)
