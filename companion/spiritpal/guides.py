@@ -1,6 +1,7 @@
 """找攻略：先查本地攻略库（guides/ 文件夹），不够再联网搜（可关）。
 
 本地库：把 .md/.txt 攻略丢进 guides/，按段落切块，用中文二元组 BM25 检索，不需要额外模型。
+语义搜索（可选，设置页打开）：小向量模型按“意思”找，有英特尔 NPU 就跑在 NPU 上。
 联网：用 ddgs（DuckDuckGo 等）搜索，抓前几个网页正文交给本地大模型总结。
 """
 from __future__ import annotations
@@ -104,6 +105,86 @@ class LocalGuides:
         return scores[:k]
 
 
+class SemanticGuides:
+    """攻略语义搜索：用小向量模型（Qwen3-Embedding 0.6B，有 NPU 跑 NPU，没有跑 CPU）把问题和每段攻略都变成向量，
+    比“意思”像不像。玩家换个说法问（“那个会分身的女的怎么打”）也能找到对的那段，关键词检索做不到。
+
+    每段攻略的向量第一次算好存进缓存文件，攻略没变就不重算；只在后台线程里建，建好之前照常用关键词检索。"""
+
+    INSTRUCT = "Instruct: 给定玩家关于动作游戏《影之刃零》的提问，找出能回答它的攻略段落\nQuery: "
+
+    def __init__(self, local: "LocalGuides", model_dir: Path, cache: Path, device: str = "NPU"):
+        self.local = local
+        self.model_dir = model_dir
+        self.cache = cache
+        self.device = device
+        self.pipe = None
+        self.vecs = None          # [段数, 维度]，已归一化
+        self.passages: list[Passage] = []
+        self.ready = False
+        import threading
+
+        self.lock = threading.Lock()
+        threading.Thread(target=self._build, daemon=True, name="guides-embed").start()
+
+    def _load(self):
+        from . import npu  # noqa: F401  先导入：它会关掉 OpenVINO 的使用统计
+        import openvino_genai as og
+
+        P = og.TextEmbeddingPipeline
+        cfg = P.Config(max_length=512, pad_to_max_length=self.device.startswith("NPU"), normalize=True,
+                       pooling_type=P.PoolingType.LAST_TOKEN, padding_side="left", batch_size=1,
+                       query_instruction=self.INSTRUCT)
+        return P(str(self.model_dir), self.device, cfg, **npu.compile_props())
+
+    def _texts(self) -> list[str]:
+        return [f"{p.title}\n{p.text}" for p in self.passages]
+
+    def _build(self):
+        import hashlib
+
+        import numpy as np
+
+        try:
+            self.passages = list(self.local.passages)   # 记下建索引时的那批段落（攻略库重读后下标会变）
+            texts = self._texts()
+            key = hashlib.sha1(("\x00".join(texts) + str(self.model_dir)).encode("utf-8")).hexdigest()
+            vecs = None
+            if self.cache.exists():
+                try:
+                    d = np.load(self.cache)
+                    if str(d["key"]) == key:
+                        vecs = d["vecs"]
+                except Exception:  # noqa: BLE001
+                    vecs = None
+            self.pipe = self._load()
+            if vecs is None:
+                log.info("攻略语义索引：第一次计算 %d 段（%s）…", len(texts), self.device)
+                vecs = np.asarray([self.pipe.embed_documents([t])[0] for t in texts], dtype=np.float32)
+                self.cache.parent.mkdir(parents=True, exist_ok=True)
+                np.savez(self.cache, key=key, vecs=vecs)
+            self.vecs = vecs
+            self.ready = True
+            log.info("攻略语义搜索准备好了（%d 段，%s）", len(texts), self.device)
+        except Exception as e:  # noqa: BLE001
+            log.warning("攻略语义搜索用不了（%s），只用关键词检索", e)
+
+    def search(self, query: str, k: int = 3) -> list[tuple[float, Passage]]:
+        if not self.ready or self.vecs is None or not len(self.vecs):
+            return []
+        import numpy as np
+
+        try:
+            with self.lock:
+                q = np.asarray(self.pipe.embed_query(query), dtype=np.float32)
+        except Exception as e:  # noqa: BLE001
+            log.warning("语义搜索出错：%s", e)
+            return []
+        sims = self.vecs @ q / (np.linalg.norm(q) or 1.0)
+        top = np.argsort(-sims)[:k]
+        return [(float(sims[i]), self.passages[i]) for i in top]
+
+
 class WebGuides:
     def __init__(self, results: int = 4, prefix: str = "影之刃零", backend: str = "bing,auto"):
         self.results = results
@@ -191,12 +272,30 @@ class GuideFinder:
         if not folder.is_absolute():
             folder = app_dir / folder
         self.local = LocalGuides(folder)
+        self.semantic = self._semantic(cfg) if cfg.get("semantic", False) else None
         self.web = WebGuides(int(cfg.get("web_results", 4)), cfg.get("query_prefix", "影之刃零"),
                              cfg.get("search_backend", "bing,auto")) \
             if cfg.get("web_search", True) else None
 
+    def _semantic(self, cfg: dict) -> "SemanticGuides | None":
+        """设置页“攻略语义搜索”打开时用。模型没准备好、没装 OpenVINO，就只用关键词检索。"""
+        from . import npu
+
+        if not self.local.passages:
+            return None
+        if not npu.ready(npu.EMBED_DIR):
+            log.warning("攻略语义搜索还没准备模型（双击 npu.bat，或设置页点“准备模型”），先只用关键词检索")
+            return None
+        if not npu.devices():
+            log.warning("没装 OpenVINO，攻略语义搜索用不了（双击 npu.bat 安装）")
+            return None
+        device = "NPU" if npu.has_npu() else "CPU"
+        return SemanticGuides(self.local, npu.model_path(npu.EMBED_DIR), npu.CACHE_DIR / "guides_vectors.npz", device)
+
     # 只算参考：分数太低的段落不给模型看
     LOCAL_CONFIDENT = 8.0
+    # 语义相似度（余弦，-1~1）到这个数，就算“找到了”：Qwen3-Embedding 上相关的段落一般 0.6 以上，不相干的 0.3~0.5
+    SEMANTIC_CONFIDENT = 0.6
     # 问法里的套话，去掉后剩下的才是“问的是什么”
     GENERIC = re.compile(r"怎么打|怎么过|怎么办|怎么样|怎么|如何|攻略|打法|在哪里|在哪|哪里|有没有|是什么|什么|请问|阿萤|本萤|大侠|一下|呢|吗|啊|呀|吧|的|了|我|你|要|能|会|该|去|打")
 
@@ -224,6 +323,14 @@ class GuideFinder:
         for score, p in local:
             parts.append(f"【本地攻略·{p.title}】\n{p.text[:600]}")
         confident = bool(local) and self._mentions(query, local[0][1])
+        sem = [(sc, p) for sc, p in (self.semantic.search(query, k=3) if self.semantic else []) if sc >= self.SEMANTIC_CONFIDENT]
+        if sem:
+            seen = {id(p) for _, p in local}
+            extra = [(sc, p) for sc, p in sem if id(p) not in seen]
+            # 关键词没找准：意思最像的那段排第一；找准了：再补一段意思像的
+            local = (extra[:1] + local[:1]) if not confident else (local[:2] + extra[:1])
+            confident = True
+            parts = [f"【本地攻略·{p.title}】\n{p.text[:600]}" for _, p in local]
         if self.web and not confident:
             for h in self.web.search(query):
                 body = h["text"] or h["snippet"]

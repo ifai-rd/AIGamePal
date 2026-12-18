@@ -71,7 +71,9 @@ REMOTE_PRESETS: dict[str, dict] = {
 # 模型名里带这些字样的，一般能看图
 _VISION_NAME = re.compile(r"(?<![a-z])vl|vision|omni|gpt-4o|gpt-4\.1|gpt-5|qwen3\.5|gemini|claude|glm-4v|glm-4\.\dv", re.I)
 
-LOCAL_PROVIDERS = ("ollama", "openai")
+LOCAL_PROVIDERS = ("ollama", "openai", "npu")
+# npu：大模型跑在英特尔 NPU 上（省显存模式）。陪伴程序自己拉起一个本机小服务（spiritpal/npu_llm.py），说 OpenAI 兼容的话
+NPU_PORT = 8011
 
 
 def is_remote(provider: str) -> bool:
@@ -86,6 +88,11 @@ def resolve(cfg: dict) -> dict:
     （留空就用预设）。本机和远程的模型分开记，来回切换不会互相覆盖。
     """
     provider = str(cfg.get("provider", "ollama") or "ollama").strip().lower()
+    if provider == "npu":
+        port = int(cfg.get("npu_port", NPU_PORT) or NPU_PORT)
+        return {"provider": "npu", "remote": False, "base": f"http://127.0.0.1:{port}/v1",
+                "model": "qwen3-4b", "api_key": "", "extra_off": {"chat_template_kwargs": {"enable_thinking": False}},
+                "extra_on": {"chat_template_kwargs": {"enable_thinking": True}}, "vision": False, "label": "英特尔 NPU"}
     if not is_remote(provider):
         return {"provider": provider, "remote": False,
                 "base": str(cfg.get("base_url", "http://127.0.0.1:11434")).rstrip("/"),
@@ -166,12 +173,24 @@ class LLM:
     def _local(self) -> bool:
         return self.provider == "ollama" and self.base.split("//")[-1].startswith(("127.0.0.1", "localhost"))
 
+    def _autostart(self) -> bool:
+        """本机服务没开时要不要自己拉起：本机 Ollama，或者 NPU 大模型服务。"""
+        return self._local() or self.provider == "npu"
+
     def _launch_cmd(self) -> list[str] | None:
         """怎么拉起本机的 Ollama：[llm] launch 填了就用它；Windows 上找默认安装位置；再不行用 ollama serve。"""
         import os
         import shutil
         from pathlib import Path
 
+        if self.provider == "npu":
+            import sys
+
+            from .npu_llm import DEFAULT_PORT
+
+            port = (self.base.rsplit(":", 1)[-1].split("/")[0]) or str(DEFAULT_PORT)
+            return [sys.executable, "-m", "spiritpal.npu_llm", "--port", port, "--parent", str(os.getpid()),
+                    "--idle", str(_seconds(self.keep_alive))]
         if self.launch:
             return [self.launch]
         if os.name == "nt":
@@ -199,8 +218,15 @@ class LLM:
                 return False
         if up():
             return True
-        if not self._local() or not self.auto_launch or time.time() - self._launch_t < 60:
+        if not self._autostart() or not self.auto_launch or time.time() - self._launch_t < 60:
             return False
+        if self.provider == "npu":
+            from . import npu
+
+            if not npu.ready(npu.LLM_DIR):
+                log.warning("NPU 大模型还没准备好：双击 npu.bat，或设置页点“准备模型”")
+                return False
+            wait = max(wait, 240)   # NPU 第一次要编译一两分钟；之后有缓存，几秒就好
         self._launch_t = time.time()
         cmd = self._launch_cmd()
         if not cmd:
@@ -209,8 +235,10 @@ class LLM:
         log.info("本机大模型服务没开，自动拉起：%s", " ".join(cmd))
         try:
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+            from .config import APP_DIR
+
             subprocess.Popen(cmd, creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             start_new_session=True)
+                             start_new_session=True, cwd=str(APP_DIR))
         except OSError as e:
             log.warning("拉起 Ollama 失败：%s", e)
             return False
@@ -238,6 +266,12 @@ class LLM:
             else:
                 self.client.get(f"{self.base}/models", headers=self._headers()).raise_for_status()
         except httpx.HTTPError as e:
+            if self.provider == "npu":
+                from . import npu
+
+                if not npu.ready(npu.LLM_DIR):
+                    return "NPU 大模型还没准备好：双击 companion\\npu.bat，或设置 → 灵智 → 点“准备模型”"
+                return f"NPU 大模型服务没起来（{e.__class__.__name__}），看 companion\\npu_llm.log"
             return f"连不上本地大模型服务 {self.base}（{e.__class__.__name__}）。请先启动 Ollama。"
         return None
 
@@ -285,6 +319,8 @@ class LLM:
 
     def describe(self) -> str:
         """给人看的一句话：现在用的是哪里的哪个模型。"""
+        if self.provider == "npu":
+            return f"NPU 上的 {self.model}"
         return f"{self.label} 的 {self.model}" if self.remote else f"本机的 {self.model}"
 
     def _headers(self):
@@ -296,7 +332,7 @@ class LLM:
             tools = None
         temp = self.temperature if temperature is None else float(temperature)
         messages = self._vram_guard(messages)
-        if self._local() and not self.ensure_server(wait=20):
+        if self._autostart() and not self.ensure_server(wait=20):
             raise LLMDown(f"连不上本机大模型服务 {self.base}")
         try:
             if self.provider == "ollama":
@@ -400,6 +436,15 @@ class LLM:
                 args = {"query": slot["args"]}
             calls.append({"name": slot["name"], "arguments": args})
         yield Chunk(tool_calls=calls, done=True)
+
+
+def _seconds(spec: str) -> int:
+    """Ollama 风格的时长（"30m"、"2h"、"90s"、"-1"）换成秒；不认识的按 30 分钟。-1 / 0 = 一直留着。"""
+    m = re.fullmatch(r"\s*(-?\d+)\s*([smh]?)\s*", str(spec or ""))
+    if not m:
+        return 1800
+    n = int(m.group(1))
+    return 0 if n <= 0 else n * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
 
 
 class RemoteError(RuntimeError):
