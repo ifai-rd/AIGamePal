@@ -13,7 +13,7 @@ def funcs(src):
 
 def test_rig_writes_lit_maps():
     f = funcs(RIG)
-    assert {"material_maps", "base_images", "export_lit_maps", "unlink_extra_maps", "replace_base"} <= f
+    assert {"material_maps", "base_images", "export_lit_maps", "unlink_extra_maps", "replace_base", "_join_material_seams"} <= f
     assert "n[..., 1] = 1.0 - n[..., 1]" in RIG, "glTF 法线（OpenGL）要翻成虚幻的 DirectX"
     assert "for im in base_images():" in RIG, "只调底色图，法线和 ARM 不能被调暖白"
     assert "if export_lit_maps():" in RIG

@@ -336,7 +336,38 @@ def loose_parts(obj):
                     stack.append(y)
         parts.append(comp)
     bm.free()
-    return parts
+    return _join_material_seams(obj.data, parts)
+
+
+def _join_material_seams(me, parts):
+    """12-18 受光材质版：glb 每个材质是单独一块（glTF 的 primitive），材质交界处的顶点是断开的，同一个零件
+    会被切成几段（比如长袜和鞋分在两个材质，就认不出整条腿）。位置相同、但所在面的材质不同的顶点接回同一个零件；
+    同一材质里的贴图接缝照旧不接（和以前一样）"""
+    if len(me.materials) < 2:
+        return parts
+    mats = [set() for _ in me.vertices]
+    for poly in me.polygons:
+        for vi in poly.vertices:
+            mats[vi].add(poly.material_index)
+    comp_of = {vi: ci for ci, comp in enumerate(parts) for vi in comp}
+    root = list(range(len(parts)))
+
+    def find(a):
+        while root[a] != a:
+            root[a] = root[root[a]]
+            a = root[a]
+        return a
+    bykey = {}
+    for v in me.vertices:
+        bykey.setdefault(tuple(round(x, 6) for x in v.co), []).append(v.index)
+    for vs in bykey.values():
+        for a in vs[1:]:
+            if mats[a] != mats[vs[0]]:
+                root[find(comp_of[a])] = find(comp_of[vs[0]])
+    merged = {}
+    for ci, comp in enumerate(parts):
+        merged.setdefault(find(ci), []).extend(comp)
+    return list(merged.values())
 
 
 def classify(co, idx):
@@ -1557,37 +1588,43 @@ def export_lit_maps():
     maps = material_maps()
     if not any(d["normal"] or d["rough"] or d["metal"] for d in maps.values()):
         return None
-    sets, slots = {}, {}
+    written, slots = {}, {}   # 同一张图只写一次：底色、法线按贴图名，ARM 按（AO、粗糙度、金属度）的来源
+
+    def once(key, suffix, make):
+        if key not in written:
+            fn = f"{NAME}_lit{len(written)}_{suffix}.png"
+            _save_png(os.path.join(OUT, fn), *make())
+            written[key] = fn
+        return written[key]
     for mname, d in maps.items():
-        key = tuple(d[k].name if d[k] else f"{k}:{d[k + '_val'] if k in ('rough', 'metal') else ''}"
-                    for k in ("base", "normal", "rough", "metal", "occlusion"))
-        if key not in sets:
-            i = len(sets)
-            base = d["base"]
-            size = tuple(base.size) if base else (1024, 1024)
-            stem = os.path.join(OUT, f"{NAME}_lit{i}")
-            files = {}
-            if base:
-                _save_png(stem + "_BC.png", _pixels(base), srgb=True)
-                files["bc"] = os.path.basename(stem + "_BC.png")
-            if d["normal"]:
-                n = _pixels(d["normal"], size)
+        base = d["base"]
+        size = tuple(base.size) if base else (1024, 1024)
+        files = {}
+        if base:
+            files["bc"] = once(("bc", base.name), "BC", lambda: (_pixels(base), True))
+        if d["normal"]:
+            def make_n(im=d["normal"]):
+                n = _pixels(im, size)
                 n[..., 1] = 1.0 - n[..., 1]
-                _save_png(stem + "_N.png", n, srgb=False)
-                files["n"] = os.path.basename(stem + "_N.png")
+                return n, False
+            files["n"] = once(("n", d["normal"].name), "N", make_n)
+
+        def make_arm(d=d):
             arm = np.ones((size[1], size[0], 4), dtype=np.float32)
             if d["occlusion"]:
                 arm[..., 0] = _pixels(d["occlusion"], size)[..., 0]
             arm[..., 1] = _pixels(d["rough"], size)[..., 1] if d["rough"] else d["rough_val"]
             arm[..., 2] = _pixels(d["metal"], size)[..., 2] if d["metal"] else d["metal_val"]
-            _save_png(stem + "_ARM.png", arm, srgb=False)
-            files["arm"] = os.path.basename(stem + "_ARM.png")
-            sets[key] = files
-        slots[mname] = sets[key]
+            return arm, False
+        akey = ("arm", d["occlusion"].name if d["occlusion"] else None,
+                d["rough"].name if d["rough"] else round(d["rough_val"], 3),
+                d["metal"].name if d["metal"] else round(d["metal_val"], 3))
+        files["arm"] = once(akey, "ARM", make_arm)
+        slots[mname] = files
     path = os.path.join(OUT, f"{NAME}_lit.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump({"name": NAME, "slots": slots}, f, ensure_ascii=False, indent=1)
-    print(f"受光材质贴图：{len(sets)} 套，材质 {', '.join(slots)} → {path}")
+    print(f"受光材质贴图：{len(written)} 张，材质 {', '.join(slots)} → {path}")
     return path
 
 
