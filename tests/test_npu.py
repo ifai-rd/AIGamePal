@@ -14,49 +14,6 @@ from spiritpal import npu, stt  # noqa: E402
 from spiritpal.guides import GuideFinder, Passage  # noqa: E402
 from spiritpal.llm import LLM, _seconds  # noqa: E402
 from spiritpal.npu_llm import StreamFilter, serve, split_tools, to_history  # noqa: E402
-from spiritpal.tts import KokoroOV, _load_kokoro_ov  # noqa: E402
-
-
-def test_kokoro_static_crop():
-    """NPU 版把音素补到 512 个；念完按预测时长剪掉补出来的那段（照抄 OpenVINO GenAI 官方做法）。"""
-
-    class Req:
-        def infer(self, feed):
-            self.feed = feed
-
-        def get_output_tensor(self, i):
-            class T:
-                pass
-            t = T()
-            if i == 0:
-                t.data = np.ones(1000, dtype=np.float32)
-            else:   # 前 4 个（真音素 + 首尾）各 10 帧，补齐的 6 个各 15 帧 → 留 40/130
-                t.data = np.array([10, 10, 10, 10, 15, 15, 15, 15, 15, 15], dtype=np.int64)
-            return t
-
-    k = KokoroOV.__new__(KokoroOV)
-    k.vocab, k.ctx, k.names, k.static, k.has_dur = {"a": 5, "b": 6}, 10, ["input_ids", "ref_s", "speed"], True, True
-    k.req, k.lock = Req(), threading.Lock()
-    wave = k.infer("ab", np.zeros(256, dtype=np.float32), 1.1)
-    ids = k.req.feed["input_ids"]
-    assert ids.shape == (1, 10) and ids[0, :4].tolist() == [0, 5, 6, 0] and (ids[0, 4:] == KokoroOV.PAD_ID).all(), ids
-    assert k.req.feed["ref_s"].shape == (1, 256)
-    assert abs(len(wave) - int(1000 * 40 / 130)) <= 1, len(wave)
-    # 动态形状（CPU）：不补不剪
-    k.static = False
-    assert len(k.infer("ab", np.zeros(256), 1.0)) == 1000
-    assert k.req.feed["input_ids"].shape == (1, 4)
-    print("PASS kokoro static crop")
-
-
-def test_kokoro_npu_not_ready():
-    try:
-        _load_kokoro_ov({})
-    except RuntimeError as e:
-        assert "npu.bat" in str(e) or "NPU" in str(e), e
-    else:
-        raise AssertionError("模型没准备好时应该报错（调用方会退回 CPU）")
-    print("PASS kokoro npu not ready")
 
 
 def test_stt_falls_back():
@@ -81,7 +38,7 @@ def test_stt_falls_back():
 
 def test_npu_status_without_openvino():
     s = npu.status()
-    assert set(s) >= {"openvino", "npu", "tts", "stt", "guides", "llm"}
+    assert set(s) >= {"openvino", "npu", "stt", "guides", "llm"}
     if not s["openvino"]:
         assert not npu.has_npu() and "npu.bat" in npu.summary()
     assert os.environ.get("OPENVINO_TELEMETRY_OPTOUT") == "1", "OpenVINO 的使用统计要关掉"
@@ -196,7 +153,7 @@ def test_config_and_settings_keys():
     assert cfg["guides"]["semantic"] is False and cfg["tts"]["kokoro"]["device"] == "cpu" and cfg["stt"]["device"] == "cpu"
     assert "npu" in cfg, "要有 [npu] 段"
     src = (pathlib.Path(__file__).resolve().parents[1] / "companion" / "spiritpal" / "settings_ui.py").read_text(encoding="utf-8")
-    for k in ('("npu", "英特尔 NPU")', '"tts.kokoro.device"', '"stt.device"', '"guides.semantic"', "_npu_prepare"):
+    for k in ('("npu", "英特尔 NPU")', '"stt.device"', '"guides.semantic"', "_npu_prepare"):
         assert k in src, k
     bat = (pathlib.Path(__file__).resolve().parents[1] / "companion" / "npu.bat").read_bytes()
     assert b"\r\n" in bat and b"--npu-setup" in bat, "npu.bat 要 CRLF，并且调用 --npu-setup"
@@ -229,31 +186,30 @@ def test_settings_roundtrip():
         w = su.SettingsWindow()
         w.store = SettingsStore(tmp)
         w.seg_where.set_value("npu")
-        w.t_npu_tts.setChecked(True)
+        w.store.set("tts.kokoro.device", "npu")   # 试过又删掉的 NPU 念台词：旧设置保存时改回 CPU
         w.t_npu_stt.setChecked(True)
         w.t_npu_guides.setChecked(True)
         w._collect_app()
         st = w.store
-        assert st.get("llm.provider") == "npu" and st.get("tts.kokoro.device") == "npu"
+        assert st.get("llm.provider") == "npu" and st.get("tts.kokoro.device") == "cpu"
         assert st.get("stt.device") == "npu" and st.get("guides.semantic") is True
         w._mind_vis()
         assert w.row_local.isHidden() and not w.row_npu_llm.isHidden(), "选 NPU 时藏起 Ollama 模型行、显示 NPU 说明"
         w.seg_where.set_value("local")
-        w.t_npu_tts.setChecked(False)
         w.t_npu_stt.setChecked(False)
         w._collect_app()
         assert st.get("llm.provider") == "ollama" and st.get("tts.kokoro.device") == "cpu" and st.get("stt.device") == "cpu"
         # 后台“准备模型”把开关写进了文件：设置页要跟着打开，不然再点保存又写回关着
         disk = SettingsStore(tmp)
-        disk.set("tts.kokoro.device", "npu")
+        disk.set("stt.device", "npu")
         disk.set("guides.semantic", True)
         disk.save_app()
         w.t_npu_guides.setChecked(False)
         w._collect_app()
         assert w._npu_sync_switches() is True
-        assert w.t_npu_tts.isChecked() and w.t_npu_guides.isChecked() and not w.t_npu_stt.isChecked()
+        assert w.t_npu_stt.isChecked() and w.t_npu_guides.isChecked()
         w._collect_app()
-        assert st.get("tts.kokoro.device") == "npu" and st.get("guides.semantic") is True
+        assert st.get("stt.device") == "npu" and st.get("guides.semantic") is True
         assert w._npu_sync_switches() is False
         w.close()
         app.processEvents()
@@ -302,15 +258,17 @@ def test_setup_installs_and_enables():
 
         tmp = pathlib.Path(tempfile.mkdtemp())
         shutil.copy(pathlib.Path(__file__).resolve().parents[1] / "companion" / "config.toml", tmp / "config.toml")
-        npu.ready = lambda name, cfg=None: name != npu.SENSEVOICE_DIR   # 语音识别没准备好
+        npu.ready = lambda name, cfg=None: True
         npu.has_npu = lambda: False
-        assert npu.enable_switches(["tts", "stt", "guides", "llm"], app_dir=tmp, say=lambda *_: None) == ["guides"]
-        npu.has_npu = lambda: True
-        assert npu.enable_switches(["tts", "stt", "guides"], app_dir=tmp, say=lambda *_: None) == ["tts", "guides"]
+        assert npu.enable_switches(["stt", "guides", "llm"], app_dir=tmp, say=lambda *_: None) == ["guides"]
         from spiritpal.settings_store import SettingsStore
+        assert SettingsStore(tmp).get("stt.device") != "npu"
+        npu.ready = lambda name, cfg=None: name != npu.EMBED_DIR   # 攻略向量模型没准备好
+        npu.has_npu = lambda: True
+        assert npu.enable_switches(["stt", "guides"], app_dir=tmp, say=lambda *_: None) == ["stt"]
         st = SettingsStore(tmp)
-        assert st.get("tts.kokoro.device") == "npu" and st.get("guides.semantic") is True
-        assert st.get("stt.device") != "npu" and st.get("llm.provider") != "npu"   # 大模型不自动换
+        assert st.get("stt.device") == "npu" and st.get("guides.semantic") is True
+        assert st.get("llm.provider") != "npu" and st.get("tts.kokoro.device") != "npu"   # 大模型不自动换；念台词不上 NPU
         shutil.rmtree(tmp, ignore_errors=True)
     finally:
         npu._pip, npu._missing, npu.has_npu, npu.ready, npu.subprocess.run = old
@@ -324,12 +282,12 @@ def test_prepare_survives_gbk_console():
     try:
         def bad(cfg):
             raise RuntimeError("转换失败")
-        npu.PREPARERS.update({"tts": bad, "stt": lambda cfg: done.append("stt") or "ok", "guides": lambda cfg: done.append("guides") or "ok"})
+        npu.PREPARERS.update({"stt": bad, "guides": lambda cfg: done.append("guides") or "ok", "llm": lambda cfg: done.append("llm") or "ok"})
 
         def gbk_say(msg):
             msg.encode("gbk")   # ✓/✗ 在 GBK 里编不了
-        assert npu.prepare(["tts", "stt", "guides"], {}, say=gbk_say) is False
-        assert done == ["stt", "guides"], done
+        assert npu.prepare(["stt", "guides", "llm"], {}, say=gbk_say) is False
+        assert done == ["guides", "llm"], done
     finally:
         npu.PREPARERS.clear()
         npu.PREPARERS.update(old)
@@ -406,8 +364,6 @@ def test_sensevoice_static_for_npu():
 
 
 if __name__ == "__main__":
-    test_kokoro_static_crop()
-    test_kokoro_npu_not_ready()
     test_stt_falls_back()
     test_npu_status_without_openvino()
     test_llm_npu_provider()

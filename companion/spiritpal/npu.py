@@ -1,7 +1,7 @@
 """英特尔 NPU 加速：把一部分 AI 活交给 Core Ultra 处理器里的 NPU（任务管理器里叫“NPU”或“Intel AI Boost”）。
 
 NPU 不占显卡、也不占 CPU 核心，正好用来给游戏让路：
-- 语音合成 Kokoro、语音识别 SenseVoice 放 NPU，她说话、听你说话时不再抢游戏的 CPU；
+- 语音识别 SenseVoice 放 NPU，听你说话时不再抢游戏的 CPU（念台词不放 NPU：试过 Kokoro，音质太差）；
 - 大模型放 NPU（省显存模式），腾出约 4GB 显存，代价是开口慢一两秒；
 - 攻略语义搜索：换个说法问也能找到对的攻略。
 
@@ -46,7 +46,6 @@ MODELS_DIR = APP_DIR / "models" / "npu"
 CACHE_DIR = APP_DIR / "models" / "npu" / "cache"   # NPU 第一次要把模型编译一遍（几十秒），编译结果存这里，下次秒开
 
 # 每样东西的模型放哪、从哪来
-KOKORO_DIR = "kokoro-zh"
 SENSEVOICE_DIR = "sensevoice"
 EMBED_DIR = "qwen3-embedding"
 EMBED_REPO = "OpenVINO/Qwen3-Embedding-0.6B-int8-ov"
@@ -121,7 +120,6 @@ def status(cfg: dict | None = None) -> dict:
         "openvino": bool(devices()),
         "npu": has_npu(),
         "name": npu_name(),
-        "tts": ready(KOKORO_DIR, cfg),
         "stt": ready(SENSEVOICE_DIR, cfg),
         "guides": ready(EMBED_DIR, cfg),
         "llm": ready(LLM_DIR, cfg),
@@ -135,8 +133,8 @@ def summary(cfg: dict | None = None) -> str:
         return "还没装 NPU 组件：点“准备模型”会自动装（或双击 companion\\npu.bat；只有英特尔 Core Ultra 处理器有 NPU）"
     if not s["npu"]:
         return "这台电脑没检测到 NPU（要英特尔 Core Ultra 处理器，并装好 NPU 驱动），这些开关先不起作用"
-    done = [n for k, n in (("tts", "语音合成"), ("stt", "语音识别"), ("llm", "大模型"), ("guides", "攻略搜索")) if s[k]]
-    todo = [n for k, n in (("tts", "语音合成"), ("stt", "语音识别"), ("llm", "大模型"), ("guides", "攻略搜索")) if not s[k]]
+    done = [n for k, n in (("stt", "语音识别"), ("llm", "大模型"), ("guides", "攻略搜索")) if s[k]]
+    todo = [n for k, n in (("stt", "语音识别"), ("llm", "大模型"), ("guides", "攻略搜索")) if not s[k]]
     msg = f"检测到 {s['name'] or 'NPU'}。"
     msg += f"已准备好：{'、'.join(done)}。" if done else ""
     msg += f"还没准备：{'、'.join(todo)}（点“准备模型”）" if todo else ""
@@ -180,25 +178,6 @@ def find_sensevoice_source() -> Path | None:
             if (d / "config.yaml").exists() and (d / "model.pt").exists():
                 return d
     return None
-
-
-def prepare_kokoro(cfg: dict | None = None, repo: str | None = None) -> Path:
-    """把本机已有的 Kokoro 中文模型（v1.1-zh）转成 OpenVINO 格式。官方只转了英文版，中文版要自己转。"""
-    from .tts import KOKORO_REPO, kokoro_local_dir
-
-    src = kokoro_local_dir(repo or KOKORO_REPO)
-    if not src:
-        raise RuntimeError("本机还没有 Kokoro 中文模型：先正常启动一次陪伴程序（会自动下载），再来准备 NPU 模型")
-    err = _torch_can_export()
-    if err:
-        raise RuntimeError(err)
-    out = model_path(KOKORO_DIR, cfg)
-    shutil.rmtree(out, ignore_errors=True)
-    _optimum_export(["--model", str(src), "--task", "text-to-audio", "--weight-format", "int8", str(out)])
-    if not (out / "openvino_model.xml").exists():
-        raise RuntimeError("转换完了却没找到 openvino_model.xml")
-    _mark_ok(out, {"source": str(src)})
-    return out
 
 
 def prepare_sensevoice(cfg: dict | None = None) -> Path:
@@ -317,8 +296,8 @@ def prepare_llm(cfg: dict | None = None) -> Path:
     return out
 
 
-PREPARERS = {"tts": prepare_kokoro, "stt": prepare_sensevoice, "guides": prepare_embed, "llm": prepare_llm}
-LABELS = {"tts": "语音合成（Kokoro）", "stt": "语音识别（SenseVoice）", "guides": "攻略语义搜索", "llm": "大模型（Qwen3 4B）"}
+PREPARERS = {"stt": prepare_sensevoice, "guides": prepare_embed, "llm": prepare_llm}
+LABELS = {"stt": "语音识别（SenseVoice）", "guides": "攻略语义搜索", "llm": "大模型（Qwen3 4B）"}
 
 
 def prepare(which: list[str], cfg: dict | None = None, say=print) -> bool:
@@ -348,7 +327,7 @@ def prepare(which: list[str], cfg: dict | None = None, say=print) -> bool:
 
 
 # 开关对应的配置项：模型准备好、电脑有 NPU，就把这些打开（大模型改动大——换模型、开口变慢——不自动切，设置页一点就换）
-SWITCHES = {"tts": ("tts.kokoro.device", "npu"), "stt": ("stt.device", "npu"), "guides": ("guides.semantic", True)}
+SWITCHES = {"stt": ("stt.device", "npu"), "guides": ("guides.semantic", True)}
 PIP_MIRRORS = ["https://pypi.org/simple/", "https://mirrors.cloud.tencent.com/pypi/simple/"]
 
 
@@ -405,7 +384,7 @@ def enable_switches(keys: list[str], cfg: dict | None = None, app_dir: Path = AP
     st = SettingsStore(app_dir)
     on = []
     for k in keys:
-        if k not in SWITCHES or not ready({"tts": KOKORO_DIR, "stt": SENSEVOICE_DIR, "guides": EMBED_DIR}[k], cfg):
+        if k not in SWITCHES or not ready({"stt": SENSEVOICE_DIR, "guides": EMBED_DIR}[k], cfg):
             continue
         if k != "guides" and not has_npu():
             continue

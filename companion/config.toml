@@ -113,7 +113,6 @@ volume = 1.0
 
 [tts.kokoro]
 repo_id = "hexgrad/Kokoro-82M-v1.1-zh"
-# cpu / npu（英特尔 Core Ultra 的 NPU 来念，不占 CPU；要先双击 npu.bat 准备模型，用不了自动退回 cpu）
 device = "cpu"
 
 [tts.qwen3tts]
@@ -220,7 +219,7 @@ margin_y = 90
 opacity = 0.96
 
 [npu]
-# 英特尔 NPU 加速（Core Ultra 处理器才有）。开关在：[tts.kokoro] device、[stt] device、[llm] provider、[guides] semantic，
+# 英特尔 NPU 加速（Core Ultra 处理器才有）。开关在：[stt] device、[llm] provider、[guides] semantic，
 # 设置页 → 灵智 → “NPU 加速”里都能点。没有 NPU / 没准备模型时这些开关自动不起作用，照常用原来的方式。
 # 模型都放在 companion\models\npu\ 里
 # NPU 大模型从哪下载现成的 OpenVINO 模型（留空 = 从 Qwen/Qwen3-4B 自己转换成 NPU 推荐格式，要 16GB 以上内存、二三十分钟）

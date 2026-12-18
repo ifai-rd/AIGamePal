@@ -3,7 +3,7 @@
 openvino>=2026.5
 openvino-genai>=2026.5
 openvino-tokenizers>=2026.5
-# 把本机已有的 Kokoro / SenseVoice 转成 OpenVINO 格式（只在准备模型时用）
+# 把本机已有的 SenseVoice 转成 OpenVINO 格式（只在准备模型时用）
 optimum-intel[openvino]>=2.4
 nncf>=3.5
 huggingface_hub>=0.30

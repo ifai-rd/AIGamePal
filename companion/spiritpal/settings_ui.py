@@ -1671,11 +1671,7 @@ class SettingsWindow(QWidget):
                 key = (tts_cfg["engine"], voice.get("kokoro_voice"), voice.get("qwen_speaker"), voice.get("speed"), voice.get("pitch"),
                        voice.get("clone_audio"), voice.get("clone_text"), voice.get("clone_consent"), voice.get("gsv_voice"))
                 if getattr(self, "_tts_key", None) != key:
-                    # 试听一律用 CPU 念：声音一样；NPU 版第一次要编译一两分钟，编译器还会往控制台打一堆看着吓人的报错，
-                    # 而且会和陪伴程序抢 NPU（12-18 实机：站长以为 NPU 坏了，其实陪伴程序那边早就在 NPU 上念了）
-                    cfg_try = dict(tts_cfg)
-                    cfg_try["kokoro"] = {**(tts_cfg.get("kokoro") or {}), "device": "cpu"}
-                    self._tts = build_tts(cfg_try, voice)
+                    self._tts = build_tts(tts_cfg, voice)
                     self._tts_key = key
                 audio, sr = self._tts.synth(clean_for_speech(text))
                 if audio is not None and len(audio):
@@ -1838,9 +1834,6 @@ class SettingsWindow(QWidget):
         self.lbl_npu.setWordWrap(True)
         self.lbl_npu.setProperty("role", "hint")
         c.lay.addWidget(row("这台电脑", self.lbl_npu))
-        self.t_npu_tts = Toggle(False)
-        self.t_npu_tts.toggled.connect(lambda _: self._dirty_if_user())
-        c.lay.addWidget(row("语音合成用 NPU", self.t_npu_tts, "Kokoro 声音改在 NPU 上念，她说话时不抢游戏的 CPU。只对 Kokoro 引擎有效（克隆声音不行）"))
         self.t_npu_stt = Toggle(False)
         self.t_npu_stt.toggled.connect(lambda _: self._dirty_if_user())
         c.lay.addWidget(row("语音识别用 NPU", self.t_npu_stt, "听你说话的 SenseVoice 改在 NPU 上跑，照样听得出情绪。保存后陪伴程序会自动重启"))
@@ -1875,7 +1868,7 @@ class SettingsWindow(QWidget):
 
     def _npu_prepare(self):
         """在后台跑 python -m spiritpal --npu-setup，把进度一行行显示在状态栏。"""
-        which = [k for k, t in (("tts", self.t_npu_tts), ("stt", self.t_npu_stt), ("guides", self.t_npu_guides)) if t.isChecked()]
+        which = [k for k, t in (("stt", self.t_npu_stt), ("guides", self.t_npu_guides)) if t.isChecked()]
         if self.seg_where.value() == "npu":
             which.append("llm")
         arg = ",".join(which) or "tts,stt,guides"   # 一个都没开：把三项都准备好并打开（大模型要选了才准备）
@@ -1927,7 +1920,7 @@ class SettingsWindow(QWidget):
         except Exception:  # noqa: BLE001
             return False
         changed = False
-        for path, tog, on in (("tts.kokoro.device", self.t_npu_tts, "npu"), ("stt.device", self.t_npu_stt, "npu"),
+        for path, tog, on in (("stt.device", self.t_npu_stt, "npu"),
                               ("guides.semantic", self.t_npu_guides, True)):
             val = fresh.get(path)
             if val is None:
@@ -2275,7 +2268,6 @@ class SettingsWindow(QWidget):
         self.t_nogpu.setChecked(not bool(st.get("llm.enabled", True)))
         self.t_director.setChecked(bool(st.get("banter.director", False)))
         self.t_web.setChecked(bool(st.get("guides.web_search", True)))
-        self.t_npu_tts.setChecked(st.get("tts.kokoro.device", "cpu") == "npu")
         self.t_npu_stt.setChecked(st.get("stt.device", "cpu") == "npu")
         self.t_npu_guides.setChecked(bool(st.get("guides.semantic", False)))
         self._npu_refresh()
@@ -2353,7 +2345,9 @@ class SettingsWindow(QWidget):
             st.set("banter.director_until", int(time.time() + 6 * 3600))
         st.set("guides.web_search", self.t_web.isChecked())
         # NPU 开关：关掉时只把 npu 改回 cpu，原来手动设的 cuda 之类不动
-        for path, t in (("tts.kokoro.device", self.t_npu_tts), ("stt.device", self.t_npu_stt)):
+        if st.get("tts.kokoro.device") == "npu":   # NPU 念台词试过后删了（音质太差），旧设置改回 CPU
+            st.set("tts.kokoro.device", "cpu")
+        for path, t in (("stt.device", self.t_npu_stt),):
             if t.isChecked():
                 st.set(path, "npu")
             elif st.get(path, "cpu") == "npu":

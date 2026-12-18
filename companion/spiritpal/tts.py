@@ -100,75 +100,12 @@ def kokoro_local_dir(repo: str = KOKORO_REPO) -> Path | None:
 
 def kokoro_voices(repo: str = KOKORO_REPO) -> list[str]:
     """可选的女声：本机已下载就列本机有的，否则列官方清单。"""
-    from .voice_match import custom_voices
-
-    mine = custom_voices()   # 从 GPT-SoVITS 声音包仿出来的（像大小姐…），排最前
     snap = kokoro_local_dir(repo)
     if snap:
         local = sorted(p.stem for p in (snap / "voices").glob("zf_*.pt"))
         if local:
-            return mine + local
-    return mine + list(KOKORO_ZH_FEMALE)
-
-
-class KokoroOV:
-    """Kokoro 跑在 OpenVINO 上（NPU 优先）。只管“音素 → 声音”这一步；把中文变成音素还是 kokoro 包在 CPU 上做（很轻）。
-
-    做法照抄 OpenVINO GenAI 官方的 Kokoro NPU 实现（kokoro_tts_model.cpp）：NPU 只认固定形状，
-    所以输入一律补到 512 个音素（用 16 号补），念完按模型自己预测的每个音素时长，把补出来的那段声音剪掉。"""
-
-    PAD_ID = 16
-    STYLE_DIM = 256
-
-    def __init__(self, model_dir: Path, device: str = "NPU"):
-        import json
-        import threading
-
-        from .npu import compile_props   # 先导入：它会关掉 OpenVINO 的使用统计
-
-        import openvino as ov
-
-        cfg = json.loads((model_dir / "config.json").read_text(encoding="utf-8"))
-        self.vocab = cfg.get("vocab") or {}
-        self.ctx = int((cfg.get("plbert") or {}).get("max_position_embeddings", 512))
-        core = ov.Core()
-        model = core.read_model(str(model_dir / "openvino_model.xml"))
-        self.names = [i.get_any_name() for i in model.inputs]
-        self.static = device.startswith("NPU")
-        if self.static:
-            model.reshape({self.names[0]: [1, self.ctx], self.names[1]: [1, self.STYLE_DIM], self.names[2]: [1]})
-            props = compile_props({"NPU_USE_NPUW": "YES", "NPUW_DEVICES": "NPU,CPU", "NPUW_KOKORO": "YES"})
-            props["NPUW_CACHE_DIR"] = props.pop("CACHE_DIR")
-        else:
-            props = compile_props()
-        self.compiled = core.compile_model(model, device, props)
-        self.has_dur = len(self.compiled.outputs) > 1
-        self.req = self.compiled.create_infer_request()
-        self.lock = threading.Lock()
-        self.device = device
-
-    def ids(self, ps: str) -> list[int]:
-        ids = [self.vocab[c] for c in ps if c in self.vocab][: self.ctx - 2]
-        return [0, *ids, 0]
-
-    def infer(self, ps: str, ref_s, speed: float) -> np.ndarray:
-        ids = self.ids(ps)
-        n = len(ids)
-        if self.static:
-            arr = np.full((1, self.ctx), self.PAD_ID, dtype=np.int64)
-            arr[0, :n] = ids
-        else:
-            arr = np.asarray([ids], dtype=np.int64)
-        ref = np.asarray(ref_s, dtype=np.float32).reshape(1, -1)
-        with self.lock:
-            self.req.infer({self.names[0]: arr, self.names[1]: ref, self.names[2]: np.array([speed], dtype=np.float32)})
-            wave = np.array(self.req.get_output_tensor(0).data, dtype=np.float32).reshape(-1)
-            dur = np.array(self.req.get_output_tensor(1).data).reshape(-1) if self.has_dur else None
-        if self.static and dur is not None and n < dur.size:
-            total = float(dur.sum())
-            if total > 0:
-                wave = wave[: int(wave.size * float(dur[:n].sum()) / total)]
-        return wave
+            return local
+    return list(KOKORO_ZH_FEMALE)
 
 
 class KokoroTTS(TTS):
@@ -177,13 +114,7 @@ class KokoroTTS(TTS):
 
         repo = cfg.get("repo_id", KOKORO_REPO)
         device = cfg.get("device", "cpu")
-        self.ov = None
-        if device == "npu":   # 设置页“语音合成用 NPU”：用不了就退回 CPU，照样能说话
-            try:
-                self.ov = _load_kokoro_ov(cfg)
-                log.info("Kokoro 语音合成跑在 %s 上", self.ov.device)
-            except Exception as e:  # noqa: BLE001
-                log.warning("语音合成用不了 NPU（%s），改用 CPU", e)
+        if device == "npu":   # 试过的 NPU 版（音质太差，12-18 删了）留下的设置，照 CPU 念
             device = "cpu"
         if device == "auto":
             try:
@@ -196,9 +127,7 @@ class KokoroTTS(TTS):
         # 连不上要干等约 10 秒（启动 29 秒 → 改后 7 秒，试听第一句 10.7 秒 → 0.4~0.8 秒）。
         # 本机缓存里已经有，就直接用本地文件。
         self.local = kokoro_local_dir(repo)
-        if self.ov is not None:
-            self.model = None   # NPU 上跑，不用再把 PyTorch 版模型装进内存
-        elif self.local:
+        if self.local:
             pth = sorted(self.local.glob("*.pth"))[0]
             log.info("加载 Kokoro 语音模型（本地 %s，%s）", self.local, device)
             self.model = KModel(repo_id=repo, config=str(self.local / "config.json"), model=str(pth)).to(device).eval()
@@ -213,16 +142,9 @@ class KokoroTTS(TTS):
             except Exception:
                 return t
 
-        self.pipe = KPipeline(lang_code="z", repo_id=repo, model=self.model if self.model is not None else False,
-                              en_callable=en_callable)
-        self._cfg, self._repo, self._en_callable = cfg, repo, en_callable
-        from .voice_match import custom_voice_path
-
+        self.pipe = KPipeline(lang_code="z", repo_id=repo, model=self.model, en_callable=en_callable)
         self.voice = voice.get("kokoro_voice", "zf_001")
-        self.custom = custom_voice_path(self.voice)
-        if self.custom:
-            log.info("Kokoro 音色：%s（从声音包仿的，%s）", self.voice, self.custom)
-        elif self.voice not in KOKORO_ZH_FEMALE and not self.voice.startswith(("zm_", "af_", "bf_")):
+        if self.voice not in KOKORO_ZH_FEMALE and not self.voice.startswith(("zm_", "af_", "bf_")):
             log.warning("音色 %s 不存在，改用 zf_001（可选：%s…）", self.voice, ", ".join(KOKORO_ZH_FEMALE[:6]))
             self.voice = "zf_001"
         self.speed = float(voice.get("speed", 1.1))
@@ -237,59 +159,14 @@ class KokoroTTS(TTS):
             s = 1.0 if len_ps <= 83 else (1 - (len_ps - 83) / 500 if len_ps < 183 else 0.8)
             return s * base
 
-        voice = str(self.custom) if self.custom else self.voice
-        if not self.custom and self.local and (self.local / "voices" / f"{voice}.pt").exists():
+        voice = self.voice
+        if self.local and (self.local / "voices" / f"{voice}.pt").exists():
             voice = str(self.local / "voices" / f"{voice}.pt")
-        if self.ov is not None:
-            try:
-                return pitch_shift(self._synth_ov(text, voice, speed), self.pitch), 24000
-            except Exception as e:  # noqa: BLE001
-                log.warning("NPU 语音合成出错（%s），这次起改用 CPU", e)
-                self._to_cpu()
         parts = [r.audio for r in self.pipe(text, voice=voice, speed=speed)]
         if not parts:
             return np.zeros(0, dtype=np.float32), 24000
         audio = np.concatenate([p.cpu().numpy() if hasattr(p, "cpu") else np.asarray(p) for p in parts])
         return pitch_shift(audio.astype(np.float32), self.pitch), 24000
-
-    def _synth_ov(self, text, voice, speed) -> np.ndarray:
-        pack = self.pipe.load_voice(voice)
-        parts = []
-        for r in self.pipe(text):   # 管线没有模型时只做“文字 → 音素”
-            ps = r.phonemes
-            if not ps:
-                continue
-            ref = pack[min(len(ps), len(pack)) - 1]
-            ref = ref.cpu().numpy() if hasattr(ref, "cpu") else np.asarray(ref)
-            parts.append(self.ov.infer(ps, ref, speed(len(ps))))
-        return np.concatenate(parts).astype(np.float32) if parts else np.zeros(0, dtype=np.float32)
-
-    def _to_cpu(self):
-        """NPU 中途出错：换回 PyTorch CPU 版（第一次要几秒加载）。"""
-        from kokoro import KModel, KPipeline
-
-        self.ov = None
-        if self.local:
-            pth = sorted(self.local.glob("*.pth"))[0]
-            self.model = KModel(repo_id=self._repo, config=str(self.local / "config.json"), model=str(pth)).to("cpu").eval()
-        else:
-            self.model = KModel(repo_id=self._repo).to("cpu").eval()
-        self.pipe = KPipeline(lang_code="z", repo_id=self._repo, model=self.model, en_callable=self._en_callable)
-
-
-def _load_kokoro_ov(cfg: dict) -> KokoroOV:
-    """语音合成的 NPU 版：要有 NPU、要先准备好模型（npu.bat）。"""
-    from . import npu
-
-    if not npu.ready(npu.KOKORO_DIR):
-        raise RuntimeError("还没准备 NPU 语音模型（双击 npu.bat，或设置页点“准备模型”）")
-    if not npu.has_npu():
-        raise RuntimeError("这台电脑没检测到 NPU")
-    ov = KokoroOV(npu.model_path(npu.KOKORO_DIR), "NPU")
-    w = ov.infer(next(iter(ov.vocab), "a"), np.zeros(KokoroOV.STYLE_DIM, dtype=np.float32), 1.0)   # 先念一下：编译、检查输出正常
-    if not np.isfinite(w).all():
-        raise RuntimeError("NPU 输出不正常")
-    return ov
 
 
 class QwenTTS(TTS):
