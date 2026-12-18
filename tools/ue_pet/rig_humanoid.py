@@ -127,6 +127,20 @@ CREATURE_JOINTS = {
 }
 if CREATURE:
     JOINTS = CREATURE_JOINTS
+# 按模型名微调的关节（GPT 交付时在 HANDOFF.md 里量好的），没列的关节沿用上面的表。
+# velissea（12-18 GPT 交付的大小姐）：身材几乎照 Aurelia 做的，双马尾、裙子位置都对得上；
+# 只有手腕更低、更靠外（0.273, 0.819），膝、踝也略低
+MODEL_JOINTS = {
+    "velissea": {
+        "upperarm.L": ((0.124, 0.013, 1.194), (0.19, 0.019, 0.996)),
+        "forearm.L": ((0.19, 0.019, 0.996), (0.273, 0.009, 0.819)),
+        "hand.L": ((0.273, 0.009, 0.819), (0.33, 0.0, 0.70)),
+        "thigh.L": ((0.069, -0.024, 0.856), (0.062, -0.012, 0.452)),
+        "shin.L": ((0.062, -0.012, 0.452), (0.053, -0.005, 0.109)),
+        "foot.L": ((0.053, -0.005, 0.109), (0.05, -0.1, 0.02)),
+    },
+}
+JOINTS = {**JOINTS, **MODEL_JOINTS.get(NAME.lower(), {})}
 # 双马尾骨链：从发圈往下沿发束中心
 TAIL_PTS = [(0.146, 0.078, 1.494), (0.182, 0.104, 1.407), (0.21, 0.121, 1.27),
             (0.27, 0.165, 1.132), (0.298, 0.176, 1.007), (0.312, 0.171, 0.88)]
@@ -156,7 +170,9 @@ EYE_PIVOT = 0.15   # 压扁的中心在眼珠高度的这个比例（从下往�
 EYE_EXTRA_TOP = 0.014   # 睫毛这些小片的上沿最多高出眼珠这么多（米），再高是眉毛，不算
 # 闭眼时压扁到原来的多少，写进 pose_<名字>.lua，游戏里优先用它（没写就用 config 的 BlinkClosed）。
 # yolumo 的眼珠有一圈绿边，0.1 还露着，GPT 在 Blender 里比过 0.02 才像闭上
-BLINK_CLOSED = 0.02 if CREATURE else None
+# velissea：GPT 在 Blender 里比过，0.1 和 0.02 特写都还剩一条细线，0.001 才闭严
+MODEL_BLINK = {"velissea": 0.001}
+BLINK_CLOSED = MODEL_BLINK.get(NAME.lower(), 0.02 if CREATURE else None)
 
 
 def warm_whites(px, amount):

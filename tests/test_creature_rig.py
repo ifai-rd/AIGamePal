@@ -1,4 +1,4 @@
-"""圆身子小动物（yolumo，GPT 12-17 交付）：rig_humanoid.py --profile creature 的关节表自洽；
+"""（也管按模型名微调的关节 MODEL_JOINTS）圆身子小动物（yolumo，GPT 12-17 交付）：rig_humanoid.py --profile creature 的关节表自洽；
 姿势表里的 blinkClosed 优先于 config（yolumo 眼珠有绿边，0.1 还露着，要压到 0.02）。"""
 import ast
 import pathlib
@@ -78,3 +78,16 @@ def test_pet_blink_closed_overrides_config():
     assert abs(L.eval("MIN_Y({ comp = C, eyes = P.findEyes(C) })") - 0.1) < 1e-6
     got = L.eval("MIN_Y({ comp = C, eyes = P.findEyes(C), poses = { lib = { blinkClosed = 0.02 } } })")
     assert abs(got - 0.02) < 1e-6, got
+
+
+def test_model_joints_chain_connects():
+    """按模型名微调的关节（MODEL_JOINTS）也要首尾相接，左边在 +X。"""
+    joints = _const("JOINTS")
+    for model, over in _const("MODEL_JOINTS").items():
+        j = {**joints, **over}
+        for a, b in [("upperarm.L", "forearm.L"), ("forearm.L", "hand.L"), ("thigh.L", "shin.L"), ("shin.L", "foot.L")]:
+            assert j[a][1] == j[b][0], (model, a, b)
+        for name, (head, _) in over.items():
+            assert name in joints, (model, name)
+            if name.endswith(".L"):
+                assert head[0] > 0, (model, name)
