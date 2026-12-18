@@ -3,19 +3,19 @@ on:
   push:
     branches: [main]
   pull_request:
-# Studio 上只有一台 runner：同一分支有新推送时取消旧的那次，不排长队
+# 同一分支有新推送时取消旧的那次，不排长队
 concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   test:
-    # GitHub 自带的 runner 因账号付款问题停了（2026-12-17），改在 Mac Studio 的自托管 runner（Lima 虚拟机 gamepal-studio-1）上跑。
-    # 恢复 GitHub 自带的机器：改回 runs-on: ubuntu-latest。仓库公开前要先把这里改回去，或在设置里要求 fork 的 PR 先批准再运行。
-    runs-on: [self-hosted, gamepal-studio]
+    # 仓库公开后用 GitHub 自带的机器（公开仓库免费）。2026-12-17 私有期间临时用过 Mac Studio 的自托管 runner；
+    # 公开仓库别再改回自托管，不然外人的 PR 会在自己的机器上跑代码。
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: 建虚拟环境（用机器自带的 Python 3.12；Studio 的 runner 和 ubuntu-latest 都是 3.12）
+      - name: 建虚拟环境（用机器自带的 Python 3.12）
         run: python3 -m venv .venv && echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - name: 安装依赖
         run: pip install --retries 5 --timeout 60 -r tests/requirements-ci.txt
