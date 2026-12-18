@@ -291,6 +291,9 @@ def _kill_with_us(proc):
 
 
 PID_FILE = Path(tempfile.gettempdir()) / "spiritpal_gptsovits.pid"
+# GPT-SoVITS 服务同一时间只挂一套权重，陪伴程序和设置页“试听”共用一个服务。谁切了权重就记在这里，
+# 合成前对一下：12-18 实测设置页试听切到“麦花的”，陪伴程序接着两句还是麦花的声音，重启才恢复
+WEIGHTS_FILE = Path(tempfile.gettempdir()) / "spiritpal_gptsovits_weights.txt"
 
 
 def _pid_alive(pid: int) -> bool:
@@ -376,6 +379,7 @@ class GptSovitsTTS(TTS):
             return self._quiet_fallback(text)
         if not self._revive():
             return self._fallback(text, f"连不上 {self.url}")
+        self._ensure_weights()
         import struct
         import threading
 
@@ -577,6 +581,26 @@ class GptSovitsTTS(TTS):
                 self.client.get(f"{base}/{ep}", params={"weights_path": path}).raise_for_status()
             except Exception as e:  # noqa: BLE001
                 log.warning("GPT-SoVITS 切换权重失败（%s）：%s", ep, e)
+                WEIGHTS_FILE.unlink(missing_ok=True)   # 不确定服务现在挂的是哪套，下次合成前再切一次
+                return
+        if gpt or sovits:
+            try:
+                WEIGHTS_FILE.write_text(f"{gpt}\n{sovits}", encoding="utf-8")
+            except OSError:
+                pass
+
+    def _ensure_weights(self):
+        """合成前看服务现在挂的是不是自己这套权重（别的程序、设置页试听可能切走了），不是就切回来。"""
+        want = getattr(self, "_weights", ("", ""))
+        if not (want[0] or want[1]):
+            return
+        try:
+            cur = WEIGHTS_FILE.read_text(encoding="utf-8")
+        except OSError:
+            cur = None
+        if cur != f"{want[0]}\n{want[1]}":
+            log.info("GPT-SoVITS 的权重被切走了，切回这个角色的")
+            self._set_weights(*want)
 
     def warmup(self):
         """第一句要等二十多秒（模型冷启动）：启动时先在后台念一句不播放的，玩家第一次听到时就快了。"""
@@ -632,6 +656,7 @@ class GptSovitsTTS(TTS):
             return self._quiet_fallback(text)
         if not self._revive():
             return self._fallback(text, f"连不上 {self.url}")
+        self._ensure_weights()
         params = self._params(text, False)
         import httpx
 
