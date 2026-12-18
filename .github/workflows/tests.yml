@@ -10,8 +10,11 @@ concurrency:
 jobs:
   test:
     # GitHub 自带的 runner 因账号付款问题停了（2026-12-17），改在 Mac Studio 的自托管 runner（Lima 虚拟机 gamepal-studio-1）上跑。
-    # 恢复 GitHub 自带的机器：改回 runs-on: ubuntu-latest。仓库公开前要先把这里改回去，或在设置里要求 fork 的 PR 先批准再运行。
+    # 恢复 GitHub 自带的机器：改回 runs-on: ubuntu-latest（站长 12-18：账号付款还没修好，先继续用 Studio）。
     runs-on: [self-hosted, gamepal-studio]
+    # 仓库已公开（2026-12-18）：别人 fork 后开的 PR 不在 Studio 上跑（那等于让陌生人在我们的机器上执行代码）。
+    # 只跑 main 的推送和本仓库分支开的 PR。外人的 PR 由维护者拉到本仓库分支再跑。
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
