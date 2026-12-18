@@ -108,6 +108,12 @@ BOSS_HP_RATIO = 8             # 附近的敌人血量是玩家的几倍以上算
 CONVO_GAP = 180               # 多久没说话算新的一段对话（称呼只在一段对话的第一句挑）
 CJK_RE = re.compile(r"[一-鿿]")
 
+# 问“我现在在哪”：直接按游戏给的地图回答，不去查攻略（12-18 实机：被当成攻略联网搜，搜索站全 429，4 秒后只回了“我得翻翻本子”）
+HERE_RE = re.compile(r"(?:我|咱|咱们|我们)(?:现在|这会儿|目前)?(?:是)?在哪|这是哪|这是什么地方|这什么地方|这里是哪|这儿是哪|到哪了|在什么地方")
+HERE_UNKNOWN = (
+    "这块地方{me}还认不出来。{call}按一下“看一眼”，把地图打开让{me}瞧瞧，下次就认得了。",
+    "{me}一时叫不出这地方的名字，打开地图按“看一眼”给我看看？",
+)
 WHERE_LINES = (
     "{me}还认不出这是哪片地方，路可不敢乱指，{call}先打开地图看看吧。",
     "这块地界{me}还没认全，乱指路要坑你的，先看看地图？",
@@ -1343,7 +1349,7 @@ class Brain:
         if self.llm_on and not auto:
             vc0 = self.cfg.get("vision", {}) or {}
             seeing = look or (vc0.get("auto_on_words", True) and LOOK_WORDS.search(text))
-            self._start_ack("look" if seeing else ("guide" if GUIDE_WORDS.search(text) else "think"), cancel_id)
+            self._start_ack("look" if seeing else ("guide" if GUIDE_WORDS.search(text) and not HERE_RE.search(text) else "think"), cancel_id)
         if not self.llm_on:
             if self.ui:
                 self.ui.user_text(text)
@@ -1374,6 +1380,17 @@ class Brain:
         tools = TOOLS if self.llm.tools_supported else None
         mode = "chat"
         # 听起来像在问攻略：不指望模型自己去查（实测 4 个本地模型 24 次里 0 次主动调用），程序先查
+        here = bool(HERE_RE.search(text)) and not img and not WHERE_RE.search(text)
+        if here:
+            region = self.map_cn(((self.link.state() if self.link else {}) or {}).get("map"))
+            if not region:
+                self._answer_started = True
+                self._say_plain(self._pick_fresh(HERE_UNKNOWN, "here").format(me=self.persona.names["me"],
+                                                                              call=self.persona.names["call"]))
+                return
+            tools = None
+            msgs[0]["content"] = self._system(f"【玩家问自己在哪】他现在在“{region}”（游戏告诉你的，准确）。"
+                                              f"直接告诉他在{region}，一两句；可以顺口评一句这地方，别编具体地标和路线。")
         if WHERE_RE.search(text) and not img and not self._region_known():
             self._answer_started = True
             self._say_plain(self._pick_fresh(WHERE_LINES, "where").format(me=self.persona.names["me"],
@@ -1383,7 +1400,7 @@ class Brain:
         asks_quiet = self_tune.USER_ASK_RE.search(text) and not GUIDE_WORDS.search(re.sub(r"boss|首领", "", text, flags=re.I))
         # 刚问过“在打哪个 Boss”，这句报了名字（“彭猛”）：算问攻略，顺便记住游戏里这个代号叫什么
         answered = None if img else self._boss_answer(text)
-        if (GUIDE_WORDS.search(text) or answered) and not img and not asks_quiet:
+        if (GUIDE_WORDS.search(text) or answered) and not img and not asks_quiet and not here:
             mode = "guide"
             tools = None
             # 问的是哪个 Boss：问题里点名的，或者正在打的（“这关怎么过”）。资料里得真提到它才算查到，

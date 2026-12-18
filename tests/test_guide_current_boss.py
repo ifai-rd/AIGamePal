@@ -281,6 +281,24 @@ def test_empty_recognition_ignored():
     assert b.address().state == "normal" and b.address().misses == 0
 
 
+def test_where_am_i_uses_map_not_guides():
+    """12-18 实机：“主人，我现在在哪里？”被当成攻略去联网搜，搜不到只回“我得翻翻本子”。"""
+    b, g, spoken = queen([])
+    b.llm.answers = ["【平静】你在悲泣溪谷，跟紧本小姐。"]
+    b.user_said("主人，我现在在哪里？")
+    settle(b)
+    assert not g.queries, g.queries
+    assert "悲泣溪谷" in b.llm.msgs[-1][0]["content"] and "玩家问自己在哪" in b.llm.msgs[-1][0]["content"]
+    assert not any("翻" in t for t in spoken), spoken
+    # 认不出的地图：直接说认不出，请他打开地图看一眼，不去搜
+    b2, g2, spoken2 = queen([])
+    b2.link.st["map"] = "PBZ_WP_ZhuLinGuWu"
+    n = len(b2.llm.msgs)
+    b2.user_said("主人，这是哪？")
+    settle(b2)
+    assert not g2.queries and len(b2.llm.msgs) == n and "看一眼" in spoken2[-1], spoken2
+
+
 def test_lua_scan_nearby():
     from lupa import lua54
     L = lua54.LuaRuntime(unpack_returned_tuples=True)
