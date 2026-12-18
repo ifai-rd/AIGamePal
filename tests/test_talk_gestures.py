@@ -13,29 +13,37 @@ def _with_gestures(L):
     local poses = PET.poses.lib.poses
     local function copy(t) local o = {} for k, v in pairs(t) do o[k] = { v[1], v[2], v[3], v[4] } end return o end
     -- 用 stand 拼出三个手势：只有手臂不一样
-    for i, g in ipairs({ "talka", "talkb", "talkc" }) do
+    for i, g in ipairs({ "talka", "talkb", "talkc", "talkd", "talke" }) do
       local p = copy(poses.stand)
-      p["forearm.L"] = { 0, 0.1 * i, 0, math.sqrt(1 - 0.01 * i * i) }
-      p["forearm.R"] = { 0, -0.1 * i, 0, math.sqrt(1 - 0.01 * i * i) }
+      p["forearm.L"] = { 0, 0.05 * i, 0, math.sqrt(1 - 0.0025 * i * i) }
+      p["forearm.R"] = { 0, -0.05 * i, 0, math.sqrt(1 - 0.0025 * i * i) }
       poses[g] = p
     end
     ''')
 
 
 def test_gestures_a_few_then_rest():
-    """12-18 站长第二次：抬起来做几个动作就行，不要一直举着。做一个放下歇一会儿，一句话最多 3 个。"""
+    """12-18 站长：抬起来做几个动作就行，不要一直举着；每次都一样很机械。
+    做一个放下歇一会儿，一句话最多 3 个；先伸一只手；不连着重复；每句话挑的、快慢不一样。"""
     L = new_lua()
     _with_gestures(L)
-    seq, up = [], 0
-    for i in range(int(60 * 15)):
-        g = L.eval("P.gestureStep(PET.poses, { talkGesture = true, talking = true, dt = 1 / 60 })")
-        up += 1 if g else 0
-        if not seq or seq[-1] != g:
-            seq.append(g)
-    assert seq == ["talka", None, "talkc", None, "talkb", None], seq
-    assert up / (60 * 15) < 0.35, "说话时大部分时间手是放下的"
-    assert L.eval("P.gestureStep(PET.poses, { talkGesture = true, talking = false, dt = 1 / 60 })") is None
-    assert L.eval("P.gestureStep(PET.poses, { talkGesture = true, talking = true, dt = 1 / 60 })") == "talka", "下次开口先伸手"
+    L.execute("math.randomseed(7)")
+    plans = []
+    for k in range(6):
+        seq, up = [], 0
+        for i in range(int(60 * 15)):
+            g = L.eval("P.gestureStep(PET.poses, { talkGesture = true, talking = true, dt = 1 / 60 })")
+            up += 1 if g else 0
+            if not seq or seq[-1] != g:
+                seq.append(g)
+        L.eval("P.gestureStep(PET.poses, { talkGesture = true, talking = false, dt = 1 / 60 })")
+        names = [g for g in seq if g]
+        assert seq[0] in ("talka", "talkc"), ("开口先伸一只手", seq)
+        assert len(names) == 3 and seq[1] is None and seq[-1] is None, seq
+        assert all(a != b for a, b in zip(names, names[1:])), ("不连着重复", seq)
+        assert up / (60 * 15) < 0.4, "说话时大部分时间手是放下的"
+        plans.append((tuple(names), up))
+    assert len(set(plans)) > 2, ("每句话都一样，太机械", plans)
     assert L.eval("P.gestureStep(PET.poses, { talkGesture = false, talking = true, dt = 1 / 60 })") is None
 
 
@@ -64,9 +72,10 @@ def test_gesture_switch_sets_only_moving_bones():
     RUNG(120, false, 0)          -- 先站稳
     RUNG(60, true, 120)          -- 开口：stand → talka（在第 1.4 秒前换完）
     NAMES = {}
-    RUNG(200, true, 180)         -- talka → 放下 → talkc
+    PET.poses.gPlan = { { g = "talka", t0 = 0, t1 = 2 }, { g = "talkb", t0 = 2, t1 = 9 } }   -- 定死顺序好检查
+    RUNG(160, true, 180)         -- talka → talkb
     ''')
-    assert L.eval("PET.poses.to") == "talkc"
+    assert L.eval("PET.poses.to") == "talkb"
     names = dict(L.eval("NAMES").items())
     assert names.get("forearm.L", 0) > 0 and names.get("forearm.R", 0) > 0, names
     roles = set(dict(L.eval("PET.bones or {}").items()))
@@ -80,6 +89,6 @@ def test_rig_and_pose_table_have_gestures_and_fingers():
     assert '"talka": ("talka", 0.0)' in rig and '"fingers": "hand"' in rig
     assert '"finger": ["hand.{s}", "fingers.{s}"]' in rig, "手指权重分到指骨上"
     pose = (root / "game-mod/ue4ss/Mods/SpiritPal/Scripts/pose_velissea.lua").read_text(encoding="utf-8")
-    for g in ("talka", "talkb", "talkc"):
+    for g in ("talka", "talkb", "talkc", "talkd", "talke"):
         assert f"        {g} = {{" in pose, g
     assert '"fingers.L"' not in pose, "手指在每个姿势里都一样收拢，不进姿势表（不多调引擎）"

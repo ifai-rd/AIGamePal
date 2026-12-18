@@ -1142,22 +1142,49 @@ function M.isLegBone(b)
 end
 
 -- 每帧调用：选姿势、切换中就把表里的骨头设一遍。返回这一帧已经设过的骨头 { 名字 = true }
--- 12-18 站长第二次：说话时抬起来做几个动作就行，不要一直举着。做一个、放下歇一会儿、再做下一个，一句话最多 gestureMax 个
-M.GESTURES = { "talka", "talkc", "talkb" }   -- 先伸右手，再伸左手，再两手
+-- 12-18 站长：说话时抬起来做几个动作就行，不要一直举着；又说每次都一样、手心一直朝上很机械。
+-- 所以每句话随机挑几个不同的手势（不同的手、掌心朝上 / 相对 / 朝下 / 摊开），每个摆的时间、歇的时间也随机，
+-- 做一个、放下歇一会儿、再做下一个，一句话最多 gestureMax 个
+M.GESTURES = { "talka", "talkb", "talkc", "talkd", "talke" }
 
--- 说话手势：现在该摆哪个（nil = 放下歇着）。每个手势摆 gestureEvery 秒，再放下 gestureRest 秒；
--- 不说话就从头来，下次开口先伸手
+-- 开口时排好这句话的手势：先伸一只手（a 或 c），再从剩下的里随机挑，不连着重复
+function M.gesturePlan(P, m)
+    local rnd = m.rand or math.random
+    local have = {}
+    for _, g in ipairs(M.GESTURES) do if P.lib.poses[g] then have[#have + 1] = g end end
+    local plan, t = {}, 0
+    local on, off = m.gestureEvery or 1.4, m.gestureRest or 1.4
+    local first = {}
+    for _, g in ipairs(have) do if g == "talka" or g == "talkc" then first[#first + 1] = g end end
+    local prev
+    for i = 1, math.min(m.gestureMax or 3, 9) do
+        local pool = (i == 1 and #first > 0) and first or have
+        local g
+        for _ = 1, 6 do
+            g = pool[math.floor(rnd() * #pool) + 1]
+            if g ~= prev then break end
+        end
+        if not g then break end
+        local dOn = on * (0.75 + 0.5 * rnd())
+        local dOff = off * (0.6 + 0.8 * rnd())
+        plan[#plan + 1] = { g = g, t0 = t, t1 = t + dOn }
+        t, prev = t + dOn + dOff, g
+    end
+    return plan
+end
+
+-- 说话手势：现在该摆哪个（nil = 放下歇着）；不说话就清掉，下次开口重新排
 function M.gestureStep(P, m)
     if not m.talkGesture or not m.talking then
-        P.gN, P.gT = 0, 0
+        P.gPlan, P.gT = nil, 0
         return nil
     end
-    P.gN, P.gT = P.gN or 0, (P.gT or 0) + (m.dt or 1 / 60)
-    local on, off = m.gestureEvery or 1.4, m.gestureRest or 1.4
-    local n = math.floor(P.gT / (on + off))            -- 第几个手势（从 0 数）
-    if n >= math.min(m.gestureMax or 3, 9) then return nil end
-    if P.gT - n * (on + off) >= on then return nil end  -- 歇着
-    return M.GESTURES[n % #M.GESTURES + 1]
+    if not P.gPlan then P.gPlan, P.gT = M.gesturePlan(P, m), 0 end
+    P.gT = (P.gT or 0) + (m.dt or 1 / 60)
+    for _, e in ipairs(P.gPlan) do
+        if P.gT >= e.t0 and P.gT < e.t1 then return e.g end
+    end
+    return nil
 end
 
 local function isTalk(x) return type(x) == "string" and x:sub(1, 4) == "talk" end

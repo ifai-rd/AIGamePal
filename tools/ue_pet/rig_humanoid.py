@@ -151,7 +151,7 @@ JOINTS = {**JOINTS, **MODEL_JOINTS.get(NAME.lower(), {})}
 # 12-18 实机第一版：绕前后轴弯了 35°，薇莉瑟的手掌其实朝前，手指是往小指那边侧着折的，像断了。
 # 改成按手的网格算手掌朝向（见 skin），绕指根那条横线往掌心弯，角度也收小
 FINGER_KNUCKLE = 0.58   # 指根在手骨的这个比例处（从手腕算）。薇莉瑟的手掌顶点在 0.3～0.6，手指从 0.6 开始
-FINGER_CURL = float(argv[argv.index("--finger-curl") + 1]) if "--finger-curl" in argv else 18.0
+FINGER_CURL = float(argv[argv.index("--finger-curl") + 1]) if "--finger-curl" in argv else 24.0
 FINGER_AXIS = {}   # 每只手往掌心弯绕的轴（A 字站姿里，世界坐标），skin 时按手的网格算
 if not CREATURE:
     _h, _t = (Vector(v) for v in JOINTS["hand.L"])
@@ -651,7 +651,9 @@ def rotate_bone(rig, name, axis, deg):
     pb = rig.pose.bones[N(name)]
     bpy.context.view_layer.update()
     head = pb.matrix.to_translation()
-    if axis == "curl":   # 手指往掌心弯：绕 skin 时算好的轴（A 字站姿里），手转了就跟着手转
+    if axis == "twist":   # 绕骨头自己的方向拧（手腕翻转：掌心朝上、朝里、朝下）
+        axis = (pb.tail - pb.head).normalized()
+    elif axis == "curl":   # 手指往掌心弯：绕 skin 时算好的轴（A 字站姿里），手转了就跟着手转
         par = pb.parent
         side = name.rsplit(".", 1)[-1]
         axis = (par.matrix.to_3x3() @ par.bone.matrix_local.to_3x3().inverted()) @ Vector(FINGER_AXIS.get(side, Y))
@@ -823,7 +825,16 @@ def a_float(u):
     return ops, 0.015 * s_(p - 0.8), 0.0
 
 
-def stand_float_ops(bob=0.0, arm=0.0, leg=0.0):
+def wrist_twist(s, sg, deg):
+    """手腕翻转：deg 正 = 掌心往身体里翻（左右手同号）。骨架没有前臂扭转骨，前臂、手各拧一半，手腕不拧成麻花"""
+    return [(f"forearm.{s}", "twist", deg * sg * 0.5), (f"hand.{s}", "twist", deg * sg * 0.5)]
+
+
+# 站着时掌心翻向大腿（12-18 站长：像游戏主角那样手掌自然垂下；原来掌心朝前，像在展示手）
+STAND_PALM_IN = 80.0
+
+
+def stand_float_ops(bob=0.0, arm=0.0, leg=0.0, palm_in=STAND_PALM_IN):
     """站稳后的待机（12-17 站长：主角站稳了，她还一只脚翘着，像在飞）。
     上身和手沿用 float_ops；腿自然垂下：大腿竖直，小腿只弯十度左右、两条略有差别，脚尖朝下。"""
     ops = [o for o in float_ops(bob, arm, 0.0) if not o[0].startswith(("thigh", "shin", "foot"))]
@@ -833,7 +844,7 @@ def stand_float_ops(bob=0.0, arm=0.0, leg=0.0):
     # 收回到 A 字站姿那样（约 20°），肘往前弯约 30°，手落在身体两侧偏前，不被双马尾挡住
     ops = [o for o in ops if not o[0].startswith(("upperarm", "forearm"))]
     ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -(2 + arm * 0.5) * sg), (f"upperarm.{s}", X, -6 - arm * 0.3),
-                                (f"forearm.{s}", Y, 4 * sg), (f"forearm.{s}", X, -30 - arm * 0.5)])
+                                (f"forearm.{s}", Y, 4 * sg), (f"forearm.{s}", X, -30 - arm * 0.5)] + wrist_twist(s, sg, palm_in))
     ops += [("thigh.L", X, -2 - leg * 0.3), ("shin.L", X, 12 + leg * 0.5), ("foot.L", X, 30),
             ("thigh.R", X, 2 + leg * 0.2), ("shin.R", X, 8 - leg * 0.3), ("foot.R", X, 26),
             ("thigh.L", Y, -2), ("thigh.R", Y, 2)]
@@ -888,23 +899,32 @@ def a_talk(u):
 
 
 def talk_gesture_ops(which):
-    """说话手势（12-18 站长：说话时胳膊稍微动一下、先伸个手，像正常人说话）。站着的待机姿势上：
-    a = 右手往前伸到身前、肘弯着；b = 两只手都稍微往前抬、肘弯；c = 左手往前伸。游戏里说话时 a→b→c→b 轮流慢慢换。
-    X 取负 = 往前。幅度都不大，手在腰到胸口之间，不碰脸和双马尾"""
-    ops = stand_float_ops()
+    """说话手势（12-18 站长：说话时胳膊稍微动一下、先伸个手，像正常人说话；又说一直手心朝上、抬起放下很机械）。
+    站着的待机姿势上，几种不同的手、不同的掌心朝向，游戏里每句话随机挑几个、快慢也随机：
+    a = 右手往前伸、掌心朝上；c = 左手往前伸、掌心朝上；b = 两手往前抬、掌心相对；
+    d = 右手低一点往前、掌心朝下、手腕往下压（像在说“这个”）；e = 左手往外摊开、掌心朝上朝外。
+    X 取负 = 往前；twist 正 = 掌心往身体里翻（左手），右手反过来。手在腰到胸口之间，不碰脸和双马尾"""
+    # 手势时手腕从“掌心朝大腿”翻回来（抬手的过程里就是一次自然的翻腕）
+    ops = stand_float_ops(palm_in=0.0)
     if CREATURE:   # 圆身子说话只轻轻点头
-        return ops + [("head", X, 4 if which == "b" else -2)]
-    # 往前伸：上臂往前抬、稍往里收，前臂再往前抬，手在身前胸口下面，掌心朝上一点
-    reach = lambda s, sg: [(f"upperarm.{s}", X, -28), (f"upperarm.{s}", Y, 10 * sg),   # noqa: E731
-                           (f"forearm.{s}", X, -35), (f"hand.{s}", X, -10)]
+        return ops + [("head", X, 4 if which in "bd" else -2)]
+    # 往前伸：上臂往前抬、稍往里收，前臂再往前抬，手在身前胸口下面（伸平时掌心自然朝上）
+    reach = lambda s, sg, tw: [(f"upperarm.{s}", X, -28), (f"upperarm.{s}", Y, 10 * sg),   # noqa: E731
+                               (f"forearm.{s}", X, -35), (f"hand.{s}", X, -10)] + wrist_twist(s, sg, tw)
     if which == "a":
-        ops += reach("R", -1) + [("forearm.L", X, -8), ("head", Z, -4), ("head", X, 3)]
+        ops += reach("R", -1, 15) + [("forearm.L", X, -8), ("head", Z, -4), ("head", X, 3)]
     elif which == "c":
-        ops += reach("L", 1) + [("forearm.R", X, -8), ("head", Z, 4), ("head", X, 3)]
-    else:
-        ops += sides(lambda s, sg: [(f"upperarm.{s}", X, -12), (f"upperarm.{s}", Y, 4 * sg),
-                                    (f"forearm.{s}", X, -22), (f"hand.{s}", X, -8)])
+        ops += reach("L", 1, 15) + [("forearm.R", X, -8), ("head", Z, 4), ("head", X, 3)]
+    elif which == "b":
+        ops += sides(lambda s, sg: [(f"upperarm.{s}", X, -14), (f"upperarm.{s}", Y, 4 * sg),
+                                    (f"forearm.{s}", X, -30)] + wrist_twist(s, sg, 70))
         ops += [("head", X, -3)]
+    elif which == "d":
+        ops += [("upperarm.R", X, -16), ("upperarm.R", Y, -8), ("forearm.R", X, -38),
+                ("hand.R", X, 12)] + wrist_twist("R", -1, -120) + [ ("forearm.L", X, -6), ("head", X, 5), ("head", Z, -3)]
+    else:   # e
+        ops += [("upperarm.L", X, -12), ("upperarm.L", Y, -14), ("forearm.L", X, -38),
+                ("forearm.R", X, -6)] + wrist_twist("L", 1, -35) + [ ("head", Z, 6), ("head", Y, 4)]
     return ops
 
 
@@ -1009,6 +1029,7 @@ ACTIONS = [
     ("flyfast", 24, make_fly(28, 14, 0.01, 20, 12, 50, 80)),   # 12-16 站长：原来 36 度趴太平
     ("talk", 30, a_talk),
     ("talka", 4, make_talk_gesture("a")), ("talkb", 4, make_talk_gesture("b")), ("talkc", 4, make_talk_gesture("c")),
+    ("talkd", 4, make_talk_gesture("d")), ("talke", 4, make_talk_gesture("e")),
     ("stretch", 78, a_stretch), ("look", 90, a_look), ("spin", 48, a_spin), ("hop", 42, a_hop), ("wag", 66, a_wag),
     ("wave", 72, a_wave), ("scratch", 66, a_scratch), ("doze", 120, a_doze),
 ]
@@ -1077,7 +1098,8 @@ def turn_around(obj, rig, back=False):
 POSE_FRAMES = {
     "hover": ("float", 0.0), "flyfast": ("flyfast", 0.0), "talk": ("talk", 0.25),
     # 说话手势（12-18）：游戏里说话时在这三个之间轮流慢慢换
-    "talka": ("talka", 0.0), "talkb": ("talkb", 0.0), "talkc": ("talkc", 0.0),
+    "talka": ("talka", 0.0), "talkb": ("talkb", 0.0), "talkc": ("talkc", 0.0), "talkd": ("talkd", 0.0),
+    "talke": ("talke", 0.0),
     # 12-16 站长：停着就用待机漂浮姿势（游戏里停着都摆 stand）。12-17 站长：站稳了还翘着一只脚像在飞，
     # stand 改成腿自然垂下的 standfloat；hover（跟飞时偶尔慢下来）仍是两腿往后收的漂浮
     "stand": ("standfloat", 0.0),
