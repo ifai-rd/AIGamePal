@@ -595,6 +595,10 @@ def lit_slot_mi(slot, files, texcache):
         if "scmt" not in texcache:
             texcache["scmt"] = lit_import_tex(lit_solid_png("SCMT", (255, 255, 255)), f"T_{name}_SCMT", "mask")
         tp.append(("SCMT_Map", texcache["scmt"]))
+        # 皮肤微法线：主角皮肤材质的 SkinNormal_MICRO 是按主角 UV 平铺的细纹（12-18 实机：脸和手臂上有横向细条纹），换平法线
+        if "flatn" not in texcache:
+            texcache["flatn"] = lit_import_tex(lit_solid_png("FlatN", (128, 128, 255)), f"T_{name}_FlatN", "n")
+        tp.append(("SkinNormal_MICRO", texcache["flatn"]))
     tvals = []
     for pname, t in tp:
         if t is None:
@@ -620,7 +624,8 @@ def lit_slot_mi(slot, files, texcache):
     mi.set_editor_property("vector_parameter_values", [v])
     eal.save_asset(mi.get_path_name(), only_if_is_dirty=False)
     print(f"受光材质实例 {mi_name}：父 {parent_path}，图层 0：" + " ".join(p for p, t in tp if t) +
-          f"，湿润关，Albedo Controls={ac}")
+          "，数值：" + " ".join(f"{p}={x}" for p, x in list(LIT_DRY) + (list(LIT_SKIN_SCALARS) if low == "skin" else [])) +
+          f"，Albedo Controls={ac}")
     return mi
 
 

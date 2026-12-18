@@ -31,3 +31,40 @@ def test_import_slot_materials():
     assert {k for k, v in dry} == {"Wetness Min", "Wetness Max", "RainDrops | StaticDrops Intensity",
                                    "RainDrops | DrippingDrop Intensity"} and all(v == 0 for _, v in dry)
     assert 'setp(tx, "virtual_texture_streaming", True)' in IMP
+
+
+def test_skin_micro_normal_flat():
+    assert '("SkinNormal_MICRO", texcache["flatn"])' in IMP
+
+
+def _lua():
+    from lupa import lua54
+    L = lua54.LuaRuntime(unpack_returned_tuples=True)
+    scripts = ROOT / "game-mod/ue4ss/Mods/SpiritPal/Scripts"
+    L.execute(f'package.path = [[{scripts.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end')
+    return L
+
+
+def test_mat_params_per_slot():
+    """PetMatVectors 的 @槽名：只改那个槽，全局和图层 0 各写一份"""
+    L = _lua()
+    calls = L.execute(r'''
+U = require("util"); U.log = function() end
+CALLS = {}
+local function obj(t) t.IsValid = function() return true end; return t end
+local function mat(n) return obj({ GetName = function() return n end }) end
+local mats = { [0] = mat("MI_Velissea_Hair"), [1] = mat("MI_Velissea_Skin") }
+local function mid(i) return obj({
+  SetVectorParameterValue = function(_, k, c) CALLS[#CALLS + 1] = i .. ":vec:" .. k .. ":" .. c.R end,
+  SetVectorParameterValueByInfo = function(_, info, c) CALLS[#CALLS + 1] = i .. ":veclayer:" .. info.Name .. ":" .. info.Index end,
+  SetScalarParameterValue = function(_, k, x) CALLS[#CALLS + 1] = i .. ":scal:" .. k .. ":" .. x end,
+  SetScalarParameterValueByInfo = function() end,
+  K2_GetScalarParameterValue = function() return 1 end }) end
+local comp = obj({ GetNumMaterials = function() return 2 end, GetMaterial = function(_, i) return mats[i] end,
+  CreateDynamicMaterialInstance = function(_, i) return mid(i) end })
+require("uepet").applyMatParams(comp, "Roughness_Min=0.9", "Albedo_Controls@Skin=1.15,0.9,1,0;Albedo_Controls@Metal=1,1,1,0")
+return table.concat(CALLS, ",")
+''')
+    assert "1:vec:Albedo Controls:1.15" in calls and "1:veclayer:Albedo Controls:0" in calls
+    assert "0:scal:Roughness Min:0.9" in calls
+    assert "Metal" not in calls, "没有的槽跳过"

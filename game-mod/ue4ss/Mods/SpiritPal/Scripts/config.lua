@@ -241,7 +241,7 @@ return {
     FollowDebug = 0,            -- 排查跟随位置：1 = 每 0.2 秒把角色、目标点、她的相对位置写进日志（多一次引擎调用，平时别开）
     -- 生成宠物时改材质标量参数（下划线当空格，分号隔开；写空值关掉）；PetMatFade = 数 等于 "Fade=数"
     -- 12-16 第二十六轮：粗糙度下限 0.85 时竹林里身上的绿色反光少一点、看着更实（1 会让头发发闷）
-    PetMatScalars = "Roughness_Min=0.85",
+    PetMatScalars = "",         -- 运行时改材质数值参数，比如 "Roughness_Min=0.85"；@槽名 只改那个槽（"Roughness_Min@Cloth=1"）。12-18 起默认空：分材质槽的包已经在打包时设好
     -- PetMaterial = "unlit" 时（试验）：借游戏里不受光的特效母材质，颜色不被光照压淡
     PetUnlitParent = "/PBZVFXPack/VFX/A_Materials/Template/Original/M_FX_ClipMaster_001.M_FX_ClipMaster_001",
     PetUnlitTexParam = "MainTex",   -- 母材质里贴图参数的名字

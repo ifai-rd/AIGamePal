@@ -1,1 +1,2 @@
 - 打包：支持按部位分材质槽（Skin/Hair/Cloth/Metal），各接游戏母材质，带法线和 ARM 贴图（受光材质版）
+- 设置：PetMatScalars / PetMatVectors 可以写 @槽名 只改分材质槽包的某个槽；PetMatScalars 默认不再设粗糙度下限
