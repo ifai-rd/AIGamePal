@@ -876,15 +876,17 @@ class SettingsWindow(QWidget):
         from .chat_reset import clear_files
         box = QMessageBox(self)
         box.setWindowTitle("清空聊天记录")
-        box.setText("确定清空吗？她会忘掉聊过的话、你让她记住的事、上次玩到哪，清了找不回来。\n"
-                    "游戏记录（死亡次数、Boss 档案、称号）和攻略偏好不会清。")
+        # 每行都短一点、自己断好行：12-18 实机 Windows 上一整行太长，右边被截掉了
+        box.setText("确定清空吗？清了找不回来。\n\n"
+                    "会忘掉：聊过的话、让她记住的事、上次玩到哪\n"
+                    "不会清：死亡次数、Boss 档案、称号、攻略偏好")
         yes = box.addButton("清空", QMessageBox.YesRole)
         no = box.addButton("取消", QMessageBox.NoRole)
         box.setDefaultButton(no)
         # 跟设置页一样的深色（12-18 站长：系统白底弹窗配浅色字看不清）
         box.setStyleSheet(
             f"QMessageBox {{ background: {PANEL}; }}"
-            f"QLabel {{ color: {BONE}; background: transparent; font-size: 10.5pt; min-width: 420px; padding: 6px 4px; }}"
+            f"QLabel {{ color: {BONE}; background: transparent; font-size: 10.5pt; padding: 6px 12px 6px 4px; }}"
             f"QPushButton {{ color: {BONE}; background: transparent; border: 1px solid {LINE}; padding: 7px 22px; min-width: 64px; }}"
             f"QPushButton:hover {{ border-color: {MUTED}; }}"
             f"QPushButton:default {{ border-color: {GOLD}; }}")
