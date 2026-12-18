@@ -1,0 +1,83 @@
+"""说话手势（12-18 站长：说话时两只手一直支棱着，胳膊不打弯，像个呆子；要像正常人说话先伸个手）。
+检查：停着说话时在几个手势间轮流换、先伸手；飞着说话不比划；不说话回到待机；换手势时不动的骨头不设（省引擎调用）。"""
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from test_uepet_poses import new_lua  # noqa: E402
+
+
+def _with_gestures(L):
+    L.execute(r'''
+    PET = P.build(BODY, CFG)
+    local poses = PET.poses.lib.poses
+    local function copy(t) local o = {} for k, v in pairs(t) do o[k] = { v[1], v[2], v[3], v[4] } end return o end
+    -- 用 stand 拼出三个手势：只有手臂不一样
+    for i, g in ipairs({ "talka", "talkb", "talkc" }) do
+      local p = copy(poses.stand)
+      p["forearm.L"] = { 0, 0.1 * i, 0, math.sqrt(1 - 0.01 * i * i) }
+      p["forearm.R"] = { 0, -0.1 * i, 0, math.sqrt(1 - 0.01 * i * i) }
+      poses[g] = p
+    end
+    ''')
+
+
+def test_gestures_cycle_while_talking():
+    L = new_lua()
+    _with_gestures(L)
+    seq = []
+    L.execute("G = {}")
+    for i in range(int(60 * 7)):
+        g = L.eval(f"P.gestureStep(PET.poses, {{ talkGesture = true, talking = true, dt = 1 / 60, gestureEvery = 1.6 }})")
+        if not seq or seq[-1] != g:
+            seq.append(g)
+    assert seq[:5] == ["talka", "talkb", "talkc", "talkb", "talka"], seq
+    assert L.eval("P.gestureStep(PET.poses, { talkGesture = true, talking = false, dt = 1 / 60 })") is None
+    assert L.eval("P.gestureStep(PET.poses, { talkGesture = true, talking = true, dt = 1 / 60 })") == "talka", "下次开口先伸手"
+    assert L.eval("P.gestureStep(PET.poses, { talkGesture = false, talking = true, dt = 1 / 60 })") is None
+
+
+def test_pick_gesture_only_when_stopped():
+    L = new_lua()
+    _with_gestures(L)
+    pick = lambda st, talking, g: L.globals().P.posePick(L.eval("PET.poses"), L.eval(st), talking, None, None, L.eval(f'{{ gesture = "{g}" }}'))  # noqa: E731
+    assert pick("{ speed = 0 }", True, "talkb") == "talkb"
+    assert pick("{ speed = 0 }", False, "talkb") == "stand", "不说话就待机"
+    L.execute("PET.poses.flying = false")
+    assert pick("{ speed = 600 }", True, "talka") == "flyfast", "飞着说话不比划"
+
+
+def test_gesture_switch_sets_only_moving_bones():
+    L = new_lua()
+    _with_gestures(L)
+    L.execute(r'''
+    NAMES = {}
+    COMP.SetBoneRotationByName = function(self, n, r, sp) SETS[#SETS + 1] = n; NAMES[n] = (NAMES[n] or 0) + 1 end
+    function RUNG(n, talking, f0)
+      for i = 1, n do
+        P.pose(PET, { part = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end, frame = f0 + i, dt = 1 / 60,
+          st = { speed = 0 }, talking = talking, blend = 0.45, hold = 0, talkGesture = true, gestureEvery = 1.6, flowPerFrame = 2 })
+      end
+    end
+    RUNG(120, false, 0)          -- 先站稳
+    RUNG(60, true, 120)          -- 开口：stand → talka
+    NAMES = {}
+    RUNG(120, true, 180)         -- talka → talkb
+    ''')
+    assert L.eval("PET.poses.to") == "talkb"
+    names = dict(L.eval("NAMES").items())
+    assert names.get("forearm.L", 0) > 0 and names.get("forearm.R", 0) > 0, names
+    roles = set(dict(L.eval("PET.bones or {}").items()))
+    unmoved = [n for n in names if n not in roles and not n.startswith(("forearm", "twintail", "skirt"))]
+    assert not unmoved, ("换手势时不动的骨头也设了", unmoved)
+
+
+def test_rig_and_pose_table_have_gestures_and_fingers():
+    root = pathlib.Path(__file__).resolve().parents[1]
+    rig = (root / "tools/ue_pet/rig_humanoid.py").read_text(encoding="utf-8")
+    assert '"talka": ("talka", 0.0)' in rig and '"fingers": "hand"' in rig
+    assert '"finger": ["hand.{s}", "fingers.{s}"]' in rig, "手指权重分到指骨上"
+    pose = (root / "game-mod/ue4ss/Mods/SpiritPal/Scripts/pose_velissea.lua").read_text(encoding="utf-8")
+    for g in ("talka", "talkb", "talkc"):
+        assert f"        {g} = {{" in pose, g
+    assert '"fingers.L"' not in pose, "手指在每个姿势里都一样收拢，不进姿势表（不多调引擎）"

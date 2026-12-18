@@ -956,8 +956,21 @@ function M.posePick(P, st, talking, act, force, opts)
     -- 12-16 站长：停下后她一直用像在飞的姿势（两手张开）停在旁边。停着就用一个待机漂浮姿势：
     -- 身子直、腿自然垂下、手放松垂在身侧（姿势表里的 stand），手、头发、裙摆的轻摆另外叠
     if s == "hover" and poses.stand then s = "stand" end
+    -- 12-18 站长：说话时两只手一直支棱着，像个呆子。停着说话时在几个小手势之间轮流慢慢换（opts.gesture 由 poseStep 按时间给）；
+    -- 飞着说话不比划
+    if opts.gesture and talking and s == "stand" and poses[opts.gesture] then return opts.gesture end
     if poses[s] then return s end
     return nil
+end
+
+-- 两个四元数几乎一样（差不到约 0.5 度）
+function M.qnear(a, b)
+    if not a or not b then return false end
+    -- 姿势表里的数只留 4 位小数、没归一化，要除掉长度再比
+    local la = a.X * a.X + a.Y * a.Y + a.Z * a.Z + a.W * a.W
+    local lb = b.X * b.X + b.Y * b.Y + b.Z * b.Z + b.W * b.W
+    local d = a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.W * b.W
+    return d * d > 0.99998 * la * lb
 end
 
 function M.slerp(a, b, k)
@@ -1129,12 +1142,27 @@ function M.isLegBone(b)
 end
 
 -- 每帧调用：选姿势、切换中就把表里的骨头设一遍。返回这一帧已经设过的骨头 { 名字 = true }
+M.GESTURES = { "talka", "talkb", "talkc", "talkb" }   -- 先伸右手，再两手，再伸左手，再两手
+
+-- 说话手势轮到哪一个（说话中每 gestureEvery 秒换下一个；不说话就回到第一个，下次开口先伸手）
+function M.gestureStep(P, m)
+    if not m.talkGesture or not m.talking then
+        P.gI, P.gT = 1, 0
+        return nil
+    end
+    P.gI, P.gT = P.gI or 1, (P.gT or 0) + (m.dt or 1 / 60)
+    if P.gT >= (m.gestureEvery or 1.6) then P.gI, P.gT = P.gI % #M.GESTURES + 1, 0 end
+    return M.GESTURES[P.gI]
+end
+
+local function isTalk(x) return type(x) == "string" and x:sub(1, 4) == "talk" end
+
 function M.poseStep(pet, P, m)
     local done = {}
     if not P then return done end
     local want = M.posePick(P, m.st, m.talking, m.act, m.force,
         { talkPose = m.talkPose, actPoses = m.actPoses, flyEnter = m.flyEnter, flyExit = m.flyExit,
-          landStill = m.landStill, landLag = m.landLag }) or false
+          landStill = m.landStill, landLag = m.landLag, gesture = M.gestureStep(P, m) }) or false
     if want ~= P.to then
         -- 12-16 实机：飘着时自己的速度一会儿过 60 一会儿不过，悬停和飞行姿势来回切，双马尾一甩一甩、腿一会儿弯一会儿直。
         -- 按状态选出来的姿势要稳定 PoseHold 秒才换；小动作、说话、排查开关马上换
@@ -1145,7 +1173,8 @@ function M.poseStep(pet, P, m)
         local now = (m.force and m.force ~= "") or (m.act and want == m.act)
         local hold = m.hold or 0.6
         -- 落地（从飞行回漂浮）多稳一会儿：刚停又走，不用腿收了又踢
-        if want == "talk" then hold = math.min(hold, 0.25) elseif P.to == "talk" then hold = math.max(hold, m.talkHold or 1.5) end
+        -- 说话手势之间换也只稳一小会儿；说完了要稳 1.5 秒才放下手
+        if isTalk(want) then hold = math.min(hold, 0.25) elseif isTalk(P.to) then hold = math.max(hold, m.talkHold or 1.5) end
         -- 第四十八轮实机：停下后要等速度降到门槛以下、再稳 0.6 秒才开始收腿，身子早就转正了，看着腿慢半拍。落停只稳一小会儿
         if (P.to == false or P.to == "flyfast") and want and want ~= "flyfast" then hold = math.min(hold, m.landHold or 0.2) end
         if now or P.pendT >= hold then
@@ -1187,6 +1216,7 @@ function M.poseStep(pet, P, m)
         -- 12-17 站长：落停时膝盖像反折。大腿在游戏里叫 leg_l / leg_r，原来只认 thigh，大腿被当成身子晚动，
         -- 小腿先伸直、大腿还往后抬着，膝盖就反着弯了。大腿、小腿、脚必须同一个进度
         local q = M.slerp(P.from[b], tq, M.isLegBone(b) and kLeg or kBody)
+        local same = M.qnear(P.from[b], tq)
         P.cur[b] = q
         local fl0 = P.flowOf and P.flowOf[b]
         if fl0 and (m.flowPerFrame or 2) > 0 then
@@ -1194,6 +1224,8 @@ function M.poseStep(pet, P, m)
             -- 12-16 站长说双马尾疯狂抖：原来这里设不带飘荡的角度、下一帧飘荡又设带飘荡的，来回跳）
             goto continue
         end
+        -- 这次切换里不动的骨头（比如换说话手势时的腿、头发）不设，省引擎调用；有整体摇摆的骨头照设
+        if same and not (pet.bones and pet.bones[b]) then goto continue end
         local base = M.qmul(q, P.rest[b])
         if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(M.poseSway(P, b, m.part(b))), base) end
         U.ok(pet.comp, "SetBoneRotationByName", P.fname[b] or FName(b), M.quatToRot(base), 1)
