@@ -149,7 +149,8 @@ class Toggle(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedSize(46, 24)
         self._pos = 1.0 if checked else 0.0
-        self._anim = QPropertyAnimation(self, b"pos", self)
+        # 动画属性不能叫 pos：和 QWidget 自带的 pos（位置）撞名，PySide6 6.12 上一拨开关，整个开关会跳到这一行的左上角
+        self._anim = QPropertyAnimation(self, b"knob", self)
         self._anim.setDuration(160)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self.toggled.connect(self._go)
@@ -166,7 +167,7 @@ class Toggle(QAbstractButton):
         self._pos = v
         self.update()
 
-    pos = Property(float, get_pos, set_pos)
+    knob = Property(float, get_pos, set_pos)
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -1694,10 +1695,16 @@ class SettingsWindow(QWidget):
     def _page_mind(self):
         pg = Page("灵智", "Mind", "她用哪个大模型思考（本机或远程接口），以及有多爱说话。")
         c = Card("大模型", "model")
-        self.seg_where = Segmented([("local", "本机（Ollama）"), ("remote", "远程 AI 接口")], "local")
+        self.seg_where = Segmented([("local", "本机（Ollama）"), ("npu", "英特尔 NPU"), ("remote", "远程 AI 接口")], "local")
         self.seg_where.changed.connect(lambda _: (self._dirty(), self._mind_vis()))
         c.lay.addWidget(row("用哪里的模型", self.seg_where,
-                            "本机：不联网、不花钱，但要占显卡。远程：不占显卡、电脑配置低也能用，要联网，按用量付费（陪聊一晚通常几分钱）。"))
+                            "本机：不联网、不花钱，但要占显卡。英特尔 NPU：本机跑、一点显存都不占（腾出约 4GB），开口慢一两秒，要先准备模型。"
+                            "远程：不占显卡、电脑配置低也能用，要联网，按用量付费（陪聊一晚通常几分钱）。"))
+        self.lbl_npu_llm = QLabel("Qwen3 4B，跑在 Core Ultra 处理器的 NPU 上。第一次启动要编译一两分钟，之后几秒就好；看不了截图。")
+        self.lbl_npu_llm.setWordWrap(True)
+        self.lbl_npu_llm.setProperty("role", "hint")
+        self.row_npu_llm = row("NPU 模型", self.lbl_npu_llm)
+        c.lay.addWidget(self.row_npu_llm)
 
         mr = QHBoxLayout()
         self.cb_model = NoWheelCombo()
@@ -1759,6 +1766,7 @@ class SettingsWindow(QWidget):
         self.t_nogpu.toggled.connect(lambda on: (self._dirty_if_user(), self._mind_vis()))
         c.lay.addWidget(row("省显卡模式", self.t_nogpu, "打开后完全不用大模型（本机和远程都不用）：死了、喝药、遇到 Boss 时念写好的台词，零延迟、不占显卡；代价是不能聊天、不会查攻略"))
         pg.add(c)
+        pg.add(self._card_npu())
 
         c2 = Card("性子", "temper")
         self.t_banter = Toggle(True)
@@ -1819,6 +1827,84 @@ class SettingsWindow(QWidget):
         pg.finish()
         return pg
 
+    # ---------------------------------------------------------- 英特尔 NPU 加速
+    def _card_npu(self):
+        c = Card("NPU 加速", "npu")
+        self.lbl_npu = QLabel("正在检测 NPU…")
+        self.lbl_npu.setWordWrap(True)
+        self.lbl_npu.setProperty("role", "hint")
+        c.lay.addWidget(row("这台电脑", self.lbl_npu))
+        self.t_npu_tts = Toggle(False)
+        self.t_npu_tts.toggled.connect(lambda _: self._dirty_if_user())
+        c.lay.addWidget(row("语音合成用 NPU", self.t_npu_tts, "Kokoro 声音改在 NPU 上念，她说话时不抢游戏的 CPU。只对 Kokoro 引擎有效（克隆声音不行）"))
+        self.t_npu_stt = Toggle(False)
+        self.t_npu_stt.toggled.connect(lambda _: self._dirty_if_user())
+        c.lay.addWidget(row("语音识别用 NPU", self.t_npu_stt, "听你说话的 SenseVoice 改在 NPU 上跑，照样听得出情绪。保存后陪伴程序会自动重启"))
+        self.t_npu_guides = Toggle(False)
+        self.t_npu_guides.toggled.connect(lambda _: self._dirty_if_user())
+        c.lay.addWidget(row("攻略语义搜索", self.t_npu_guides, "按“意思”找攻略：换个说法问也能找到对的那段。有 NPU 跑 NPU，没有跑 CPU。保存后陪伴程序会自动重启"))
+        br = QHBoxLayout()
+        self.btn_npu_prep = QPushButton("准备模型")
+        self.btn_npu_prep.clicked.connect(self._npu_prepare)
+        br.addWidget(self.btn_npu_prep)
+        br.addStretch(1)
+        bw = QWidget()
+        bw.setLayout(br)
+        c.lay.addWidget(row("模型", bw, "下载或转换上面打开的几项（大模型选了“英特尔 NPU”也一起）要用的模型，几分钟到半小时。"
+                                          "还没装 NPU 组件的话，先双击 companion\\npu.bat。用不了时这些开关自动不起作用，照常用原来的方式"))
+        return c
+
+    def _npu_refresh(self):
+        def work():
+            try:
+                from .npu import summary
+
+                msg = summary(self.store.get("npu", {}) or {})
+            except Exception as e:  # noqa: BLE001
+                msg = f"检测失败：{e}"
+            try:
+                QTimer.singleShot(0, self, lambda: self.lbl_npu.setText(msg))
+            except RuntimeError:
+                pass   # 设置页已经关了
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _npu_prepare(self):
+        """在后台跑 python -m spiritpal --npu-setup，把进度一行行显示在状态栏。"""
+        which = [k for k, t in (("tts", self.t_npu_tts), ("stt", self.t_npu_stt), ("guides", self.t_npu_guides)) if t.isChecked()]
+        if self.seg_where.value() == "npu":
+            which.append("llm")
+        arg = ",".join(which) or "all"
+        self.btn_npu_prep.setEnabled(False)
+        self.btn_npu_prep.setText("准备中…")
+
+        def work():
+            import subprocess
+
+            ok = False
+            try:
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                proc = subprocess.Popen([sys.executable, "-m", "spiritpal", "--npu-setup", arg], cwd=str(self.store.app_dir),
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                        errors="replace", creationflags=flags)
+                for line in proc.stdout:
+                    line = line.strip()
+                    if line:
+                        QTimer.singleShot(0, self, lambda t=line: self._set_status(t[:120], warn=t.startswith("[✗]")))
+                ok = proc.wait() == 0
+            except Exception as e:  # noqa: BLE001
+                QTimer.singleShot(0, self, lambda: self._set_status(f"准备模型失败：{e}", warn=True))
+
+            def done():
+                self.btn_npu_prep.setEnabled(True)
+                self.btn_npu_prep.setText("准备模型")
+                if ok:
+                    self._set_status("NPU 模型准备好了 ✓  打开要用的开关，点“保存”")
+                self._npu_refresh()
+            QTimer.singleShot(0, self, done)
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _load_models(self, loud=False):
         base = self.store.get("llm.base_url", "http://127.0.0.1:11434").rstrip("/")
         cur = self.cb_model.currentText() or self.store.get("llm.model", "")
@@ -1850,10 +1936,12 @@ class SettingsWindow(QWidget):
 
     def _mind_vis(self):
         remote = self.seg_where.value() == "remote"
+        on_npu = self.seg_where.value() == "npu"
         off = hasattr(self, "t_nogpu") and self.t_nogpu.isChecked()   # 省显卡模式：模型设置都用不上
         for w in (self.seg_where, self.row_local, self.row_svc, self.row_url, self.row_key, self.row_rmodel):
             w.setEnabled(not off)
-        self.row_local.setVisible(not remote)
+        self.row_local.setVisible(not remote and not on_npu)
+        self.row_npu_llm.setVisible(on_npu)
         for w in (self.row_svc, self.row_url, self.row_key, self.row_rmodel):
             w.setVisible(remote)
         if remote:
@@ -2128,9 +2216,9 @@ class SettingsWindow(QWidget):
         self.cb_model.addItem(st.get("llm.model", "qwen3.5:4b"))
         self.cb_model.setCurrentText(st.get("llm.model", "qwen3.5:4b"))
         prov = str(st.get("llm.provider", "ollama") or "ollama")
-        if not is_remote(prov):
+        if not is_remote(prov) and prov != "npu":
             self._local_provider = prov   # 切回本机时还原（ollama 或本机 openai 兼容服务）
-        self.seg_where.set_value("remote" if is_remote(prov) else "local")
+        self.seg_where.set_value("remote" if is_remote(prov) else ("npu" if prov == "npu" else "local"))
         svc = prov if prov in REMOTE_PRESETS else "deepseek"
         self.cb_svc.setCurrentIndex(max(0, self.cb_svc.findData(svc)))
         p = REMOTE_PRESETS[svc]
@@ -2154,6 +2242,10 @@ class SettingsWindow(QWidget):
         self.t_nogpu.setChecked(not bool(st.get("llm.enabled", True)))
         self.t_director.setChecked(bool(st.get("banter.director", False)))
         self.t_web.setChecked(bool(st.get("guides.web_search", True)))
+        self.t_npu_tts.setChecked(st.get("tts.kokoro.device", "cpu") == "npu")
+        self.t_npu_stt.setChecked(st.get("stt.device", "cpu") == "npu")
+        self.t_npu_guides.setChecked(bool(st.get("guides.semantic", False)))
+        self._npu_refresh()
         ov = "off" if not st.get("overlay.enabled", True) else (st.get("overlay.style", "round") or "round")
         self.cb_overlay.setCurrentIndex(max(0, self.cb_overlay.findData(ov)))
 
@@ -2202,6 +2294,8 @@ class SettingsWindow(QWidget):
         st.set("llm.model", self.cb_model.currentText().strip())
         if self.seg_where.value() == "remote":
             st.set("llm.provider", self._svc_key())
+        elif self.seg_where.value() == "npu":
+            st.set("llm.provider", "npu")
         else:
             st.set("llm.provider", getattr(self, "_local_provider", "ollama"))
         st.set("llm.remote_base_url", self.f_url.text().strip())
@@ -2224,6 +2318,13 @@ class SettingsWindow(QWidget):
             # 导演模式只管 6 小时：录完视频忘了关，第二天她就会一直话痨（12-12 实测：6 分钟说了 33 句）
             st.set("banter.director_until", int(time.time() + 6 * 3600))
         st.set("guides.web_search", self.t_web.isChecked())
+        # NPU 开关：关掉时只把 npu 改回 cpu，原来手动设的 cuda 之类不动
+        for path, t in (("tts.kokoro.device", self.t_npu_tts), ("stt.device", self.t_npu_stt)):
+            if t.isChecked():
+                st.set(path, "npu")
+            elif st.get(path, "cpu") == "npu":
+                st.set(path, "cpu")
+        st.set("guides.semantic", self.t_npu_guides.isChecked())
         ov = self.cb_overlay.currentData()
         st.set("overlay.enabled", ov != "off")
         if ov != "off":
@@ -2290,6 +2391,7 @@ class SettingsWindow(QWidget):
     def _save(self):
         hk_before = copy.deepcopy(self.store.get("hotkeys", {}) or {})
         stt_before = copy.deepcopy(self.store.get("stt", {}) or {})
+        sem_before = bool(self.store.get("guides.semantic", False))
         try:
             self._collect_persona()
             self._collect_app()
@@ -2302,7 +2404,8 @@ class SettingsWindow(QWidget):
         self.restart_needed = False
         self._pix_cache = {}
         self._rebuild_persona_chips()
-        need_restart = (self.store.get("hotkeys", {}) or {}) != hk_before or (self.store.get("stt", {}) or {}) != stt_before
+        need_restart = ((self.store.get("hotkeys", {}) or {}) != hk_before or (self.store.get("stt", {}) or {}) != stt_before
+                        or bool(self.store.get("guides.semantic", False)) != sem_before)
         if need_restart and self.on_restart:
             self._set_status("已保存，按键改了，正在重启陪伴程序…")
             QTimer.singleShot(300, self.on_restart)

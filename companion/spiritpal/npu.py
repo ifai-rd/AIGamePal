@@ -1,0 +1,274 @@
+"""英特尔 NPU 加速：把一部分 AI 活交给 Core Ultra 处理器里的 NPU（任务管理器里叫“NPU”或“Intel AI Boost”）。
+
+NPU 不占显卡、也不占 CPU 核心，正好用来给游戏让路：
+- 语音合成 Kokoro、语音识别 SenseVoice 放 NPU，她说话、听你说话时不再抢游戏的 CPU；
+- 大模型放 NPU（省显存模式），腾出约 4GB 显存，代价是开口慢一两秒；
+- 攻略语义搜索：换个说法问也能找到对的攻略。
+
+全部是可选项：没装 OpenVINO、没有 NPU、模型没准备好、编译失败，都自动退回原来的方式，只在日志里说一声。
+模型准备（下载/转换）：双击 npu.bat，或 python -m spiritpal --npu-setup。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from .config import APP_DIR
+
+log = logging.getLogger("spiritpal.npu")
+
+# OpenVINO 默认会往英特尔发使用统计，玩家没同意过，关掉（转换模型的子进程也继承这个设置）
+os.environ.setdefault("OPENVINO_TELEMETRY_OPTOUT", "1")
+
+MODELS_DIR = APP_DIR / "models" / "npu"
+CACHE_DIR = APP_DIR / "models" / "npu" / "cache"   # NPU 第一次要把模型编译一遍（几十秒），编译结果存这里，下次秒开
+
+# 每样东西的模型放哪、从哪来
+KOKORO_DIR = "kokoro-zh"
+SENSEVOICE_DIR = "sensevoice"
+EMBED_DIR = "qwen3-embedding"
+EMBED_REPO = "OpenVINO/Qwen3-Embedding-0.6B-int8-ov"
+LLM_DIR = "qwen3-4b"
+# NPU 要“按通道”量化的 int4（cw）。官方转好的下不到，就从原版自己转
+LLM_REPOS = ["OpenVINO/Qwen3-4B-int4-cw-ov"]
+LLM_SOURCE = "Qwen/Qwen3-4B"
+
+_devices: list[str] | None = None
+
+
+def models_dir(cfg: dict | None = None) -> Path:
+    return MODELS_DIR
+
+
+def model_path(name: str, cfg: dict | None = None) -> Path:
+    return models_dir(cfg) / name
+
+
+def devices() -> list[str]:
+    """OpenVINO 能用的设备（CPU / GPU / NPU）。没装 OpenVINO 返回空列表。只查一次。"""
+    global _devices
+    if _devices is None:
+        try:
+            import openvino as ov
+
+            _devices = list(ov.Core().available_devices)
+        except Exception as e:  # noqa: BLE001
+            log.debug("OpenVINO 不可用：%s", e)
+            _devices = []
+    return _devices
+
+
+def has_npu() -> bool:
+    return any(d.startswith("NPU") for d in devices())
+
+
+def npu_name() -> str:
+    """给人看的 NPU 名字，比如“Intel(R) AI Boost”。没有返回空字符串。"""
+    if not has_npu():
+        return ""
+    try:
+        import openvino as ov
+
+        return str(ov.Core().get_property("NPU", "FULL_DEVICE_NAME"))
+    except Exception:  # noqa: BLE001
+        return "NPU"
+
+
+def wanted(cfg: dict | None, key: str) -> bool:
+    """[npu] 里这一项开没开（开了也不代表能用，还要看有没有 NPU、模型在不在）。"""
+    return bool((cfg or {}).get(key, False))
+
+
+def compile_props(extra: dict | None = None) -> dict:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    props = {"CACHE_DIR": str(CACHE_DIR)}
+    props.update(extra or {})
+    return props
+
+
+def ready(name: str, cfg: dict | None = None) -> bool:
+    """模型准备好了没（转换/下载完成会写一个 .ok 标记，半截的不算）。"""
+    return (model_path(name, cfg) / ".ok").exists()
+
+
+def status(cfg: dict | None = None) -> dict:
+    """给设置页、--check 看的现状。"""
+    return {
+        "openvino": bool(devices()),
+        "npu": has_npu(),
+        "name": npu_name(),
+        "tts": ready(KOKORO_DIR, cfg),
+        "stt": ready(SENSEVOICE_DIR, cfg),
+        "guides": ready(EMBED_DIR, cfg),
+        "llm": ready(LLM_DIR, cfg),
+    }
+
+
+def summary(cfg: dict | None = None) -> str:
+    """一句话说清楚现在能不能用 NPU。"""
+    s = status(cfg)
+    if not s["openvino"]:
+        return "还没装 NPU 组件：双击 companion\\npu.bat 安装（只有英特尔 Core Ultra 处理器有 NPU）"
+    if not s["npu"]:
+        return "这台电脑没检测到 NPU（要英特尔 Core Ultra 处理器，并装好 NPU 驱动），这些开关先不起作用"
+    done = [n for k, n in (("tts", "语音合成"), ("stt", "语音识别"), ("llm", "大模型"), ("guides", "攻略搜索")) if s[k]]
+    todo = [n for k, n in (("tts", "语音合成"), ("stt", "语音识别"), ("llm", "大模型"), ("guides", "攻略搜索")) if not s[k]]
+    msg = f"检测到 {s['name'] or 'NPU'}。"
+    msg += f"已准备好：{'、'.join(done)}。" if done else ""
+    msg += f"还没准备：{'、'.join(todo)}（点“准备模型”）" if todo else ""
+    return msg
+
+
+# ---------------------------------------------------------------- 模型准备（下载 / 转换）
+def _mark_ok(out: Path, info: dict):
+    (out / ".ok").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+
+
+def _optimum_export(args: list[str]) -> None:
+    """调用 optimum-cli 转换模型。在子进程里跑：转换很吃内存，跑完就还回去。"""
+    cmd = [sys.executable, "-m", "optimum.commands.optimum_cli", "export", "openvino", *args]
+    log.info("转换模型：%s", " ".join(cmd[3:]))
+    r = subprocess.run(cmd, cwd=str(APP_DIR), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        tail = "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-12:])
+        raise RuntimeError(f"模型转换失败：\n{tail}")
+
+
+def _torch_can_export() -> str | None:
+    """转换要用 PyTorch 的 jit.trace，torch 2.16 起删掉了。返回问题说明，没问题返回 None。"""
+    try:
+        import torch
+    except ImportError:
+        return "没装 PyTorch（先运行 setup.bat）"
+    if not hasattr(torch.jit, "trace"):
+        return f"PyTorch {torch.__version__} 不能转换模型，npu.bat 会装 2.15 版；或手动运行：pip install \"torch<2.16\""
+    return None
+
+
+def find_sensevoice_source() -> Path | None:
+    """本机 ModelScope 缓存里的 SenseVoiceSmall（第一次用语音识别时 FunASR 下载的那份）。"""
+    roots = []
+    if os.environ.get("MODELSCOPE_CACHE"):
+        roots.append(Path(os.environ["MODELSCOPE_CACHE"]))
+    roots.append(Path.home() / ".cache" / "modelscope" / "hub")
+    for r in roots:
+        for d in (r / "models" / "iic" / "SenseVoiceSmall", r / "iic" / "SenseVoiceSmall"):
+            if (d / "config.yaml").exists() and (d / "model.pt").exists():
+                return d
+    return None
+
+
+def prepare_kokoro(cfg: dict | None = None, repo: str | None = None) -> Path:
+    """把本机已有的 Kokoro 中文模型（v1.1-zh）转成 OpenVINO 格式。官方只转了英文版，中文版要自己转。"""
+    from .tts import KOKORO_REPO, kokoro_local_dir
+
+    src = kokoro_local_dir(repo or KOKORO_REPO)
+    if not src:
+        raise RuntimeError("本机还没有 Kokoro 中文模型：先正常启动一次陪伴程序（会自动下载），再来准备 NPU 模型")
+    err = _torch_can_export()
+    if err:
+        raise RuntimeError(err)
+    out = model_path(KOKORO_DIR, cfg)
+    shutil.rmtree(out, ignore_errors=True)
+    _optimum_export(["--model", str(src), "--task", "text-to-audio", "--weight-format", "int8", str(out)])
+    if not (out / "openvino_model.xml").exists():
+        raise RuntimeError("转换完了却没找到 openvino_model.xml")
+    _mark_ok(out, {"source": str(src)})
+    return out
+
+
+def prepare_sensevoice(cfg: dict | None = None) -> Path:
+    src = find_sensevoice_source()
+    if not src:
+        raise RuntimeError("本机还没有 SenseVoice 模型：先正常启动一次陪伴程序（会自动下载），再来准备 NPU 模型")
+    err = _torch_can_export()
+    if err:
+        raise RuntimeError(err)
+    out = model_path(SENSEVOICE_DIR, cfg)
+    shutil.rmtree(out, ignore_errors=True)
+    _optimum_export(["--model", str(src), "--trust-remote-code", str(out)])
+    if not list(out.glob("*.xml")):
+        raise RuntimeError("转换完了却没找到模型文件")
+    _mark_ok(out, {"source": str(src)})
+    return out
+
+
+def _download(repo: str, out: Path) -> None:
+    from .config import ensure_hf_mirror
+
+    ensure_hf_mirror()
+    from huggingface_hub import snapshot_download
+
+    snapshot_download(repo_id=repo, local_dir=str(out))
+
+
+def prepare_embed(cfg: dict | None = None) -> Path:
+    out = model_path(EMBED_DIR, cfg)
+    repo = (cfg or {}).get("embed_model", "") or EMBED_REPO
+    shutil.rmtree(out, ignore_errors=True)
+    _download(repo, out)
+    _mark_ok(out, {"source": repo})
+    return out
+
+
+def prepare_llm(cfg: dict | None = None) -> Path:
+    """NPU 上的大模型：先下官方转好的；下不到就从原版自己转（要 16GB 以上内存、二三十分钟）。"""
+    out = model_path(LLM_DIR, cfg)
+    want = (cfg or {}).get("llm_model", "") or ""
+    repos = [want] if want else LLM_REPOS
+    errs = []
+    for repo in repos:
+        shutil.rmtree(out, ignore_errors=True)
+        try:
+            _download(repo, out)
+            if list(out.glob("openvino_model.xml")):
+                _mark_ok(out, {"source": repo})
+                return out
+            errs.append(f"{repo}：里面没有 OpenVINO 模型")
+        except Exception as e:  # noqa: BLE001
+            errs.append(f"{repo}：{e}")
+    log.warning("下载转好的模型没成功（%s），改为从 %s 自己转换", "；".join(errs), LLM_SOURCE)
+    from .config import ensure_hf_mirror
+
+    ensure_hf_mirror()
+    shutil.rmtree(out, ignore_errors=True)
+    # NPU 推荐：对称 int4、按通道量化（group-size -1）、全部层都量化
+    _optimum_export(["--model", LLM_SOURCE, "--task", "text-generation-with-past", "--weight-format", "int4",
+                     "--sym", "--group-size", "-1", "--ratio", "1.0", str(out)])
+    _mark_ok(out, {"source": LLM_SOURCE})
+    return out
+
+
+PREPARERS = {"tts": prepare_kokoro, "stt": prepare_sensevoice, "guides": prepare_embed, "llm": prepare_llm}
+LABELS = {"tts": "语音合成（Kokoro）", "stt": "语音识别（SenseVoice）", "guides": "攻略语义搜索", "llm": "大模型（Qwen3 4B）"}
+
+
+def prepare(which: list[str], cfg: dict | None = None, say=print) -> bool:
+    """准备几样模型。say 用来报进度（命令行是 print，设置页是状态栏）。返回是否全部成功。"""
+    ok = True
+    for k in which:
+        say(f"准备 {LABELS[k]}…")
+        try:
+            p = PREPARERS[k](cfg)
+            say(f"[✓] {LABELS[k]}：{p}")
+        except Exception as e:  # noqa: BLE001
+            ok = False
+            say(f"[✗] {LABELS[k]}：{e}")
+    return ok
+
+
+def cmd_setup(cfg: dict, which: str = "all") -> int:
+    """python -m spiritpal --npu-setup [tts,stt,guides,llm|all]"""
+    npu_cfg = cfg.get("npu", {}) or {}
+    print(summary(npu_cfg))
+    if not has_npu():
+        print("（没有 NPU 也可以先准备好模型，换到有 NPU 的电脑上就能直接用）")
+    keys = list(PREPARERS) if which in ("", "all") else [k.strip() for k in which.split(",") if k.strip() in PREPARERS]
+    ok = prepare(keys, npu_cfg)
+    print("\n准备好了。打开设置 → 灵智 → NPU 加速，把要用的打开。" if ok else "\n有的没准备好，按上面的提示处理后再运行一次。")
+    return 0 if ok else 1

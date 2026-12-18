@@ -67,6 +67,9 @@ def cmd_check(cfg, persona):
     except Exception as e:
         ok = False
         print(f"[✗] 音频设备异常：{e}")
+    from .npu import summary
+
+    print(f"[i] 英特尔 NPU：{summary(cfg.get('npu', {}) or {})}")
     for mod, why in [("funasr", "语音识别 SenseVoice"), ("faster_whisper", "语音识别 Whisper（备用，可选）"), ("kokoro", "Kokoro 语音（可选）"), ("PySide6", "悬浮立绘"),
                      ("pynput", "快捷键"), ("ddgs", "联网搜攻略（可选）")]:
         try:
@@ -685,10 +688,17 @@ def main():
                     help="把一个形象画成正面/斜侧/侧面三张预览图（不用开游戏）")
     ap.add_argument("--voxelize", nargs=2, metavar=("3D模型", "输出.skin"),
                     help="把 3D 模型转成像素风形象文件")
+    ap.add_argument("--npu-setup", nargs="?", const="all", metavar="tts,stt,guides,llm",
+                    help="英特尔 NPU 加速：下载/转换要用的模型（默认全部）")
     args = ap.parse_args()
     if args.preview_skin or args.voxelize:
         cmd_skin_tools(args)
         return
+    if args.npu_setup:
+        logging.basicConfig(level=logging.INFO, format="%(message)s")   # 不碰 spiritpal.log：陪伴程序可能正开着
+        from .npu import cmd_setup
+
+        sys.exit(cmd_setup(load_config(args.config), args.npu_setup))
     if not (args.check or args.voices):
         # 12-17 实机：开了 7 个陪伴程序，一动就一起说一串。只留一个（日志也要在拿到锁之后再开，不然会把正在跑的那个的日志清空）
         from .singleton import acquire
