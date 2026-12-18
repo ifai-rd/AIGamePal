@@ -161,6 +161,7 @@ return {
     PetYaw = 0,                 -- 模型正面和游戏前方差几度（12-14 实机：tools/ue_pet 做的模型 0 就是正对前方）；settings.txt 里也能改
     PetFootOffset = 20,         -- 模型原点在脚底：从精灵中心往下挪多少厘米（大约是模型高度的一半）
     PetCastShadow = true,
+    PetCopyCharRender = false,  -- 受光版试验：宠物照抄主角的光照通道、自定义深度和模板值（游戏可能给主角单独打光或单独调色）。日志“渲染设置”一行看两边的值
     HumanMaterial = "unlit",    -- 人形宠物（金发女王）用哪种材质：unlit = 不受光（颜色准）；auto = 借游戏写实材质（受光、会偏灰）。PetMaterial 写了别的就以它为准
     PetMaterial = "auto",       -- auto：包里带了 MI_<名字>（替身母材质打包）就用它，不然运行时借角色材质；keep / char / skin / 包里材质名
     PetCharMaterialSkip = 0,    -- 角色材质候选跳过前几个（第一个不好看时试下一个）
@@ -170,6 +171,8 @@ return {
     PetCharScalar = "",         -- 改借来材质的数值参数，例："ColorTiling=1; NormalTiling=1"（衣服材质会把贴图平铺几十倍）
     PetCharTexture = "auto",    -- auto（默认）：先用包里的虚拟贴图版 T_<名字>_VT，再普通版，最后 png；pak：只用包里普通版；raw / lit：png；也可写皮肤文件夹里的 png 名
     PetCharFill = "",           -- 把借来材质的其它贴图换成纯色，去掉主角衣服的布纹，例："Mix=1,0.5,0,1; MaskTex=0,0,0,0"
+    PetCharNeutral = true,      -- 借来的角色材质里残留的主角贴图（Mix、SCMT_Map、细节图）换成中性纯色，不然按我们的 UV 印成绿斑（12-18 实测）
+    PetCharDry = true,          -- 关掉游戏角色材质默认的六成雨水湿润（Wetness Min/Max、雨滴两项设 0）
     PetAnimMode = "bones",      -- bones：Lua 每帧转骨头（默认）；anim：放包里的动作资源（12-14 实机会崩，别用）
     PoseForce = "",             -- 排查用：一直摆某个关键姿势（hover flyfast talk stand wave stretch scratch doze，rest＝静止姿势）；settings.txt 里也能改
     PoseBlend = 0.9,            -- 人形宠物（有 pose_<名字>.lua 关键姿势表）换姿势用几秒平滑过去（12-16 站长：0.45 太快像机器人）
