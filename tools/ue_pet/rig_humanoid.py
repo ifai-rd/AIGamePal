@@ -559,7 +559,8 @@ def fly_ops(lean=24.0, arms_back=40.0, arms_out=12.0, knee=70.0, thigh=30.0, oth
     ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -arms_out * sg), (f"upperarm.{s}", X, arms_back),
                                 (f"forearm.{s}", X, arms_back * 0.3)])
     ops += [("upperarm.R", Y, 14),
-            ("thigh.L", X, thigh), ("shin.L", X, knee), ("foot.L", X, 25),
+            # 12-18 站长：飞的时候腿不用翘那么高（脚跟穿出裙子），比平时飘着（float_ops：大腿 -10、小腿 42）多抬约 30° 就好
+            ("thigh.L", X, -3 + min(thigh, 30) * 0.3), ("shin.L", X, 42 + min(knee, 80) * 0.2), ("foot.L", X, 25),
             ("thigh.R", X, thigh * 0.2), ("shin.R", X, other_knee), ("foot.R", X, 30)]
     ops += tails_ops(tail_back)
     ops += skirt_ops(skirt_back, 3.0, 6.0)
