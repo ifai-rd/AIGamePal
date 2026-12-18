@@ -218,7 +218,7 @@ return {
     HumanGestureEvery = 1.4,    -- 每个说话手势摆多少秒
     HumanGestureRest = 1.4,     -- 做完一个手势放下歇多少秒再做下一个
     HumanGestureMax = 3,        -- 一句话最多比划几下，之后放着不动
-    PoseSkipSame = 1,           -- 切换姿势时这次不动的骨头不设（省调用）；0 = 照旧全设（排查用）
+    PoseSkipSame = 0,           -- 1 = 切换姿势时跳过“没变”的骨头（省调用）。12-18 实机：跳过后有一只胳膊没放回站姿（父骨头动了，子骨头跟着歪），默认全设
     HumanIdleActs = { "look" }, -- 人形宠物站着时做哪些小动作（HumanActPoses=0 时）；{} = 都不做
     HumanActPoses = 0,          -- 1 = 挥手、伸懒腰、挠头时摆抬手姿势。默认不摆，只保留一个待机漂浮姿势
     HumanFloatLayer = 1,        -- 分层漂浮（12-16 晚，参考开源“数字生命”量的数字）：慢层随机飘 + 快层身体起伏，手反着、腿慢半拍；0 = 旧的

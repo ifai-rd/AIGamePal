@@ -1256,8 +1256,9 @@ function M.poseStep(pet, P, m)
             -- 12-16 站长说双马尾疯狂抖：原来这里设不带飘荡的角度、下一帧飘荡又设带飘荡的，来回跳）
             goto continue
         end
-        -- 这次切换里不动的骨头（比如换说话手势时的腿、头发）不设，省引擎调用；有整体摇摆的骨头照设
-        if same and m.skipSame ~= false and not (pet.bones and pet.bones[b]) then goto continue end
+        -- 这次切换里不动的骨头不设（省引擎调用）只在 skipSame 打开时做。12-18 实机：说完话切回站姿，一只胳膊停在比划的角度、
+        -- 掌心朝前（父骨头动了，没重设的子骨头会跟着歪），所以默认全设，切换只有零点几秒，多几次调用可以接受
+        if same and m.skipSame == true and not (pet.bones and pet.bones[b]) then goto continue end
         local base = M.qmul(q, P.rest[b])
         if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(M.poseSway(P, b, m.part(b))), base) end
         U.ok(pet.comp, "SetBoneRotationByName", P.fname[b] or FName(b), M.quatToRot(base), 1)

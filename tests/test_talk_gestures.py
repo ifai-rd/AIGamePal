@@ -57,7 +57,7 @@ def test_pick_gesture_only_when_stopped():
     assert pick("{ speed = 600 }", True, "talka") == "flyfast", "飞着说话不比划"
 
 
-def test_gesture_switch_sets_only_moving_bones():
+def _switch_names(skip):
     L = new_lua()
     _with_gestures(L)
     L.execute(r'''
@@ -66,21 +66,34 @@ def test_gesture_switch_sets_only_moving_bones():
     function RUNG(n, talking, f0)
       for i = 1, n do
         P.pose(PET, { part = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end, frame = f0 + i, dt = 1 / 60,
-          st = { speed = 0 }, talking = talking, blend = 0.45, hold = 0, talkGesture = true, gestureEvery = 1.6, flowPerFrame = 2 })
+          st = { speed = 0 }, talking = talking, blend = 0.45, hold = 0, talkGesture = true, gestureEvery = 1.6, flowPerFrame = 2,
+          skipSame = SKIP })
       end
     end
     RUNG(120, false, 0)          -- 先站稳
-    RUNG(60, true, 120)          -- 开口：stand → talka（在第 1.4 秒前换完）
+    RUNG(60, true, 120)          -- 开口：stand → talka
     NAMES = {}
     PET.poses.gPlan = { { g = "talka", t0 = 0, t1 = 2 }, { g = "talkb", t0 = 2, t1 = 9 } }   -- 定死顺序好检查
     RUNG(160, true, 180)         -- talka → talkb
-    ''')
+    '''.replace("SKIP", "true" if skip else "nil"))
     assert L.eval("PET.poses.to") == "talkb"
-    names = dict(L.eval("NAMES").items())
+    return L, dict(L.eval("NAMES").items())
+
+
+def test_gesture_switch_sets_all_bones_by_default():
+    # 12-18 实机：跳过“没变”的骨头后，说完话切回站姿有一只胳膊停在比划的角度（父骨头动了，子骨头跟着歪）。默认全设
+    L, names = _switch_names(skip=False)
+    bones = [b for b in L.eval("PET.poses.bones").values() if not b.startswith(("twintail", "skirt"))]
+    missed = [b for b in bones if names.get(b, 0) == 0]
+    assert not missed, ("切换姿势时有骨头没设", missed)
+
+
+def test_skip_same_only_when_turned_on():
+    L, names = _switch_names(skip=True)
     assert names.get("forearm.L", 0) > 0 and names.get("forearm.R", 0) > 0, names
     roles = set(dict(L.eval("PET.bones or {}").items()))
     unmoved = [n for n in names if n not in roles and not n.startswith(("forearm", "twintail", "skirt"))]
-    assert not unmoved, ("换手势时不动的骨头也设了", unmoved)
+    assert not unmoved, ("打开 PoseSkipSame 时不动的骨头也设了", unmoved)
 
 
 def test_rig_and_pose_table_have_gestures_and_fingers():
