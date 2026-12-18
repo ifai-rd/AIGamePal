@@ -16,18 +16,8 @@ name = "ayin"
 # 按住说话。可用：单个字符（如 "`"、"v"）或 pynput 键名（如 "caps_lock"、"f9"、"alt_r"），
 # 鼠标侧键写 "mouse_x1" / "mouse_x2"。
 push_to_talk = "`"
-# 闭嘴/打断当前说话
-stop_talking = "ctrl+alt+s"
-# 主动吐槽开关
-toggle_banter = "ctrl+alt+b"
-# 看一眼：截一张屏幕给她看（需要能看图的模型，qwen3.5 系列可以）
-look = "ctrl+alt+v"
-# 现在说一句：不管冷却，马上看一眼游戏状态说一句（拍视频补镜头用）
-say_now = "ctrl+alt+n"
-# 快捷开关（右键右下角头像也能改）：头顶对话框、头像字幕、说话声音
-toggle_bubble = "ctrl+alt+h"
-toggle_subtitles = "ctrl+alt+u"
-toggle_voice = "ctrl+alt+m"
+# 只有这一个键（12-18 站长：组合快捷键都去掉了）。让她闭嘴、看一眼屏幕、吐槽开关、字幕和声音开关，
+# 都在右键右下角头像 / 右键托盘图标的菜单里
 
 [open_mic]
 # 一直听：双击说话键打开，不用按着键直接说话；再双击关掉。按住说话照样能用

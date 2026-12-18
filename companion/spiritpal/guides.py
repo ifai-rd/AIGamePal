@@ -297,7 +297,15 @@ class GuideFinder:
     # 语义相似度（余弦，-1~1）到这个数，就算“找到了”：Qwen3-Embedding 上相关的段落一般 0.6 以上，不相干的 0.3~0.5
     SEMANTIC_CONFIDENT = 0.6
     # 问法里的套话，去掉后剩下的才是“问的是什么”
-    GENERIC = re.compile(r"怎么打|怎么过|怎么办|怎么样|怎么|如何|攻略|打法|在哪里|在哪|哪里|有没有|是什么|什么|请问|阿萤|本萤|大侠|一下|呢|吗|啊|呀|吧|的|了|我|你|要|能|会|该|去|打")
+    GENERIC = re.compile(r"怎么打|怎么过|怎么办|怎么样|怎么|如何|攻略|打法|在哪里|在哪|哪里|有没有|是什么|什么|请问|阿萤|本萤|大侠|一下|呢|吗|啊|呀|吧|的|了|我|你|要|能|会|该|去|打"
+                         r"|前面|前方|后面|这里|那里|这边|那边|这儿|那儿|现在|这个|那个|主人|女王|大人|陛下|本小姐|boss|首领|是|有|这|那")
+
+    @classmethod
+    def specific(cls, query: str) -> bool:
+        """问的东西够不够具体，值不值得联网搜。“前面是哪里”“这个怎么打”去掉套话就什么都不剩，
+        搜出来的是网上随便一篇攻略（12-18 实机：问“前面是什么”她总说“幻影庄园”，就是网页里撞上的）。"""
+        core = cls.GENERIC.sub(" ", (query or "").lower())
+        return any(len(t) >= 2 for t in re.findall(r"[a-z0-9]+|[一-鿿]+", core))
 
     @classmethod
     def _mentions(cls, query: str, p: "Passage") -> bool:
@@ -305,7 +313,7 @@ class GuideFinder:
         core = cls.GENERIC.sub(" ", query.lower())
         toks = [t for t in tokenize(core) if len(t) >= 2]
         if not toks:
-            return True
+            return False   # 只剩套话（“前面是哪里”）：撞上哪段都不算查到
         hay = (p.title + p.text).lower()
         return any(t in hay for t in toks)
 
@@ -313,8 +321,11 @@ class GuideFinder:
         """返回给大模型看的资料文本（可能为空）。"""
         return self.lookup_scored(query)[0]
 
-    def lookup_scored(self, query: str) -> tuple[str, bool]:
-        """返回 (资料文本, 是否可信)。不可信时调用方应让模型承认没查到，而不是硬答。"""
+    def lookup_scored(self, query: str, web: bool | None = None) -> tuple[str, bool]:
+        """返回 (资料文本, 是否可信)。不可信时调用方应让模型承认没查到，而不是硬答。
+        web：本地查不到时联不联网；不填就看问得够不够具体（specific）。"""
+        if web is None:
+            web = self.specific(query)
         parts = []
         hits = self.local.search(query, k=3)
         local = [(sc, p) for sc, p in hits if sc >= hits[0][0] * 0.5] if hits else []
@@ -323,7 +334,7 @@ class GuideFinder:
         for score, p in local:
             parts.append(f"【本地攻略·{p.title}】\n{p.text[:600]}")
         confident = bool(local) and self._mentions(query, local[0][1])
-        sem = [(sc, p) for sc, p in (self.semantic.search(query, k=3) if self.semantic else []) if sc >= self.SEMANTIC_CONFIDENT]
+        sem = [(sc, p) for sc, p in (self.semantic.search(query, k=3) if self.semantic and self.specific(query) else []) if sc >= self.SEMANTIC_CONFIDENT]
         if sem:
             seen = {id(p) for _, p in local}
             extra = [(sc, p) for sc, p in sem if id(p) not in seen]
@@ -331,7 +342,7 @@ class GuideFinder:
             local = (extra[:1] + local[:1]) if not confident else (local[:2] + extra[:1])
             confident = True
             parts = [f"【本地攻略·{p.title}】\n{p.text[:600]}" for _, p in local]
-        if self.web and not confident:
+        if self.web and not confident and web:
             for h in self.web.search(query):
                 body = h["text"] or h["snippet"]
                 if body:

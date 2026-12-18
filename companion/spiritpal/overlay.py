@@ -36,6 +36,7 @@ class UiBus(QObject):
     sig_user = Signal(str)
     sig_level = Signal(float)
     sig_call = Signal(object)
+    sig_link = Signal(str, str)   # 查不到攻略时给的搜索入口：(标题, 网址)
 
     def __init__(self):
         super().__init__()
@@ -52,6 +53,7 @@ class UiBus(QObject):
     def listening(self, on): self.sig_listening.emit(bool(on))
     def user_text(self, text): self.sig_user.emit(text)
     def level(self, v): self.sig_level.emit(float(v))
+    def offer_link(self, title, url): self.sig_link.emit(str(title), str(url))
 
 
 class AvatarWindow(QWidget):

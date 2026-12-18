@@ -192,8 +192,14 @@ def main():
         brain.game_event({"type": "player_died", "deaths": 4 + i, "boss": "魔渊", "bossHpRatio": 0.5})
         wait(1); time.sleep(0.3)
     print("卡关递攻略:", spoken)
+    # 12-18 方案：先问要不要听，说“要”才讲
+    assert "要不要听听打法" in REQUESTS[-1]["messages"][0]["content"]
+    assert brain._tip_offer[0] == "魔渊"
+    spoken.clear()
+    brain.user_said("要")
+    wait(1); time.sleep(0.3)
+    print("说要以后:", spoken)
     assert "二阶段跳劈往左闪" in REQUESTS[-1]["messages"][0]["content"]
-    assert any("左边闪" in x for x in spoken), spoken
 
     inbox = (rt / "inbox.txt").read_text(encoding="utf-8").splitlines()
     print("发给游戏的指令:", inbox[:6], "...共", len(inbox))

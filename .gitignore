@@ -3,6 +3,7 @@ __pycache__/
 companion/spiritpal.log
 companion/spiritpal.lock
 companion/memory_*.json
+companion/clear_chat.flag
 companion/config.local.toml
 game-mod/ue4ss/Mods/SpiritPal/runtime/*
 !game-mod/ue4ss/Mods/SpiritPal/runtime/.keep
