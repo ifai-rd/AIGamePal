@@ -85,14 +85,20 @@ class Speaker:
         with self._lock:   # 读 gen 和入队放在锁里：插队（say_urgent）同时进来的句子才不会被当成作废的
             for i, part in enumerate(parts):
                 self._busy += 1
-                self._text_q.put((self._gen, part, emote if i == 0 else None))
+                self._text_q.put((self._gen, part, emote if i == 0 else None, time.time()))
 
     def precache(self, texts):
-        """后台把几句常用短句先合成好（克隆声音一句要一秒多，应声要马上出来）。"""
+        """后台把几句常用短句先合成好（克隆声音一句要一秒多，应声要马上出来）。
+        要说的话优先：有句子在排队或正在合成时先等着（GPT-SoVITS 一次只合成一句，
+        12-18 实测换声音后预合成 9 句占了十来秒，这期间新台词全在排队，听起来像克隆声音特别慢）。"""
         tts = self.tts
 
         def run():
             for t in texts:
+                while self._synthing or not self._text_q.empty():
+                    time.sleep(0.1)
+                if self.tts is not tts:   # 又换声音了，这批作废
+                    return
                 spoken = clean_for_speech(t)
                 key = (id(tts), spoken)
                 if not spoken or key in self.cache:
@@ -129,7 +135,7 @@ class Speaker:
             self._gen += 1
             for t, e in [(text, emote), *pending]:   # 在锁里重新排队：别的线程这时说的句子只能排在后面
                 self._busy += 1
-                self._text_q.put((self._gen, t, e))
+                self._text_q.put((self._gen, t, e, time.time()))
         self.player.stop()
 
     def stop(self):
@@ -177,7 +183,7 @@ class Speaker:
             # 取出和标记“正在合成”要在同一把锁里，插队时才不会漏掉这句
             with self._lock:
                 try:
-                    gen, text, emote = self._text_q.get_nowait()
+                    gen, text, emote, t_in = self._text_q.get_nowait()
                 except queue.Empty:
                     gen = None
                 if gen is not None and gen != self._gen:   # 已作废（打断 / 插队时已重新排过）
@@ -191,6 +197,7 @@ class Speaker:
                 continue
             spoken = clean_for_speech(text)
             audio, rate = None, 24000
+            t0 = time.time()
             if spoken and not self.muted:
                 try:
                     hit = self.cache.get((id(self.tts), spoken))
@@ -208,7 +215,9 @@ class Speaker:
                 except Exception:  # noqa: BLE001
                     label = type(self.tts).__name__
                 who = getattr(self, "who", "")
-                log.info("【%s%s%s】%s", f"{who}｜" if who else "", label, "，提前合成好的" if hit else "", spoken)
+                # 排队：从决定说这句到开始合成等了多久（前面的句子、预合成占着）；合成：到能开口用了多久
+                log.info("【%s%s%s】%s（排队 %.1f 秒，合成 %.1f 秒）", f"{who}｜" if who else "", label,
+                         "，提前合成好的" if hit else "", spoken, t0 - t_in, time.time() - t0)
             while True:   # 放进待播队列和清掉“正在合成”要一起做，免得插队时这句两头都不在、被弄丢
                 with self._lock:
                     try:
