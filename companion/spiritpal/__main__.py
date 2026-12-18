@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import re
 import sys
 import threading
 import time
@@ -240,6 +241,8 @@ class App:
             log.warning("识别失败：%s", e)
             text = ""
         if self.bus and not open_mic: self.bus.status("")
+        if text and not re.search(r"\w", text):
+            text = ""   # 只识别出标点（“。”“。。”）：当没听清
         if text and open_mic:
             from .open_mic import keep_text
             said = [m.get("content", "") for m in (self.brain.history or []) if m.get("role") == "assistant"]

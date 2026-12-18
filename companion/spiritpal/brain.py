@@ -381,6 +381,11 @@ class Brain:
             self.speaker.stop()
 
     def user_said(self, text: str, emotion: str | None = None, look: bool = False):
+        if not look and not re.search(r"\w", text or ""):
+            # 识别结果只有“。”“。。”（没收到声音、误碰说话键、漏音）：不算说话，不进称呼规则、不打断她
+            # （12-18 实机：空识别被当成“没叫主人”，连着两次就罢工）
+            log.info("没听清（识别结果只有标点“%s”），不算说话", (text or "").strip())
+            return
         self._prev_user_at = getattr(self, "_talk_at", 0.0)   # 上一句什么时候说的：判断是不是接着聊
         self._talk_at = time.time()
         self._user_last = self._asked_at = time.time()

@@ -271,6 +271,16 @@ def test_first_line_of_conversation_still_grumbles_but_answers():
     assert not any("叫我什么" in t for t in spoken[n:]), spoken[n:]
 
 
+def test_empty_recognition_ignored():
+    """12-18 实机：识别结果只有“。”“。。”也进了称呼规则，被说“你叫我什么”，连着两次就罢工。"""
+    b, g, spoken = queen([])
+    for t in ["。", "。。", "  ", ""]:
+        b.user_said(t)
+    settle(b)
+    assert not spoken and not b.llm.msgs, spoken
+    assert b.address().state == "normal" and b.address().misses == 0
+
+
 def test_lua_scan_nearby():
     from lupa import lua54
     L = lua54.LuaRuntime(unpack_returned_tuples=True)
