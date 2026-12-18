@@ -333,7 +333,8 @@ class App:
         self.cfg, self.persona = cfg, persona
         self._watch_sig = self._watch_files()
         self.brain.reload(cfg, persona)
-        self.speaker.who = persona.name
+        if self.speaker:
+            self.speaker.who = persona.name
         if getattr(self, "apply_quick", None):
             self.apply_quick(cfg)
         if cfg.get("llm") != old_cfg.get("llm"):
