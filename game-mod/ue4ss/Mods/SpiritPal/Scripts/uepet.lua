@@ -994,53 +994,45 @@ end
 function M.flowQuat(f, t, amp, bobHz, H)
     local pi2 = 2 * math.pi
     amp = amp or 1
-    if f.kind == "tail" and H and (H.lift or 0) > 0.02 then
-        -- 迎风飘（12-17 站长：往前飞时长发要扬起来、快速摆，要像有空气流动）。像旗子：
-        -- 频率随风速升高（相位是累加出来的，变速时不跳）；一道波从发根传到发梢（越往后越晚半拍），越往发梢摆得越大；
-        -- 左右两束错开一点，不同步
-        local L = math.min(1.3, H.lift)
-        local ph = (H.ph or 0) - f.k * 1.1 + (f.side > 0 and 0 or 1.9)
-        local quiet = math.max(0, 1 - L)
-        local ax = (math.rad(3 + 1.5 * f.k) * quiet + math.rad(H.flapDeg or 6) * (0.4 + 0.35 * f.k) * L) * amp * math.sin(ph)
-        local ay = (math.rad(2.5 + 1 * f.k) * quiet + math.rad((H.flapDeg or 6) * 0.6) * (0.4 + 0.3 * f.k) * L) * amp
-            * math.sin(ph * 0.83 + 1.3)
-        local sx, sy = math.sin(ax / 2), math.sin(ay / 2)
-        return M.qmul({ X = sx, Y = 0, Z = 0, W = math.cos(ax / 2) }, { X = 0, Y = sy, Z = 0, W = math.cos(ay / 2) })
-    end
+    -- 12-18 站长：停下后头发还会“顿两下”。原来迎风飘和平时轻摆是两套相位，扬起量 lift 过 0.02 就整个换一套；
+    -- 停下时 lift 是弹簧，会冲过 0 再回来，来回过线两次，角度就跳两下。现在平时轻摆一直在（按 1 - 风 的比例），
+    -- 迎风拍打按风的比例叠上去，两边连续过渡，不再有门槛
+    local L = (H and (H.lift or 0) > 0) and math.min(1.3, H.lift) or 0
+    local quiet = math.max(0, 1 - L)
     if f.kind == "tail" then
-        -- 双马尾：越往发梢摆得越大、越慢半拍，左右两束错开
-        -- 12-16 实机第十一轮：发尾摆得偏快（连拍有运动模糊），频率和幅度都降一点
-        local ph = t * pi2 * 0.2 - f.k * 0.9 + (f.side > 0 and 0 or 2.2)
-        local ax = math.rad(3 + 1.5 * f.k) * amp * math.sin(ph)                 -- 前后
-        local ay = math.rad(2.5 + 1 * f.k) * amp * math.sin(ph * 0.73 + 1.3)  -- 左右
+        -- 平时轻摆：越往发梢摆得越大、越慢半拍，左右两束错开（12-16 第十一轮：频率和幅度降过一次）
+        local pc = t * pi2 * 0.2 - f.k * 0.9 + (f.side > 0 and 0 or 2.2)
+        local ax = math.rad(3 + 1.5 * f.k) * math.sin(pc) * quiet                 -- 前后
+        local ay = math.rad(2.5 + 1 * f.k) * math.sin(pc * 0.73 + 1.3) * quiet  -- 左右
+        if L > 0 then
+            -- 迎风飘（12-17 站长：往前飞时长发要扬起来、快速摆）。像旗子：频率随风速升高（相位累加，变速不跳）；
+            -- 一道波从发根传到发梢，越往发梢摆得越大；左右两束错开
+            local ph = (H.ph or 0) - f.k * 1.1 + (f.side > 0 and 0 or 1.9)
+            ax = ax + math.rad(H.flapDeg or 6) * (0.4 + 0.35 * f.k) * L * math.sin(ph)
+            ay = ay + math.rad((H.flapDeg or 6) * 0.6) * (0.4 + 0.3 * f.k) * L * math.sin(ph * 0.83 + 1.3)
+        end
+        ax, ay = ax * amp, ay * amp
         local sx, sy = math.sin(ax / 2), math.sin(ay / 2)
         return M.qmul({ X = sx, Y = 0, Z = 0, W = math.cos(ax / 2) }, { X = 0, Y = sy, Z = 0, W = math.cos(ay / 2) })
     end
-    if f.kind == "skirt" and H and (H.lift or 0) > 0.02 and (H.skirt or 0) > 0 then
-        -- 迎风裙摆（12-17 站长：飞的时候裙摆也要快速摆，要符合物理）。往前飞时风从前面来：
-        -- 前片被风压向腿（往里收一点），后片被兜起来往外掀（掀得最多），两侧居中；
-        -- 再叠一层拍打：波从前片往后片传（后片晚半拍），后缘像旗尾摆得最大，频率比头发低（裙片面积大、更重）。
-        -- 掀起角度有上限（SkirtWindMaxDeg），不会翻上去穿模
-        local L = math.min(1.3, H.lift)
-        local back = (1 - math.cos(f.a)) / 2          -- 0 = 正前，1 = 正后
-        local side = math.sin(f.a) >= 0 and 0 or 0.6  -- 左右两边错开一点，不对称才像风
-        local mx = math.rad(H.skirtMax or 22)
-        local flare = math.rad(H.skirtDeg or 16) * L * (back * 1.0 - (1 - back) * 0.35)
-        local ph = (H.ph or 0) * 0.62 - back * 2.2 + side
-        local flap = math.rad(H.skirtFlapDeg or 5) * L * (0.35 + 0.65 * back) * math.sin(ph)
-        local quiet = math.max(0, 1 - L)
-        local th0 = -math.rad(3.5) * amp * quiet * math.sin(t * pi2 * 0.45 - f.i * pi2 / 8 * 2)
-        local th = math.max(-mx, math.min(mx, (flare + flap) * amp)) + th0
-        local sn = math.sin(th / 2)
-        return { X = math.sin(f.a) * sn, Y = math.cos(f.a) * sn, Z = 0, W = math.cos(th / 2) }
-    end
-    -- 裙摆：一圈波浪绕着转，每片往外、往里轻轻扇（绕这片的切线转；Blender 的切线轴 (cos a, sin a, 0) 换到虚幻是 (sin a, cos a, 0)）
+    -- 裙摆平时：一圈波浪绕着转，每片往外、往里轻轻扇（绕这片的切线转；Blender 的切线轴 (cos a, sin a, 0) 换到虚幻是 (sin a, cos a, 0)）
     local th
     if bobHz then
         -- 分层漂浮：裙摆跟着身体起伏扇，比身体领先一点（约 35°），各片再错开一点像波浪（12-16 晚，参考数字生命的披风）
         th = -math.rad(3.5) * amp * math.sin(t * pi2 * bobHz + 0.7 + 0.6 - f.i * 0.5)
     else
         th = -math.rad(3.5) * amp * math.sin(t * pi2 * 0.45 - f.i * pi2 / 8 * 2)
+    end
+    if L > 0 and H and (H.skirt or 0) > 0 then
+        -- 迎风裙摆（12-17 站长：飞的时候裙摆也要快速摆）。风从前面来：前片被压向腿，后片被兜起来往外掀，两侧居中；
+        -- 再叠一层拍打，波从前片往后片传，后缘摆得最大。掀起角度有上限（SkirtWindMaxDeg），不会翻上去穿模
+        local back = (1 - math.cos(f.a)) / 2          -- 0 = 正前，1 = 正后
+        local side = math.sin(f.a) >= 0 and 0 or 0.6  -- 左右两边错开一点，不对称才像风
+        local mx = math.rad(H.skirtMax or 22)
+        local flare = math.rad(H.skirtDeg or 16) * L * (back * 1.0 - (1 - back) * 0.35)
+        local ph = (H.ph or 0) * 0.62 - back * 2.2 + side
+        local flap = math.rad(H.skirtFlapDeg or 5) * L * (0.35 + 0.65 * back) * math.sin(ph)
+        th = math.max(-mx, math.min(mx, (flare + flap) * amp)) + th * quiet
     end
     local sn = math.sin(th / 2)
     return { X = math.sin(f.a) * sn, Y = math.cos(f.a) * sn, Z = 0, W = math.cos(th / 2) }
