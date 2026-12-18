@@ -100,12 +100,15 @@ def kokoro_local_dir(repo: str = KOKORO_REPO) -> Path | None:
 
 def kokoro_voices(repo: str = KOKORO_REPO) -> list[str]:
     """可选的女声：本机已下载就列本机有的，否则列官方清单。"""
+    from .voice_match import custom_voices
+
+    mine = custom_voices()   # 从 GPT-SoVITS 声音包仿出来的（像大小姐…），排最前
     snap = kokoro_local_dir(repo)
     if snap:
         local = sorted(p.stem for p in (snap / "voices").glob("zf_*.pt"))
         if local:
-            return local
-    return list(KOKORO_ZH_FEMALE)
+            return mine + local
+    return mine + list(KOKORO_ZH_FEMALE)
 
 
 class KokoroOV:
@@ -213,8 +216,13 @@ class KokoroTTS(TTS):
         self.pipe = KPipeline(lang_code="z", repo_id=repo, model=self.model if self.model is not None else False,
                               en_callable=en_callable)
         self._cfg, self._repo, self._en_callable = cfg, repo, en_callable
+        from .voice_match import custom_voice_path
+
         self.voice = voice.get("kokoro_voice", "zf_001")
-        if self.voice not in KOKORO_ZH_FEMALE and not self.voice.startswith(("zm_", "af_", "bf_")):
+        self.custom = custom_voice_path(self.voice)
+        if self.custom:
+            log.info("Kokoro 音色：%s（从声音包仿的，%s）", self.voice, self.custom)
+        elif self.voice not in KOKORO_ZH_FEMALE and not self.voice.startswith(("zm_", "af_", "bf_")):
             log.warning("音色 %s 不存在，改用 zf_001（可选：%s…）", self.voice, ", ".join(KOKORO_ZH_FEMALE[:6]))
             self.voice = "zf_001"
         self.speed = float(voice.get("speed", 1.1))
@@ -229,8 +237,8 @@ class KokoroTTS(TTS):
             s = 1.0 if len_ps <= 83 else (1 - (len_ps - 83) / 500 if len_ps < 183 else 0.8)
             return s * base
 
-        voice = self.voice
-        if self.local and (self.local / "voices" / f"{voice}.pt").exists():
+        voice = str(self.custom) if self.custom else self.voice
+        if not self.custom and self.local and (self.local / "voices" / f"{voice}.pt").exists():
             voice = str(self.local / "voices" / f"{voice}.pt")
         if self.ov is not None:
             try:

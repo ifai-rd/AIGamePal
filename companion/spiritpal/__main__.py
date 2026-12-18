@@ -693,7 +693,17 @@ def main():
                     help="把 3D 模型转成像素风形象文件")
     ap.add_argument("--npu-setup", nargs="?", const="all", metavar="tts,stt,guides,llm",
                     help="英特尔 NPU 加速：下载/转换要用的模型（默认全部）")
+    ap.add_argument("--kokoro-match", nargs="?", const="", metavar="声音id,…",
+                    help="给 GPT-SoVITS 声音包各做一个最像的 Kokoro 音色（Kokoro 能在 NPU 上念）")
+    ap.add_argument("--iters", type=int, default=120, help="--kokoro-match 微调的次数（越多越像、越慢）")
     args = ap.parse_args()
+    if args.kokoro_match is not None:
+        logging.basicConfig(level=logging.WARNING, format="%(message)s")
+        from .npu import utf8_console
+        from .voice_match import cmd_match
+
+        utf8_console()
+        sys.exit(cmd_match(args.kokoro_match, args.iters))
     if args.preview_skin or args.voxelize:
         cmd_skin_tools(args)
         return
