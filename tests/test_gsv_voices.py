@@ -114,6 +114,8 @@ def test_settings(root):
     assert w.row_clone.isHidden()                              # 选了声音包，克隆录音那行藏起来
     _, voice = w._voice_cfg()
     assert voice["gsv_voice"] == "b"
+    w._collect_persona()                                       # 点“保存”时真的写进角色设置（12-18 实机：漏存，换声音不生效）
+    assert w.plocal["voice"]["gsv_voice"] == "b"
     w.cb_gsv.setCurrentIndex(0)
     assert not w.row_clone.isHidden()
     assert w._voice_cfg()[1]["gsv_voice"] == ""
