@@ -1257,7 +1257,7 @@ function M.poseStep(pet, P, m)
             goto continue
         end
         -- 这次切换里不动的骨头（比如换说话手势时的腿、头发）不设，省引擎调用；有整体摇摆的骨头照设
-        if same and not (pet.bones and pet.bones[b]) then goto continue end
+        if same and m.skipSame ~= false and not (pet.bones and pet.bones[b]) then goto continue end
         local base = M.qmul(q, P.rest[b])
         if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(M.poseSway(P, b, m.part(b))), base) end
         U.ok(pet.comp, "SetBoneRotationByName", P.fname[b] or FName(b), M.quatToRot(base), 1)
