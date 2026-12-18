@@ -18,8 +18,8 @@ sc.cycles.max_bounces = 2
 sc.view_settings.view_transform = "Standard"
 sc.world = bpy.data.worlds.new("Studio")
 bg = sc.world.node_tree.nodes.get("Background")
-bg.inputs[0].default_value = (1, 1, 1, 1)
-bg.inputs[1].default_value = 0.52
+bg.inputs[0].default_value = (0.76, 0.797, 0.87, 1)
+bg.inputs[1].default_value = 0.43
 sc.render.image_settings.file_format = "JPEG"
 sc.render.image_settings.quality = 94
 sc.render.image_settings.color_mode = "RGB"
@@ -29,7 +29,7 @@ links = sc.world.node_tree.links
 light = nodes.new("ShaderNodeLightPath")
 add = nodes.new("ShaderNodeMath")
 add.operation = "ADD"
-add.inputs[1].default_value = 0.52
+add.inputs[1].default_value = 0.43
 links.new(light.outputs["Is Camera Ray"], add.inputs[0])
 links.new(add.outputs[0], bg.inputs[1])
 
@@ -47,9 +47,11 @@ def softbox(location, watts, size):
     aim(ob, (0, 0, 0.85))
 
 
-softbox((-2.4, -3.7, 4.7), 80, 4.2)
-softbox((2, -2.3, 1.6), 16, 3)
-softbox((1, 2.2, 2.9), 24, 3.1)
+softbox((-2.4, -3.7, 4.7), 114, 3.3)
+softbox((2, -2.3, 1.6), 20, 3)
+softbox((1, 2.2, 2.9), 36, 2.45)
+softbox((-1.35, -3.6, 2.65), 24, 0.36)
+softbox((1.16, -3.45, 1.82), 9, 0.24)
 bpy.ops.object.camera_add()
 cam = sc.camera = bpy.context.object
 cam.data.type = "ORTHO"
@@ -61,6 +63,11 @@ if "--materials" in sys.argv:
     sc.render.resolution_x = 900
     sc.render.resolution_y = 680
     for name, h, d, w, angle, e in [
+        ("ear", 275, 0, 280, 78, 0),
+        ("fingers", 765, 5, 230, 20, 0.03),
+        ("knees", 1035, 0, 328, 6, 0.05),
+        ("blouse", 464, -20, 414, 10, 0.04),
+        ("backdress", 709, 0, 576, 168, 0.09),
         ("crown", 127, -32, 240, 11, 0.055),
         ("shoes", 1368, -43, 257, 24, 0.39),
         ("shoeprofile", 1366, -44, 254, 89, 0.09),
@@ -68,7 +75,7 @@ if "--materials" in sys.argv:
         k = 1.6 / 1347
         a = math.radians(angle)
         cam.data.ortho_scale = w * k
-        c = Vector((0, d * k, (1427 - h) * k))
+        c = Vector((0.313 if name == "fingers" else 0, d * k, (1427 - h) * k))
         cam.location = c + Vector((4 * math.sin(a), -4 * math.cos(a), 4 * e))
         aim(cam, c)
         sc.render.filepath = os.path.abspath("preview/" + name + ".jpg")
