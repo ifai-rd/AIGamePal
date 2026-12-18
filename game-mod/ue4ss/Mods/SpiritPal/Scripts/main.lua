@@ -249,6 +249,9 @@ local function runCommand(c)
         cfg.NameTag = c[2] or cfg.NameTag
     elseif cmd == "clear" then
         S.bubble:clear()
+    elseif cmd == "scan_nearby" then
+        -- 陪伴程序问攻略时要：扫一次附近的敌人，结果放进下一次 state.json（nearby）
+        S.pendingScan = { id = c[2] or "", radius = tonumber(c[3]) }
     elseif cmd == "ping" then
         emit("pong", { version = VERSION })
     end
@@ -311,6 +314,21 @@ local function frame()
             S.lockedSince = S.lockedSince or now
         else
             S.lockedSince = nil
+        end
+    end
+
+    if S.pendingScan then
+        local req = S.pendingScan
+        S.pendingScan = nil
+        local ok, list = pcall(S.gs.scanNearby, S.gs, ctx.pawn, req.radius or cfg.NearbyScanRadius or 6000,
+            (req.radius and req.radius <= 0) and 200 or 12)
+        if not ok then U.warn("scan", list); list = {} end
+        S.nearby = { id = req.id, list = list }
+        S.nextState = 0   -- 马上写出去，陪伴程序在等
+        if req.radius and req.radius <= 0 then
+            local names = {}
+            for _, e in ipairs(list) do names[#names + 1] = string.format("%s(%s 血%s @%d,%d,%d)", e.name, tostring(e.cls), tostring(e.max), e.x, e.y, e.z) end
+            U.log("诊断 整张图的敌人：" .. (#names > 0 and table.concat(names, "、") or "（没有）"))
         end
     end
 
@@ -492,6 +510,8 @@ local function frame()
             map = s.map, hp = s.hp, hpMax = s.hpMax, dead = s.dead, combat = s.combat,
             boss = s.boss, bossHp = s.bossHp, bossHpMax = s.bossHpMax,
             deaths = s.deaths, idleSeconds = s.idleSeconds, sessionMinutes = s.sessionMinutes,
+            pos = s.pos and { X = math.floor(s.pos.X), Y = math.floor(s.pos.Y), Z = math.floor(s.pos.Z) } or nil,
+            nearby = S.nearby,
             petVisible = reason == nil, hiddenReason = reason, cutscene = S.gs.quiet == true, mode = S.follow.mode,
             npcTalk = os.clock() < (S.npcTalkUntil or 0),
             speed = math.floor(math.sqrt(pvel.X * pvel.X + pvel.Y * pvel.Y)),
@@ -570,6 +590,8 @@ RegisterKeyBind(key(cfg.KeyDiagnostics), { ModifierKey.CONTROL, ModifierKey.SHIF
             local hp, mx = GameState.readHealth(ctx.pawn)
             U.log("诊断 hp=" .. tostring(hp) .. "/" .. tostring(mx))
             U.log("诊断 属性名=" .. table.concat(GameState.listAttrs(ctx.pawn), ","))
+            -- 认 Boss：整张图有哪些带血量的角色（看 Boss 开打前是不是已经站在场地里、类名长什么样）
+            S.pendingScan = { id = "diag", radius = 0 }
             -- 能不能在游戏里直接画高清模型（不用虚幻编辑器）
             local okp, perr = pcall(function() require("probe").run(S.body, ctx.world, MOD_DIR .. "/Scripts") end)
             if not okp then U.log("高清模型检查 出错：" .. tostring(perr)) end

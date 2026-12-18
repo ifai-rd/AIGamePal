@@ -77,6 +77,37 @@ local function prettyName(actor)
     return name
 end
 
+-- 血条上写的 Boss 名字（中文，和攻略本对得上）。12-18 站长：问攻略时认错 Boss，
+-- 一个原因是 prettyName 读到的是内部代号（英文），攻略本里是中文名。字段名在 config.lua 的 BossBarNameFields 改。
+local function barName(w, fields)
+    for _, f in ipairs(fields or {}) do
+        local tb = U.field(w, f)
+        if U.valid(tb) then
+            local ok, t = pcall(function() return tb:GetText() end)
+            local s = ok and U.str(t) or nil
+            if s then s = s:gsub("^%s+", ""):gsub("%s+$", "") end
+            if s and s ~= "" and s:find("[\128-\255]") then return s end   -- 只认带中文的
+        end
+    end
+    return nil
+end
+GS.barName = barName
+
+-- 诊断：血条上有哪些属性（名字读不出来时，照着日志把文字控件的名字填进 BossBarNameFields）。每种血条只写一次
+function GS:_barFieldsDiag(w)
+    if not self.cfg.BossDiag then return end
+    local cls
+    pcall(function() cls = w:GetClass():GetFName():ToString() end)
+    self.barDiagDone = self.barDiagDone or {}
+    if not cls or self.barDiagDone[cls] then return end
+    self.barDiagDone[cls] = true
+    local names = {}
+    pcall(function()
+        w:GetClass():ForEachProperty(function(prop) names[#names + 1] = prop:GetFName():ToString() end)
+    end)
+    U.log("诊断 Boss 血条 " .. cls .. " 上读不到中文名字，它的属性有：" .. (#names > 0 and table.concat(names, "、") or "（读不到）"))
+end
+
 -- 找当前显示中的 Boss 血条（游戏自己的血条控件），读出 Boss 名字和血量。
 -- 控件类名和“血条属于谁”的字段名都可以在 config.lua 改（BossBarClasses / BossBarActorFields）：
 -- 12-12 实机悲泣溪谷那只 Boss 没认出来，多半是类名或字段名不对。打开 BossDiag 后，每次开打会把屏幕上
@@ -100,7 +131,17 @@ function GS:_scanBoss()
                     end
                     if ch then
                         local hp, mx = readHealth(ch)
-                        found = { actor = ch, name = prettyName(ch), hp = hp, max = mx, key = U.addr(ch) }
+                        local key = U.addr(ch)
+                        -- 名字只在换了 Boss 时读一次（每 0.5 秒扫一次，不重复读文字）
+                        local name = self.boss and self.boss.key == key and self.boss.name or nil
+                        if not name then
+                            name = barName(w, cfg.BossBarNameFields)
+                            if not name then
+                                name = prettyName(ch)
+                                pcall(self._barFieldsDiag, self, w)
+                            end
+                        end
+                        found = { actor = ch, name = name, hp = hp, max = mx, key = key }
                     else
                         -- 血条在显示，但不知道是谁的：照样算在打 Boss（飞走、少说话），只是没有名字和血量
                         found = { name = "Boss", key = U.addr(w) }
@@ -111,6 +152,44 @@ function GS:_scanBoss()
         if found then break end
     end
     return found
+end
+
+-- 问攻略时扫一次附近的敌人（不在每帧里，只在陪伴程序要的时候跑一次）：
+-- 没开打、血条还没出来时，靠它认出眼前是哪个 Boss。返回最近的若干个活着的角色：名字、类名、血量、距离、坐标。
+-- radius <= 0 表示整张图（实机确认“Boss 开打前是不是已经站在场地里”用）。
+function GS:scanNearby(pawn, radius, limit)
+    local cfg = self.cfg
+    local me = U.vec(U.call(pawn, "K2_GetActorLocation"))
+    if not me then return {} end
+    local meKey = U.addr(pawn)
+    local out, seen = {}, {}
+    for _, cls in ipairs(cfg.NearbyScanClasses or { "Character" }) do
+        local ok, list = pcall(FindAllOf, cls)
+        if ok and list then
+            for _, a in ipairs(list) do
+                pcall(function()
+                    if not U.valid(a) then return end
+                    local key = U.addr(a)
+                    if not key or key == meKey or seen[key] then return end
+                    seen[key] = true
+                    local p = U.vec(a:K2_GetActorLocation())
+                    if not p then return end
+                    local dx, dy, dz = p.X - me.X, p.Y - me.Y, p.Z - me.Z
+                    local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                    if radius and radius > 0 and d > radius then return end
+                    local hp, mx = readHealth(a)
+                    if not mx or (hp and hp <= 0) then return end   -- 没有血量的（NPC、道具）和死了的不要
+                    local cn
+                    pcall(function() cn = a:GetClass():GetFName():ToString() end)
+                    out[#out + 1] = { name = prettyName(a), cls = cn, hp = hp, max = mx, d = math.floor(d),
+                                      x = math.floor(p.X), y = math.floor(p.Y), z = math.floor(p.Z) }
+                end)
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.d < b.d end)
+    while #out > (limit or 12) do out[#out] = nil end
+    return out
 end
 
 -- 诊断：屏幕上名字像血条的控件类名（开打时调，最多每分钟一次、每局 5 次，不在每帧里）

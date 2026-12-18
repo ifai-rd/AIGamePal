@@ -96,6 +96,15 @@ ACKS = {
 ACK_DELAY = {"look": 1.5, "guide": 2.0, "think": 2.5}   # 只有真想得慢才应一声（12-12：每问都垫一句，占了四成的话）
 # 问路：还认不出在哪片区域时不准编路线（#39：实测把陆家村的攻略套到别的地方，编出“红光的稻草人”）
 WHERE_RE = re.compile(r"往哪|去哪|怎么走|走哪|下一步|接下来(?:去|干|做)|路线|哪条路|迷路|找不到路|出口在")
+# 问的是“正在打的这个”（没点名）。12-18 站长：死了以后问“这个 Boss 怎么打”，她拿区域名去搜，
+# 讲成了同一片区域的另一个 Boss。没点名时要么用最近在打的那个，要么问一句，不能随便挑一段。
+BOSS_REF_RE = re.compile(r"boss|首领|这个|这只|这家伙|这货|它|他|她|这关|怎么过|怎么打|打不过|打不赢", re.I)
+BOSS_WORD_RE = re.compile(r"boss|首领|它|他|这只|这家伙|这货", re.I)
+RECENT_BOSS_SECONDS = 600     # 血条没了（死了、跑了）以后，多久内还算“正在打的那个”
+BOSS_ASK_SECONDS = 90         # 问了“哪个 Boss”以后，多久内玩家报的名字算回答
+BOSS_SPOT_RADIUS = 4000       # 离记下的 Boss 位置多近（厘米，40 米）算“站在它跟前”
+SCAN_WAIT_SECONDS = 1.2       # 问攻略时等 mod 扫附近敌人最多多久
+CJK_RE = re.compile(r"[一-鿿]")
 
 WHERE_LINES = (
     "{me}还认不出这是哪片地方，路可不敢乱指，{call}先打开地图看看吧。",
@@ -287,6 +296,8 @@ class Brain:
         self._last_event: dict[str, float] = {}
         self._user_last = time.time()
         self.session = {"start": time.time(), "deaths": 0, "beaten": [], "met": []}
+        self._recent_boss_seen = None   # (名字, 时间)：最近一次在打的 Boss，血条没了也记着
+        self._boss_ask = None           # (代号, 时间)：刚问过玩家“在打哪个 Boss”
         self.recent: deque = deque(maxlen=30)      # 最近说过的事件台词，防撞车
         self.pool: dict[str, list[str]] = {}       # 空闲时备好的台词，键见 lines.POOL_DESC
         self.line_pool = bool(cfg["banter"].get("line_pool", True))
@@ -653,6 +664,15 @@ class Brain:
     def game_event(self, ev: dict):
         kind = ev.get("type", "")
         now = time.time()
+        if ev.get("boss"):
+            ev["boss"] = self.boss_cn(ev["boss"]) or ev["boss"]   # 认得的内部代号换成中文名，档案和台词都用中文
+            if kind == "boss_gone" and ev.get("likelyDefeated"):
+                if (getattr(self, "_recent_boss_seen", None) or ("", 0))[0] == ev["boss"]:
+                    self._recent_boss_seen = None
+            elif kind in ("boss_appeared", "player_died", "low_hp", "big_hit", "boss_gone"):
+                self._recent_boss_seen = (ev["boss"], now)
+            if kind == "boss_appeared":
+                self._remember_spot(ev["boss"])
         self._events.append((now, kind))
         if kind in FIGHT_EVENTS:
             self._last_fight = now
@@ -934,7 +954,7 @@ class Brain:
             bh = ""
             if s.get("bossHp") is not None and s.get("bossHpMax"):
                 bh = f"，Boss 剩余血量 {100 * s['bossHp'] / max(1, s['bossHpMax']):.0f}%"
-            bits.append(f"正在打 Boss：{s['boss']}{bh}")
+            bits.append(f"正在打 Boss：{self.boss_cn(s['boss']) or '（名字没认出来，别猜是谁）'}{bh}")
         elif s.get("combat"):
             bits.append("正在战斗")
         bits.append(f"本次游戏已玩 {s.get('sessionMinutes', 0)} 分钟，本次死亡 {s.get('deaths', 0)} 次")
@@ -1358,18 +1378,27 @@ class Brain:
             return
         # 只因为提到 Boss 就当问攻略不行：“你先别说了，我打 Boss”是要她安静（#41 复测两次都被当成问攻略）
         asks_quiet = self_tune.USER_ASK_RE.search(text) and not GUIDE_WORDS.search(re.sub(r"boss|首领", "", text, flags=re.I))
-        if GUIDE_WORDS.search(text) and not img and not asks_quiet and not striking:
+        # 刚问过“在打哪个 Boss”，这句报了名字（“彭猛”）：算问攻略，顺便记住游戏里这个代号叫什么
+        answered = None if (img or striking) else self._boss_answer(text)
+        if (GUIDE_WORDS.search(text) or answered) and not img and not asks_quiet and not striking:
             mode = "guide"
             tools = None
             # 问的是哪个 Boss：问题里点名的，或者正在打的（“这关怎么过”）。资料里得真提到它才算查到，
             # 不然小模型会把别的 Boss 的打法、通用机制套上去（实测编出“红点连击三下破防”）
-            names = self._bosses_in(text)
-            q = text
-            if not names:
-                cur = (self.link.state() or {}).get("boss") if self.link else None
-                if cur and re.search(r"这关|这个|它|怎么过|怎么打|打不过", text):
-                    names, q = {cur}, f"{cur} {text}"
+            names = {answered} if answered else self._bosses_in(text)
+            q = f"{answered} 打法 {text}" if answered else text
             region = self.map_cn(((self.link.state() if self.link else {}) or {}).get("map"))
+            if not names and BOSS_REF_RE.search(text):
+                code = self._identify_boss(region)
+                cn = self.boss_cn(code)
+                if cn:
+                    names, q = {cn}, f"{cn} {text}"
+                elif code or BOSS_WORD_RE.search(text):
+                    # 在打 Boss 但叫不出名字，或者问“这个 Boss”却不知道是哪个：问一句。
+                    # 不拿区域名去搜，那样会把同一片区域别的 Boss 的打法讲出来（12-18 站长反馈）
+                    self._answer_started = True
+                    self._ask_which_boss(code, region)
+                    return
             if region and region not in q:
                 q = f"{region} {q}"   # 先找这片区域的攻略（02 悲泣溪谷、03 陆家村……按区域分的文件）
             ref, confident = self._lookup_scored(q)
@@ -1522,6 +1551,7 @@ class Brain:
         s = (self.link.state() if self.link else {}) or {}
         boss = s.get("boss") or ""
         fighting = bool(boss or s.get("combat"))
+        boss_name = self.boss_cn(boss)
         limit = ("\n正在打架：只说一句，三十字以内，先说最要紧的。" if fighting
                  else "\n没在打架：最多两句。")
         bits = [LOOK_ORDER.format(limit=limit)]
@@ -1533,16 +1563,16 @@ class Brain:
             bh = ""
             if s.get("bossHp") is not None and s.get("bossHpMax"):
                 bh = f"，Boss 血量{_hp_words(s['bossHp'] / max(1, s['bossHpMax']))}"
-            state.append(f"正在打 Boss：{boss}{bh}")
+            state.append(f"正在打 Boss：{boss_name or '（名字没认出来，别猜是谁）'}{bh}")
         elif s.get("combat"):
             state.append("正在和小怪打")
         if s.get("hp") is not None and s.get("hpMax"):
             state.append(f"玩家血量{_hp_words(s['hp'] / max(1, s['hpMax']))}")
         state.append(f"这次死了 {s.get('deaths', 0)} 次")
         bits.append("【游戏状态】" + "；".join(state) + "。")
-        if boss:
-            ref, ok = self._lookup_scored(f"{boss} 打法")
-            if ref and ok and boss in ref:
+        if boss_name:
+            ref, ok = self._lookup_scored(f"{boss_name} 打法")
+            if ref and ok and boss_name in ref:
                 bits.append("【攻略，只能用这里写的招式】\n" + ref[:900])
         return fighting, "\n".join(bits)
 
@@ -1581,12 +1611,215 @@ class Brain:
         return name in self._guide_text
 
     def _bosses_in(self, text: str) -> set[str]:
+        """玩家这句话里点名的 Boss：档案里的、正在打的、攻略本里写了的（别名也算，比如“斧老大”）。"""
         mem = self.memory.data
         known = set((mem.get("bosses") or {}).keys()) | set((mem.get("boss_log") or {}).keys())
-        cur = (self.link.state() or {}).get("boss") if self.link else None
+        cur = self.boss_cn(self._current_boss())
         if cur:
             known.add(cur)
-        return {b for b in known if b and len(b) >= 2 and b in text}
+        found = {b for b in known if b and len(b) >= 2 and b in text}
+        for b in self._guide_bosses():
+            hit = next((a for a in b["aliases"] if a in text), None)
+            if hit:
+                found.add(hit)
+        return found
+
+    def _guide_bosses(self) -> list[dict]:
+        """攻略本里写了的 Boss：从“# Boss 斧老大 彭猛（斧师 彭猛）打法”这种标题里读出名字和别名。"""
+        if getattr(self, "_guide_boss_cache", None) is not None:
+            return self._guide_boss_cache
+        out = []
+        folder = getattr(getattr(self.guides, "local", None), "folder", None)
+        gd = Path(folder) if folder else Path(__file__).resolve().parents[1] / "guides"
+        for f in sorted(gd.glob("*.md")) if gd.is_dir() else []:
+            for line in f.read_text(encoding="utf-8", errors="ignore").splitlines():
+                m = re.match(r"^#{1,6}\s*Boss\s+(.+)", line)
+                if not m:
+                    continue
+                head = re.split(r"\s+打法", m.group(1))[0].strip()
+                main = head.split("（")[0].strip()
+                words = re.split(r"[\s（）()/、与]+", head)
+                aliases = [w for w in words if len(w) >= 2 and CJK_RE.search(w) and w not in ("面具", "隐藏", "位置")]
+                if main and CJK_RE.search(main):
+                    out.append({"name": main, "aliases": aliases, "source": f.stem})
+        self._guide_boss_cache = out
+        return out
+
+    def boss_cn(self, code) -> str:
+        """游戏给的 Boss 名字 → 中文名。mod 读到的多半是内部代号（英文），攻略本里是中文，对不上就查不到、还会认错。
+        本来就是中文的直接用；代号按 角色自己的 [boss_names] > 自动记住的 > guides/bosses.toml 换；都没有返回空。"""
+        if not code:
+            return ""
+        code = str(code)
+        if CJK_RE.search(code):
+            return code
+        own = (self.persona.get("boss_names", default={}) or {}).get(code)
+        if own:
+            return own
+        learned = (self.memory.data.get("boss_names") or {}).get(code)
+        if learned:
+            return learned
+        if not hasattr(self, "_bosses_file"):
+            self._bosses_file = {}
+            try:
+                from .config import APP_DIR, load_toml
+                f = APP_DIR / "guides" / "bosses.toml"
+                if f.exists():
+                    self._bosses_file = load_toml(f)
+            except Exception as e:  # noqa: BLE001
+                log.debug("读 Boss 名字表失败：%s", e)
+        return str(self._bosses_file.get(code, "") or "")
+
+    def _current_boss(self) -> str:
+        """正在打的 Boss：血条在就用血条的；血条没了（刚死、刚跑开）就用十分钟内最后打的、还没打过的那个。"""
+        cur = (self.link.state() or {}).get("boss") if self.link else None
+        if cur:
+            return cur
+        seen = getattr(self, "_recent_boss_seen", None)
+        if seen and time.time() - seen[1] < RECENT_BOSS_SECONDS:
+            return seen[0]
+        return ""
+
+    def _identify_boss(self, region: str = "") -> str:
+        """玩家问“这个 Boss 怎么打”却没点名：按准度依次试，拿不准就返回空（然后问玩家，不随便挑）。
+        1 血条  2 扫附近的敌人（没开打也行）  3 记下的 Boss 位置  4 十分钟内刚打过的  5 这片区域只剩一个没打过的"""
+        s = (self.link.state() if self.link else {}) or {}
+        tries = (("血条", lambda: s.get("boss") or ""),
+                 ("附近", self._boss_nearby),
+                 ("位置", lambda: self._boss_by_spot(s)),
+                 ("刚才", self._current_boss),
+                 ("排除法", lambda: self._only_left(region)))
+        for why, f in tries:
+            try:
+                name = f()
+            except Exception as e:  # noqa: BLE001
+                log.debug("认 Boss（%s）出错：%s", why, e)
+                name = ""
+            if name:
+                log.info("认 Boss：%s（靠%s）", name, why)
+                return name
+        return ""
+
+    def _boss_nearby(self) -> str:
+        """让 mod 扫一次附近活着的敌人，挑最近的那个像 Boss 的：攻略本里认得的名字、名字带 Boss、或者血量比周围的高一大截。"""
+        if not self.link or not (self.link.state() or {}).get("inGame"):
+            return ""
+        rid = f"{time.time():.3f}"
+        self.link.send("scan_nearby", rid)
+        end = time.time() + getattr(self, "_scan_wait", SCAN_WAIT_SECONDS)
+        lst = None
+        while time.time() < end:
+            nb = (self.link.state() or {}).get("nearby") or {}
+            if nb.get("id") == rid:
+                lst = nb.get("list") or []
+                break
+            time.sleep(0.05)
+        if not lst:
+            return ""
+        maxes = sorted(float(e.get("max") or 0) for e in lst)
+        median = maxes[len(maxes) // 2] if maxes else 0
+        guide_names = {a for b in self._guide_bosses() for a in [b["name"], *b["aliases"]]}
+        for e in sorted(lst, key=lambda e: e.get("d") or 0):
+            name = str(e.get("name") or "")
+            cn = self.boss_cn(name)
+            mx = float(e.get("max") or 0)
+            if (cn and (cn in guide_names or self._known_name(cn))) \
+                    or re.search(r"boss", f"{name} {e.get('cls') or ''}", re.I) \
+                    or (len(lst) >= 3 and median > 0 and mx >= median * 4):
+                return name
+        return ""
+
+    def _remember_spot(self, boss: str):
+        """Boss 血条出来时，记下“这张图的这个位置是它”，下次走近、没开打也认得。"""
+        link = getattr(self, "link", None)
+        s = (link.state() if link else {}) or {}
+        pos, m = s.get("pos"), s.get("map")
+        if not (pos and m and boss) or boss == "Boss":
+            return
+        try:
+            xyz = [round(float(pos[k])) for k in ("X", "Y", "Z")]
+        except (KeyError, TypeError, ValueError):
+            return
+        spots = self.memory.data.setdefault("boss_spots", {}).setdefault(m, {})
+        if spots.get(boss) != xyz:
+            spots[boss] = xyz
+            self.memory.save()
+
+    def _spots(self, m: str) -> dict:
+        """这张图上知道位置的 Boss：guides/boss_spots.toml（实测填的）+ 自己记下的。"""
+        if not hasattr(self, "_spots_file"):
+            self._spots_file = {}
+            try:
+                from .config import APP_DIR, load_toml
+                f = APP_DIR / "guides" / "boss_spots.toml"
+                if f.exists():
+                    self._spots_file = load_toml(f)
+            except Exception as e:  # noqa: BLE001
+                log.debug("读 Boss 位置表失败：%s", e)
+        out = dict(self._spots_file.get(m, {}) or {})
+        out.update((self.memory.data.get("boss_spots") or {}).get(m, {}) or {})
+        return out
+
+    def _boss_by_spot(self, s: dict) -> str:
+        pos, m = s.get("pos"), s.get("map")
+        if not (pos and m):
+            return ""
+        try:
+            x, y, z = (float(pos[k]) for k in ("X", "Y", "Z"))
+        except (KeyError, TypeError, ValueError):
+            return ""
+        beaten = set(self._beaten_names().split("、"))
+        best, bd = "", BOSS_SPOT_RADIUS
+        for name, p in self._spots(m).items():
+            if self.boss_cn(name) in beaten or name in beaten:
+                continue
+            try:
+                d = ((x - p[0]) ** 2 + (y - p[1]) ** 2 + (z - p[2]) ** 2) ** 0.5
+            except (TypeError, IndexError):
+                continue
+            if d < bd:
+                best, bd = name, d
+        return best
+
+    def _only_left(self, region: str) -> str:
+        """这片区域攻略本里的 Boss，去掉打过的只剩一个：就是它。"""
+        if not region:
+            return ""
+        beaten = set(self._beaten_names().split("、"))
+        left = [b["name"] for b in self._guide_bosses() if region in b["source"]
+                and not any(a in beaten for a in b["aliases"] + [b["name"]])]
+        return left[0] if len(left) == 1 else ""
+
+    def _ask_which_boss(self, code: str, region: str):
+        """不知道是哪个 Boss：问一句，顺便报出这片区域还没打过的几个，玩家说名字就行。"""
+        self._boss_ask = (code or "", time.time())
+        beaten = set(self._beaten_names().split("、"))
+        cands = [b["name"] for b in self._guide_bosses() if region and region in b["source"]
+                 and not any(a in beaten for a in b["aliases"] + [b["name"]])][:4]
+        me, call = self.persona.names["me"], self.persona.names["call"]
+        if cands:
+            line = f"{call}在打哪个 Boss 呀？{region}这边有{'、'.join(cands)}，说个名字{me}马上翻攻略本。"
+        else:
+            line = f"{call}在打哪个 Boss 呀？说个名字，{me}去翻攻略本。"
+        log.info("问攻略：不知道是哪个 Boss（游戏给的名字：%s），先问玩家", code or "无")
+        self._say_plain(line)
+
+    def _boss_answer(self, text: str) -> str:
+        """刚问过“哪个 Boss”，玩家报了名字：返回攻略本里的名字，并记住游戏代号 → 中文名（下次直接认得）。"""
+        ask = getattr(self, "_boss_ask", None)
+        if not ask or time.time() - ask[1] > BOSS_ASK_SECONDS:
+            return ""
+        hits = {b["name"] for b in self._guide_bosses() if any(a in text for a in b["aliases"])}
+        if len(hits) != 1:
+            return ""
+        name = hits.pop()
+        self._boss_ask = None
+        code = ask[0]
+        if code and code != "Boss" and not CJK_RE.search(code):
+            self.memory.data.setdefault("boss_names", {})[code] = name
+            self.memory.save()
+            log.info("记住了 Boss 名字：%s = %s", code, name)
+        return name
 
     def _lookup(self, query: str) -> str:
         return self._lookup_scored(query)[0]
