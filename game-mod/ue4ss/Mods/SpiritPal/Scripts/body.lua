@@ -624,7 +624,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             dozeFx = self.cfg.DozeFx, dozeDur = self.cfg.DozeDur, bubbleHz = self.cfg.BubbleHz, zzzYawSign = self.cfg.ZzzYawSign,
             actU = (actKey and self.acts and self.acts.cur == actKey) and self.acts:progress() or nil,
             rotor = self.cfg.Rotor, rotorHz = self.cfg.RotorHz, rotorFastHz = self.cfg.RotorFastHz, rotorDozeHz = self.cfg.RotorDozeHz, rotorTau = self.cfg.RotorTau, rotorAxis = self.cfg.RotorAxis,
-            eyesClosed = (actKey == "doze") or (self.cfg.PoseForce == "doze"), flowPerFrame = self.cfg.HumanFlowPerFrame, flowAmp = self.cfg.HumanFlowAmp, bobHz = cfgM.HumanLayer and cfgM.HDBobHz or nil, talkPose = (self.cfg.HumanTalkPose or 0) > 0, talkGesture = (self.cfg.HumanTalkGesture or 0) > 0, gestureEvery = self.cfg.HumanGestureEvery, gestureRest = self.cfg.HumanGestureRest, skipSame = (self.cfg.PoseSkipSame or 0) > 0, gestureMax = self.cfg.HumanGestureMax, actPoses = (self.cfg.HumanActPoses or 0) > 0, flowDebug = (self.cfg.HumanFlowDebug or 0) > 0,
+            eyesClosed = (actKey == "doze") or (self.cfg.PoseForce == "doze"), flowPerFrame = self.cfg.HumanFlowPerFrame, flowAmp = self.cfg.HumanFlowAmp, bobHz = cfgM.HumanLayer and cfgM.HDBobHz or nil, talkPose = (self.cfg.HumanTalkPose or 0) > 0, talkGesture = (self.cfg.HumanTalkGesture or 0) > 0, gestureEvery = self.cfg.HumanGestureEvery, gestureRest = self.cfg.HumanGestureRest, skipSame = (self.cfg.PoseSkipSame or 0) > 0, gestureMax = self.cfg.HumanGestureMax, actPoses = (self.cfg.HumanActPoses or 0) > 0, flowDebug = (self.cfg.HumanFlowDebug or 0) > 0, poseDebug = (self.cfg.PoseDebug or 0) > 0,
         })
     end
     for pi_, p in ipairs(self.parts) do

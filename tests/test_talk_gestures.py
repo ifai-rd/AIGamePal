@@ -105,3 +105,22 @@ def test_rig_and_pose_table_have_gestures_and_fingers():
     for g in ("talka", "talkb", "talkc", "talkd", "talke"):
         assert f"        {g} = {{" in pose, g
     assert '"fingers.L"' not in pose, "手指在每个姿势里都一样收拢，不进姿势表（不多调引擎）"
+
+
+def test_pose_debug_logs_readback():
+    L = new_lua()
+    _with_gestures(L)
+    L.execute(r'''
+    LOGS = {}
+    local U = require("util")
+    local old = U.log
+    U.log = function(s) LOGS[#LOGS + 1] = s end
+    for i = 1, 300 do
+      P.pose(PET, { part = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end, frame = i, dt = 1 / 60,
+        st = { speed = 0 }, talking = false, blend = 0.45, hold = 0, flowPerFrame = 2, poseDebug = true })
+    end
+    U.log = old
+    ''')
+    logs = [s for s in L.eval("LOGS").values() if "姿势排查" in s]
+    assert len(logs) >= 2, logs
+    assert "forearm.R 差" in logs[0] and "第1帧" in logs[0] and "第60帧" in logs[1]

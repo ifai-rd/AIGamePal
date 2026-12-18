@@ -542,6 +542,7 @@ function M.pose(pet, m)
     M.rotorStep(pet, m)
     M.dozeStep(pet, m)
     local done = M.poseStep(pet, P, m)
+    if m.poseDebug and P then M.poseDebug(pet, P, m) end
     if m.flowDebug and P and P.flowOf and P.flowOf["twintail3.L"] then M.flowDebug(pet, P, m, done) end
     local flowing = M.flowStep(pet, P, m, done) > 0 or (P and P.flow and #P.flow > 0 and (m.flowPerFrame or 2) > 0)
     local roles = pet.roles or {}
@@ -1185,6 +1186,32 @@ function M.gestureStep(P, m)
         if P.gT >= e.t0 and P.gT < e.t1 then return e.g end
     end
     return nil
+end
+
+-- 排查（PoseDebug=1，默认关）：12-18 实机站姿两只手掌心朝向不一样，Blender 里是对称的。
+-- 每次姿势切换完、以及之后 1 秒，读回手臂各骨头在游戏里的实际朝向（组件空间），和该设的比，差多少度写进日志
+M.DEBUG_BONES = { "arm_l", "arm_r", "forearm.L", "forearm.R", "hand.L", "hand.R" }
+function M.poseDebug(pet, P, m)
+    if P.t < 1 then P.dbgN = nil return end
+    P.dbgN = (P.dbgN or 0) + 1
+    if P.dbgN ~= 1 and P.dbgN ~= 60 then return end
+    local target = (P.to and P.lib.poses[P.to]) or {}
+    local parts = {}
+    for _, b in ipairs(M.DEBUG_BONES) do
+        if P.rest[b] then
+            local tq = target[b]
+            tq = tq and { X = tq[1], Y = tq[2], Z = tq[3], W = tq[4] } or M.ID
+            local want = M.qmul(tq, P.rest[b])
+            local rot = U.call(pet.comp, "GetBoneRotationByName", P.fname[b] or FName(b), 1)
+            if rot then
+                local got = M.rotToQuat(rot)
+                local d = math.abs(want.X * got.X + want.Y * got.Y + want.Z * got.Z + want.W * got.W)
+                parts[#parts + 1] = string.format("%s 差 %.1f° 实际(%.3f,%.3f,%.3f,%.3f) 应为(%.3f,%.3f,%.3f,%.3f)", b,
+                    2 * math.deg(math.acos(math.min(1, d))), got.X, got.Y, got.Z, got.W, want.X, want.Y, want.Z, want.W)
+            end
+        end
+    end
+    U.log(string.format("姿势排查 %s 第%d帧：%s", tostring(P.to or "飞行"), P.dbgN, table.concat(parts, "；")))
 end
 
 local function isTalk(x) return type(x) == "string" and x:sub(1, 4) == "talk" end
