@@ -148,8 +148,11 @@ JOINTS = {**JOINTS, **MODEL_JOINTS.get(NAME.lower(), {})}
 # 手指（12-18 站长：手指一直张着、有点呆）：手掌后半截单独一根骨头 fingers，四指连着一起弯（没有一根根的指骨）。
 # 手骨缩到指根，指骨从指根到原来的手尖。所有姿势里手指都自然收拢 FINGER_CURL 度（静止姿势也一样），
 # 所以姿势表里手指相对手不转，不多调引擎；小动物的手太短，不加
-FINGER_KNUCKLE = 0.45   # 指根在手骨的这个比例处（从手腕算）
-FINGER_CURL = float(argv[argv.index("--finger-curl") + 1]) if "--finger-curl" in argv else 35.0
+# 12-18 实机第一版：绕前后轴弯了 35°，薇莉瑟的手掌其实朝前，手指是往小指那边侧着折的，像断了。
+# 改成按手的网格算手掌朝向（见 skin），绕指根那条横线往掌心弯，角度也收小
+FINGER_KNUCKLE = 0.58   # 指根在手骨的这个比例处（从手腕算）。薇莉瑟的手掌顶点在 0.3～0.6，手指从 0.6 开始
+FINGER_CURL = float(argv[argv.index("--finger-curl") + 1]) if "--finger-curl" in argv else 18.0
+FINGER_AXIS = {}   # 每只手往掌心弯绕的轴（A 字站姿里，世界坐标），skin 时按手的网格算
 if not CREATURE:
     _h, _t = (Vector(v) for v in JOINTS["hand.L"])
     _k = _h + (_t - _h) * FINGER_KNUCKLE
@@ -569,10 +572,38 @@ def skin(obj, rig, co, groups):
         if base == "skirt":
             _skin_skirt(p, idx, bones, vg)
             continue
+        if base == "finger" and N("fingers." + side) in bones:
+            _skin_fingers(p, idx, side, bones, vg)
+            continue
         names = [N(n.format(s=side)) for n in ALLOWED[base]]
         d = np.stack([seg_dist(p, *bones[n])[0] * BIAS.get(n, 1.0) for n in names], 1)
         w = 1.0 / (d + 0.004) ** 4
         _assign(w, names, idx, vg)
+
+
+def _skin_fingers(p, idx, side, bones, vg):
+    """手：按沿手骨的位置分给手掌和手指，指根前后一小段渐变（不是按距离，不然指根折出一道硬棱）。
+    再算手掌朝向：手的网格是扁的，最薄的方向是手掌法线；指尖本来就往掌心那边弯一点，用它定正负。
+    手指往掌心弯 = 绕 (手的方向 × 掌心方向) 转"""
+    h0 = bones[N("hand." + side)][0]
+    t1 = bones[N("fingers." + side)][1]
+    L = np.linalg.norm(t1 - h0)
+    d = (t1 - h0) / L
+    t = (p - h0) @ d / L
+    k = FINGER_KNUCKLE
+    wf = np.clip((t - (k - 0.08)) / 0.18, 0, 1)
+    wf = wf * wf * (3 - 2 * wf)
+    _assign(np.stack([1 - wf + 1e-6, wf + 1e-6], 1), [N("hand." + side), N("fingers." + side)], idx, vg)
+    c = p - p.mean(0)
+    n = np.linalg.eigh(c.T @ c)[1][:, 0]
+    n = n - d * (n @ d)
+    n /= np.linalg.norm(n)
+    tips = t > k + 0.1
+    off = float(((p[tips] - h0) @ n).mean()) if tips.any() else 0.0
+    palm = n if off > 0 else -n
+    ax = np.cross(d, palm)
+    FINGER_AXIS[side] = tuple(ax / np.linalg.norm(ax))
+    print(f"手 {side}：掌心朝 {tuple(round(float(x), 2) for x in palm)}，手指弯曲轴 {tuple(round(float(x), 2) for x in FINGER_AXIS[side])}")
 
 
 def _skin_skirt(p, idx, bones, vg):
@@ -620,9 +651,10 @@ def rotate_bone(rig, name, axis, deg):
     pb = rig.pose.bones[N(name)]
     bpy.context.view_layer.update()
     head = pb.matrix.to_translation()
-    if axis == "curl":   # 手指弯曲：A 字站姿里绕前后轴（Y），手转了就跟着手转
+    if axis == "curl":   # 手指往掌心弯：绕 skin 时算好的轴（A 字站姿里），手转了就跟着手转
         par = pb.parent
-        axis = (par.matrix.to_3x3() @ par.bone.matrix_local.to_3x3().inverted()) @ Vector(Y)
+        side = name.rsplit(".", 1)[-1]
+        axis = (par.matrix.to_3x3() @ par.bone.matrix_local.to_3x3().inverted()) @ Vector(FINGER_AXIS.get(side, Y))
     r = Matrix.Rotation(math.radians(deg), 4, Vector(axis).normalized())
     pb.matrix = Matrix.Translation(head) @ r @ Matrix.Translation(-head) @ pb.matrix
     bpy.context.view_layer.update()
@@ -649,7 +681,7 @@ def apply_pose(rig, ops, lift=0.0, turn=0.0):
     root = rig.pose.bones["root"]
     root.matrix = Matrix.Translation((0, 0, lift)) @ Matrix.Rotation(math.radians(turn), 4, "Z") @ root.matrix
     if ops and not CREATURE:   # 手指自然收拢（每个姿势都一样，所以相对手不转）
-        ops = list(ops) + [(f"fingers.{s}", "curl", FINGER_CURL * sg) for s, sg in (("L", 1), ("R", -1))]
+        ops = list(ops) + [(f"fingers.{s}", "curl", FINGER_CURL) for s in ("L", "R")]
     ops = [op for op in ops if N(op[0]) in rig.pose.bones]   # 小动物没有双马尾、裙摆，那些转角跳过
     order = sorted(range(len(ops)), key=lambda i: (bone_depth(rig, ops[i][0]), i))
     for i in order:

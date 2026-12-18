@@ -1142,17 +1142,22 @@ function M.isLegBone(b)
 end
 
 -- 每帧调用：选姿势、切换中就把表里的骨头设一遍。返回这一帧已经设过的骨头 { 名字 = true }
-M.GESTURES = { "talka", "talkb", "talkc", "talkb" }   -- 先伸右手，再两手，再伸左手，再两手
+-- 12-18 站长第二次：说话时抬起来做几个动作就行，不要一直举着。做一个、放下歇一会儿、再做下一个，一句话最多 gestureMax 个
+M.GESTURES = { "talka", "talkc", "talkb" }   -- 先伸右手，再伸左手，再两手
 
--- 说话手势轮到哪一个（说话中每 gestureEvery 秒换下一个；不说话就回到第一个，下次开口先伸手）
+-- 说话手势：现在该摆哪个（nil = 放下歇着）。每个手势摆 gestureEvery 秒，再放下 gestureRest 秒；
+-- 不说话就从头来，下次开口先伸手
 function M.gestureStep(P, m)
     if not m.talkGesture or not m.talking then
-        P.gI, P.gT = 1, 0
+        P.gN, P.gT = 0, 0
         return nil
     end
-    P.gI, P.gT = P.gI or 1, (P.gT or 0) + (m.dt or 1 / 60)
-    if P.gT >= (m.gestureEvery or 1.6) then P.gI, P.gT = P.gI % #M.GESTURES + 1, 0 end
-    return M.GESTURES[P.gI]
+    P.gN, P.gT = P.gN or 0, (P.gT or 0) + (m.dt or 1 / 60)
+    local on, off = m.gestureEvery or 1.4, m.gestureRest or 1.4
+    local n = math.floor(P.gT / (on + off))            -- 第几个手势（从 0 数）
+    if n >= math.min(m.gestureMax or 3, 9) then return nil end
+    if P.gT - n * (on + off) >= on then return nil end  -- 歇着
+    return M.GESTURES[n % #M.GESTURES + 1]
 end
 
 local function isTalk(x) return type(x) == "string" and x:sub(1, 4) == "talk" end

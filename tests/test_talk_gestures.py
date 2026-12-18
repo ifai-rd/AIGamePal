@@ -22,16 +22,18 @@ def _with_gestures(L):
     ''')
 
 
-def test_gestures_cycle_while_talking():
+def test_gestures_a_few_then_rest():
+    """12-18 站长第二次：抬起来做几个动作就行，不要一直举着。做一个放下歇一会儿，一句话最多 3 个。"""
     L = new_lua()
     _with_gestures(L)
-    seq = []
-    L.execute("G = {}")
-    for i in range(int(60 * 7)):
-        g = L.eval(f"P.gestureStep(PET.poses, {{ talkGesture = true, talking = true, dt = 1 / 60, gestureEvery = 1.6 }})")
+    seq, up = [], 0
+    for i in range(int(60 * 15)):
+        g = L.eval("P.gestureStep(PET.poses, { talkGesture = true, talking = true, dt = 1 / 60 })")
+        up += 1 if g else 0
         if not seq or seq[-1] != g:
             seq.append(g)
-    assert seq[:5] == ["talka", "talkb", "talkc", "talkb", "talka"], seq
+    assert seq == ["talka", None, "talkc", None, "talkb", None], seq
+    assert up / (60 * 15) < 0.35, "说话时大部分时间手是放下的"
     assert L.eval("P.gestureStep(PET.poses, { talkGesture = true, talking = false, dt = 1 / 60 })") is None
     assert L.eval("P.gestureStep(PET.poses, { talkGesture = true, talking = true, dt = 1 / 60 })") == "talka", "下次开口先伸手"
     assert L.eval("P.gestureStep(PET.poses, { talkGesture = false, talking = true, dt = 1 / 60 })") is None
@@ -60,11 +62,11 @@ def test_gesture_switch_sets_only_moving_bones():
       end
     end
     RUNG(120, false, 0)          -- 先站稳
-    RUNG(60, true, 120)          -- 开口：stand → talka
+    RUNG(60, true, 120)          -- 开口：stand → talka（在第 1.4 秒前换完）
     NAMES = {}
-    RUNG(120, true, 180)         -- talka → talkb
+    RUNG(200, true, 180)         -- talka → 放下 → talkc
     ''')
-    assert L.eval("PET.poses.to") == "talkb"
+    assert L.eval("PET.poses.to") == "talkc"
     names = dict(L.eval("NAMES").items())
     assert names.get("forearm.L", 0) > 0 and names.get("forearm.R", 0) > 0, names
     roles = set(dict(L.eval("PET.bones or {}").items()))
