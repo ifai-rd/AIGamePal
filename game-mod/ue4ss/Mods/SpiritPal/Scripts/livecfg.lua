@@ -15,9 +15,9 @@ local NUM = {
     PetScale = { 0.01, 200 }, SizeBaseH = { 10, 200 }, SizeSideK = { 0, 3 }, SizeUpK = { 0, 2 }, SizeFootK = { 0, 2 }, SizeRunBackK = { 0, 3 }, SizeClearK = { 0, 2 }, SizeAvoidK = { 0, 2 }, SizeCorridorK = { 0, 2 }, PetCharMaterialSkip = { 0, 20 }, PetYaw = { -180, 180 }, PetFootOffset = { -100, 200 },
 }
 -- 改了这些键要把精灵重新生成一遍才看得到（虚幻打包的宠物：模型、大小、朝向、脚底高度）
-local REBUILD = { PetAsset = true, PetScale = true, SizeFootK = true, SizeBaseH = true, PetYaw = true, PetFootOffset = true, PetAnimate = true, PetMaterial = true, PetAnimMode = true, PetCharMaterialSkip = true, PetCharFill = true, PetCharTexture = true, PetCharMaterialMatch = true, PetCharScalar = true, PetCharSource = true, PetCharVector = true, PetMatScalars = true, PetMatFade = true, PetMatVectors = true, PetUnlitBrightness = true, PetBrightness = true, PetUnlitTexture = true, PetContrast = true, PetSaturation = true, PetUnlitSatSet = true, PetUnlitSatLevels = true, PetUnlitParent = true, PetUnlitTexParam = true, PetUnlitScalars = true, PetUnlitVectors = true, HumanMaterial = true }
+local REBUILD = { PetCharNeutral = true, PetCharDry = true, PetAsset = true, PetScale = true, SizeFootK = true, SizeBaseH = true, PetYaw = true, PetFootOffset = true, PetAnimate = true, PetMaterial = true, PetAnimMode = true, PetCharMaterialSkip = true, PetCharFill = true, PetCharTexture = true, PetCharMaterialMatch = true, PetCharScalar = true, PetCharSource = true, PetCharVector = true, PetMatScalars = true, PetMatFade = true, PetMatVectors = true, PetUnlitBrightness = true, PetBrightness = true, PetUnlitTexture = true, PetContrast = true, PetSaturation = true, PetUnlitSatSet = true, PetUnlitSatLevels = true, PetUnlitParent = true, PetUnlitTexParam = true, PetUnlitScalars = true, PetUnlitVectors = true, HumanMaterial = true }
 -- 头顶名字换了个键（ShowName）：老的 settings.txt 里存着 ShowNameTag = 1，默认改成不显示后不能被它顶回去
-local BOOL = { ShowBubble = true, HideInCombat = true, PetAnimate = true }
+local BOOL = { ShowBubble = true, HideInCombat = true, PetAnimate = true, PetCharNeutral = true, PetCharDry = true }
 local ALIAS = { ShowName = "ShowNameTag" }
 local COLOR = { BodyColor = "body", WingColor = "wing", AccentColor = "accent", HairColor = "hair" }
 -- 写空值表示清掉的键（12-17 实机：PoseForce=doze 后写空清不掉，一直在打瞌睡）
