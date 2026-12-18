@@ -45,7 +45,11 @@ TAG_RE = re.compile(r"^\s*[【\[]\s*(" + "|".join(EMOTE_TAGS) + r")\s*[】\]]\s*
 SENT_END = re.compile(r"([。！？!?…~～]+|\n)")
 
 GUIDE_WORDS = re.compile(r"攻略|怎么打|怎么过|打不过|打不赢|卡关|怎么破|怎么拿|在哪|哪里|怎么走|配装|加点|弱点|机制|打法|推荐|技巧|收集|位置|去哪"
-                         r"|阶段|招式|弹反|格挡|闪避|红光|蓝光|黑光|结局|支线|任务|怎么升级|升级|材料|boss|首领|怎么解|怎么开", re.I)
+                         r"|阶段|招式|弹反|格挡|闪避|红光|蓝光|黑光|结局|支线|任务|怎么升级|升级|材料|boss|首领|怎么解|怎么开"
+                         r"|错过|漏了|没拿|宝箱|好东西|隐藏|存档|怎么存|有什么用|怎么用", re.I)
+# 问的是眼前的状态（Boss 还剩多少血、我死了几次）：游戏数据里就有，按聊天答，不去翻攻略
+STATUS_RE = re.compile(r"还剩多少|剩多少血|几成血|多少血了|残血了吗|死了几次|死几次|怎么死的|玩了多久|打了多久|打了几次"
+                       r"|帮我记|记一下|记住|提醒我")   # 让她记事、提醒：也不是问攻略
 # 像 Boss 名的称号（血煞魔君、XX老祖……）：游戏、攻略、记录里都没有的就是她编的（#39）
 TITLE_NAME_RE = re.compile(r"[一-鿿]{1,4}(?:魔君|魔尊|魔王|妖王|尊者|老祖|天尊|鬼王|邪皇|魔头|教主)")
 # 自创的情绪标签、方括号旁白之类，念出来很怪
@@ -95,7 +99,11 @@ ACKS = {
 }
 ACK_DELAY = {"look": 1.5, "guide": 2.0, "think": 2.5}   # 只有真想得慢才应一声（12-12：每问都垫一句，占了四成的话）
 # 问路：还认不出在哪片区域时不准编路线（#39：实测把陆家村的攻略套到别的地方，编出“红光的稻草人”）
-WHERE_RE = re.compile(r"往哪|去哪|怎么走|走哪|下一步|接下来(?:去|干|做)|路线|哪条路|迷路|找不到路|出口在")
+WHERE_RE = re.compile(r"往哪|去哪|怎么走|走哪|下一步|接下来(?:去|干|做)|路线|哪条路|迷路|找不到路|出口在|走错|走反|绕路|走过头")
+# “下一步”也可能是在问 Boss 下一招（“这个 Boss 下一步会出什么招”）：这种不算问路
+# 接着上一个 Boss 追问：“那二阶段呢”“三阶段”“大招呢”“然后呢”
+FOLLOWUP_RE = re.compile(r"阶段|二阶|三阶|大招|连招|那招|这招|然后呢|还有呢|那.{0,6}呢")
+NOT_ROUTE_RE = re.compile(r"招|怎么打|怎么躲|怎么挡|boss|首领|它|他", re.I)
 # 问的是“正在打的这个”（没点名）。12-18 站长：死了以后问“这个 Boss 怎么打”，她拿区域名去搜，
 # 讲成了同一片区域的另一个 Boss。没点名时要么用最近在打的那个，要么问一句，不能随便挑一段。
 BOSS_REF_RE = re.compile(r"boss|首领|这个|这只|这家伙|这货|它|他|她|这关|怎么过|怎么打|打不过|打不赢", re.I)
@@ -109,7 +117,7 @@ CONVO_GAP = 180               # 多久没说话算新的一段对话（称呼只
 CJK_RE = re.compile(r"[一-鿿]")
 
 # 问“我现在在哪”：直接按游戏给的地图回答，不去查攻略（12-18 实机：被当成攻略联网搜，搜索站全 429，4 秒后只回了“我得翻翻本子”）
-HERE_RE = re.compile(r"(?:我|咱|咱们|我们)(?:现在|这会儿|目前)?(?:是)?在哪|这是哪|这是什么地方|这什么地方|这里是哪|这儿是哪|到哪了|在什么地方")
+HERE_RE = re.compile(r"(?:我|咱|咱们|我们)(?:现在|这会儿|目前)?(?:是)?在哪(?!\S{0,2}(?:能|可以|才能|才|买|拿|找|升|存|打|刷|学|换))|这是哪|这是什么地方|这什么地方|这里是哪|这儿是哪|到哪了|在什么地方")
 # 问“前面是什么 / 前面有什么”：按游戏状态答（区域 + 附近扫到的 Boss），不去查攻略（12-18 站长：她总说“幻影庄园”，是联网搜到的随便一篇）
 AHEAD_RE = re.compile(r"(?:前面|前方|前头|那边)(?:的)?(?:是|有|那个|这个)?(?:个)?(?:什么|啥|谁|哪)")
 HERE_UNKNOWN = (
@@ -735,7 +743,7 @@ class Brain:
             self.__dict__.setdefault("_half_seen", set()).discard(ev.get("boss"))
             if self.auto_look(f"Boss {ev.get('boss') or ''}出场了，看看画面，预判它会怎么打、该注意什么。"):
                 return
-        if self.moments() and not self._is_moment(kind, ev) and self.chattiness < 0.9:
+        if self.moments() and not self._is_moment(kind, ev) and getattr(self, "chattiness", 0.8) < 0.9:
             # 话多少调到 0.9 以上（玩家让她多说）：小事也能说，照样受冷却和最短间隔管着
             log.debug("事件 %s 不说：有事才说模式，这不算大事", kind)
             return
@@ -1355,6 +1363,8 @@ class Brain:
         # 一段对话的第一句没叫：先嘟囔一句写好的“你叫我什么？”，然后照常回答；接着聊的、回答她提问的不挑
         rule = None if (look or auto) else self.address()   # “看一眼”和自动搭话都不算玩家开口说话
         rule_note = rule.on_user(text, followup=self._is_followup()) if rule else ""
+        if rule and rule.state == AddressRule.WARNED and self_tune.LESS_RE.search(text):
+            rule.state = AddressRule.NORMAL   # 让她安静的话：不先嘟囔“你叫我什么”，直接照办
         if rule and rule.state == AddressRule.WARNED:
             self._say_plain(rule.warn_line(), remember=False)
         if self.llm_on and not auto:
@@ -1414,7 +1424,8 @@ class Brain:
             msgs[0]["content"] = self._system(
                 f"【玩家问{'前面是什么' if ahead else '自己在哪'}】游戏告诉你的（准确）：{'；'.join(facts)}。"
                 f"只按这些说，一两句；别编地名、剧情、地标和路线，不知道的就说不知道、让他按“看一眼”。")
-        if WHERE_RE.search(text) and not img and not self._region_known():
+        route_q = bool(WHERE_RE.search(text)) and not NOT_ROUTE_RE.search(text)
+        if route_q and not img and not self._region_known():
             self._answer_started = True
             self._say_plain(self._pick_fresh(WHERE_LINES, "where").format(me=self.persona.names["me"],
                                                                           call=self.persona.names["call"]))
@@ -1423,13 +1434,23 @@ class Brain:
         asks_quiet = self_tune.USER_ASK_RE.search(text) and not GUIDE_WORDS.search(re.sub(r"boss|首领", "", text, flags=re.I))
         # 刚问过“在打哪个 Boss”，这句报了名字（“彭猛”）：算问攻略，顺便记住游戏里这个代号叫什么
         answered = None if img else self._boss_answer(text)
-        if (GUIDE_WORDS.search(text) or answered) and not img and not asks_quiet and not here:
+        status_q = bool(STATUS_RE.search(text)) and not answered
+        if (GUIDE_WORDS.search(text) or answered) and not img and not asks_quiet and not here and not status_q:
             mode = "guide"
             tools = None
+            from .guides import GuideFinder
             # 问的是哪个 Boss：问题里点名的，或者正在打的（“这关怎么过”）。资料里得真提到它才算查到，
             # 不然小模型会把别的 Boss 的打法、通用机制套上去（实测编出“红点连击三下破防”）
             names = {answered} if answered else self._bosses_in(text)
-            q = f"{answered} 打法 {text}" if answered else text
+            last = getattr(self, "_last_guide_boss", None)
+            if (not names and last and time.time() - last[1] < CONVO_GAP and FOLLOWUP_RE.search(text)
+                    and not BOSS_WORD_RE.search(text)):
+                # 接着刚才那个 Boss 问（“那二阶段呢”“它大招怎么躲”之外没点名）：还是问那个 Boss，不拿区域名去搜别的
+                names = {last[0]}
+                text_q = f"{last[0]} {text}"
+            else:
+                text_q = None
+            q = f"{answered} 打法 {text}" if answered else (text_q or text)
             if not answered and len(names) == 1:
                 named = next(iter(names))
                 full = next((b["name"] for b in self._guide_bosses() if named == b["name"] or named in b["aliases"]), "")
@@ -1438,7 +1459,10 @@ class Brain:
                     if full not in q:
                         q = f"{full} {q}"
             region = self.map_cn(((self.link.state() if self.link else {}) or {}).get("map"))
-            if not names and BOSS_REF_RE.search(text):
+            # 问的是具体的事（“真结局怎么打”“这个药怎么升级”）又没提 Boss：不去认 Boss，
+            # 不然站在 Boss 旁边问真结局，会被当成问这个 Boss
+            about_boss = BOSS_WORD_RE.search(text) or not GuideFinder.specific(text)
+            if not names and BOSS_REF_RE.search(text) and about_boss:
                 code = self._identify_boss(region)
                 cn = self.boss_cn(code)
                 if cn:
@@ -1452,17 +1476,18 @@ class Brain:
             if region and region not in q:
                 q = f"{region} {q}"   # 先找这片区域的攻略（02 悲泣溪谷、03 陆家村……按区域分的文件）
             # 问得含糊（“前面是哪里”）又没对上 Boss：只查攻略本，不联网——网上搜出来的是随便一篇攻略
-            from .guides import GuideFinder
             ref, confident = self._lookup_scored(q, web=bool(names) or GuideFinder.specific(text))
             if confident and names and not any(n in ref for n in names):
                 log.info("查到的资料没提到 %s，按没查到处理", "、".join(names))
                 confident = False
+            if ref and confident and len(names) == 1:
+                self._last_guide_boss = (next(iter(names)), time.time())
             if ref and confident:
                 # 认出来是哪个 Boss 就明说（12-18 实机：日志里认出了追命，她却说“前面的 Boss 还没出来呢”）
                 who = (f"【玩家问的 Boss】是“{'、'.join(sorted(names))}”（游戏里认出来的，准确）。他问是谁就先报这个名字。\n"
                        if names else "")
                 msgs[0]["content"] = self._system(who + GUIDE_EXTRA.format(ref=ref)
-                                                  + (WHERE_EXTRA.format(beaten=self._beaten_names()) if WHERE_RE.search(text) else ""))
+                                                  + (WHERE_EXTRA.format(beaten=self._beaten_names()) if route_q else ""))
             else:
                 # 查不到就不让模型说任何具体内容（实测会编出不存在的招式和宝箱位置）
                 msgs[0]["content"] = self._system(NO_GUIDE_EXTRA)
