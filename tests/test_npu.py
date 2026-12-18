@@ -317,6 +317,29 @@ def test_setup_installs_and_enables():
     print("PASS setup installs and enables")
 
 
+def test_prepare_survives_gbk_console():
+    """12-18 实机：中文 Windows 上打印 ✗ 时报 UnicodeEncodeError，整个准备过程直接退出，后面几样都没做。"""
+    done = []
+    old = dict(npu.PREPARERS)
+    try:
+        def bad(cfg):
+            raise RuntimeError("转换失败")
+        npu.PREPARERS.update({"tts": bad, "stt": lambda cfg: done.append("stt") or "ok", "guides": lambda cfg: done.append("guides") or "ok"})
+
+        def gbk_say(msg):
+            msg.encode("gbk")   # ✓/✗ 在 GBK 里编不了
+        assert npu.prepare(["tts", "stt", "guides"], {}, say=gbk_say) is False
+        assert done == ["stt", "guides"], done
+    finally:
+        npu.PREPARERS.clear()
+        npu.PREPARERS.update(old)
+    env = npu.utf8_env()
+    assert env["PYTHONUTF8"] == "1" and env["PYTHONIOENCODING"] == "utf-8"
+    bat = (pathlib.Path(__file__).resolve().parents[1] / "companion" / "npu.bat").read_bytes()
+    assert b"set PYTHONUTF8=1" in bat
+    print("PASS prepare survives gbk console")
+
+
 if __name__ == "__main__":
     test_kokoro_static_crop()
     test_kokoro_npu_not_ready()
@@ -329,3 +352,4 @@ if __name__ == "__main__":
     test_config_and_settings_keys()
     test_settings_roundtrip()
     test_setup_installs_and_enables()
+    test_prepare_survives_gbk_console()

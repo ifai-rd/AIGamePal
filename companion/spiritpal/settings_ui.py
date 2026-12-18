@@ -1883,10 +1883,12 @@ class SettingsWindow(QWidget):
 
             ok = False
             try:
+                from .npu import utf8_env
+
                 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
                 proc = subprocess.Popen([sys.executable, "-m", "spiritpal", "--npu-setup", arg], cwd=str(self.store.app_dir),
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                        errors="replace", creationflags=flags)
+                                        errors="replace", creationflags=flags, env=utf8_env())
                 for line in proc.stdout:
                     line = line.strip()
                     if line:

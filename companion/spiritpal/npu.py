@@ -20,6 +20,23 @@ from pathlib import Path
 
 from .config import APP_DIR
 
+
+def utf8_env() -> dict:
+    """子进程用 UTF-8：中文 Windows 默认按 GBK 读写，optimum 读 config.json、往管道里打印中文都会出错（12-18 实机）。"""
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+def utf8_console():
+    """本进程的输出也改成 UTF-8，编不了的字替换掉，打印失败不能让准备过程中途退出。"""
+    for f in (sys.stdout, sys.stderr):
+        try:
+            f.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
 log = logging.getLogger("spiritpal.npu")
 
 # OpenVINO 默认会往英特尔发使用统计，玩家没同意过，关掉（转换模型的子进程也继承这个设置）
@@ -133,7 +150,7 @@ def _optimum_export(args: list[str]) -> None:
     """调用 optimum-cli 转换模型。在子进程里跑：转换很吃内存，跑完就还回去。"""
     cmd = [sys.executable, "-m", "optimum.commands.optimum_cli", "export", "openvino", *args]
     log.info("转换模型：%s", " ".join(cmd[3:]))
-    r = subprocess.run(cmd, cwd=str(APP_DIR), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    r = subprocess.run(cmd, cwd=str(APP_DIR), capture_output=True, text=True, encoding="utf-8", errors="replace", env=utf8_env())
     if r.returncode != 0:
         tail = "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-12:])
         raise RuntimeError(f"模型转换失败：\n{tail}")
@@ -249,7 +266,19 @@ LABELS = {"tts": "语音合成（Kokoro）", "stt": "语音识别（SenseVoice�
 
 
 def prepare(which: list[str], cfg: dict | None = None, say=print) -> bool:
-    """准备几样模型。say 用来报进度（命令行是 print，设置页是状态栏）。返回是否全部成功。"""
+    """准备几样模型。say 用来报进度（命令行是 print，设置页是状态栏）。返回是否全部成功。
+    一样失败了接着做下一样；报进度本身出错（比如控制台编码）也不能打断。"""
+    raw = say
+
+    def say(msg):
+        try:
+            raw(msg)
+        except Exception:  # noqa: BLE001
+            try:
+                raw(msg.encode("ascii", "replace").decode("ascii"))
+            except Exception:  # noqa: BLE001
+                pass
+
     ok = True
     for k in which:
         say(f"准备 {LABELS[k]}…")
@@ -273,7 +302,7 @@ def _pip(args: list[str], say=print) -> bool:
     for url in idx:
         say(f"安装：{' '.join(args)}（下载源 {url}）")
         r = subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-i", url, *args],
-                           cwd=str(APP_DIR), capture_output=True, text=True, encoding="utf-8", errors="replace")
+                           cwd=str(APP_DIR), capture_output=True, text=True, encoding="utf-8", errors="replace", env=utf8_env())
         if r.returncode == 0:
             return True
         tail = "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-4:])
@@ -295,7 +324,7 @@ def ensure_deps(say=print) -> bool:
         importlib.invalidate_caches()
         _devices = None   # 装好了重新检测设备
     r = subprocess.run([sys.executable, "-c", "import torch,sys; sys.exit(0 if hasattr(torch.jit,'trace') else 3)"],
-                       capture_output=True)
+                       capture_output=True, env=utf8_env())
     if r.returncode == 3:
         say("现在的 PyTorch 太新，转换不了模型，换成 2.15 版（语音照常能用）…")
         if not _pip(["torch>=2.6,<2.16"], say):
@@ -335,6 +364,7 @@ def enable_switches(keys: list[str], cfg: dict | None = None, app_dir: Path = AP
 
 def cmd_setup(cfg: dict, which: str = "all", enable: bool = True) -> int:
     """python -m spiritpal --npu-setup [tts,stt,guides,llm|all]：装组件、准备模型、打开开关，一条命令全做完。"""
+    utf8_console()
     npu_cfg = cfg.get("npu", {}) or {}
     if not ensure_deps():
         print("\nNPU 组件没装上（网络不通？），原来的功能不受影响。把上面的内容截图发到 GitHub Issues。")
