@@ -37,6 +37,22 @@ powershell -File tools\ue_pet\build_pet_pak.ps1 -UnrealRoot "D:\Epic Games\UE_5.
 - 可调：`-ExtraArgs "--mix=0.6,1,0"`（混合图颜色，默认 0.6,1,0）、`--vec="Albedo_Controls=0.7,1.1,1.5,0"`（游戏材质的调色：饱和度、亮度、对比度；这是默认值，名字里的空格写成下划线，`--vec=none` 关掉）、`--dummy-parent=… --dummy-base=…`（换别的游戏材质当父）。
 - 游戏里 `PetMaterial` 默认 `auto`：包里有 `MI_<名字>` 就用它。
 
+## 受光材质版：按部位分材质槽（12-18）
+
+模型按 `Skin` / `Hair` / `Cloth` / `Metal` 分材质、带法线和粗糙度金属度贴图时（要求见 `docs/建模AI交接说明.md` 第六节）：
+
+```
+# 1. 绑骨：glb 里有法线、粗糙度贴图就会额外写出 <Name>_lit.json 和 <Name>_lit0_BC/_N/_ARM.png
+python tools/ue_pet/rig_humanoid.py -- assets/pets/velissea/velissea.glb D:\AI\ue\velissea --tex-vivid 0 --warm-whites 0.5
+# 2. 打包：--lit-dir 指向上一步的输出文件夹
+build_pet_pak.ps1 ... -Name Velissea -WithMaterial -ExtraArgs "--lit-dir=D:/AI/ue/velissea"
+```
+
+- 每个槽一个材质实例 `MI_<Name>_<槽名>`：`Skin` 接主角皮肤材质（`MI_Hero_Hun_Young_Skin`），其余接女匪身体材质；`--slot-parent-<槽名>=<游戏材质完整路径>` 换。
+- 只写图层 0 的 `Albedo`、`Normal`、`Mix`（ARM），皮肤再加纯色 `SCMT_Map`（默认 1,0,0，`--scmt=r,g,b` 改；1,1,1 脸灰白没血色）、平的 `SkinNormal_MICRO` 和 `SkinMicroNormalIntensity=0`；雨水湿润四项设 0。贴图全是虚拟贴图。
+- 颜色：`--slot-albedo=1,0.9,1`（Albedo Controls：饱和度、亮度、对比度，全部槽）或 `--slot-albedo-Skin=…`（单个槽）。皮肤默认 1.3,0.85,1，其余 1,1,1。游戏里也能实时试：`PetMatVectors = "Albedo_Controls@Skin=1.3,0.85,1,0"`。
+- 游戏里 `HumanMaterial = "keep"` 用这些材质实例；不受光回退照旧（分档包用 `--base-image <名字>_unlit.png` 另外打）。
+
 ## 动作
 
 | 名字 | 什么时候放 |

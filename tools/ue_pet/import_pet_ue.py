@@ -481,17 +481,208 @@ else:
     # 材质槽全部换成引擎默认材质（游戏里一定有）
     use = unreal.load_asset("/Engine/EngineMaterials/WorldGridMaterial")
 
+# ---- 受光材质版（12-18，docs/建模AI交接说明.md 第六节；做法照已在本作实机成功的 Karin 换装 MOD）：
+# --lit-dir=<rig_humanoid.py 的输出文件夹>：读 <Name>_lit.json，每个材质槽一个材质实例 MI_<Name>_<槽名>，
+# 接各自的游戏母材质（Skin 接主角皮肤材质，其余接女匪身体材质；--slot-parent-<槽名>=路径 改），
+# 只写图层 0 的 Albedo / Normal / Mix（ARM）/ SCMT_Map（皮肤），贴图全是虚拟贴图（游戏角色材质的取样器是虚拟贴图，
+# 普通贴图会整件发白）；全局参数只写雨水湿润四项 = 0（Karin：写全局贴图参数会整件发白）。
+LIT_DIR = next((a.split("=", 1)[1] for a in sys.argv[3:] if a.startswith("--lit-dir=")), None)
+SLOT_MIS = {}
+LIT_PARENTS = {
+    "skin": "/Game/PBZContent/Characters/Hero/Hun_Young/Material/V02/MI_Hero_Hun_Young_Skin.MI_Hero_Hun_Young_Skin",
+    "*": "/Game/PBZContent/Characters/Monster/FemaleThug/Material/MI_Monster_FemaleThug_Body.MI_Monster_FemaleThug_Body",
+}
+LIT_DRY = (("Wetness Min", 0.0), ("Wetness Max", 0.0),
+           ("RainDrops | StaticDrops Intensity", 0.0), ("RainDrops | DrippingDrop Intensity", 0.0))
+# 皮肤：残留的主角皮肤细节图（SCMT_Map、微法线）换中性，12-18 实机纯色 1 最干净
+LIT_SKIN_SCALARS = (("SkinMicroNormalIntensity", 0.0),)
+LIT_ALBEDO = {"skin": "1.3,0.85,1,0"}
+
+
+def lit_arg(key, default=None):
+    for a in sys.argv[3:]:
+        if a.lower().startswith(key.lower() + "="):
+            return a.split("=", 1)[1]
+    return default
+
+
+def lit_import_tex(png, tname, kind):
+    """kind：bc（sRGB 颜色）/ n（法线）/ mask（线性 ARM、SCMT）。都设成虚拟贴图"""
+    task = unreal.AssetImportTask()
+    task.filename = png
+    task.destination_path = dest
+    task.destination_name = tname
+    task.automated = True
+    task.replace_existing = True
+    task.save = True
+    task.factory = unreal.TextureFactory()   # 命令行里 Interchange 会崩（12-15 实机）
+    tools.import_asset_tasks([task])
+    tx = unreal.load_asset(f"{dest}/{tname}")
+    if not tx:
+        print(f"受光贴图 {tname}：导入失败 {png}")
+        return None
+    TCS = unreal.TextureCompressionSettings
+    setp(tx, "srgb", kind == "bc")
+    setp(tx, "compression_settings", {"bc": TCS.TC_DEFAULT, "n": TCS.TC_NORMALMAP}.get(kind, TCS.TC_MASKS))
+    setp(tx, "lod_group", unreal.TextureGroup.TEXTUREGROUP_CHARACTER if kind == "bc"
+         else unreal.TextureGroup.TEXTUREGROUP_CHARACTER_NORMAL_MAP if kind == "n"
+         else unreal.TextureGroup.TEXTUREGROUP_CHARACTER_SPECULAR)
+    setp(tx, "compression_no_alpha", kind != "n")
+    setp(tx, "virtual_texture_streaming", True)
+    setp(tx, "never_stream", False)
+    try:
+        tx.post_edit_change()
+    except Exception:  # noqa: BLE001
+        pass
+    eal.save_asset(tx.get_path_name(), only_if_is_dirty=False)
+    print(f"受光贴图 {tname}：{kind}，虚拟贴图={tx.get_editor_property('virtual_texture_streaming')}")
+    return tx
+
+
+def lit_parent(path):
+    """本工程里按游戏路径放一个替身材质实例（父是一个空壳材质），打包只打 /Game/AIGamePal/<Name>，
+    替身不进包，游戏加载时接到真正的材质"""
+    d, n = path.split(".")[0].rsplit("/", 1)
+    if eal.does_asset_exist(f"{d}/{n}"):
+        return unreal.load_asset(f"{d}/{n}")
+    shell_path = "/AkashaEffects/MaterialLibrary/Template/Character/MAI_Character"
+    shell = unreal.load_asset(shell_path) if eal.does_asset_exist(shell_path) else None
+    if shell is None:
+        sd, sn = shell_path.rsplit("/", 1)
+        shell = tools.create_asset(sn, sd, unreal.Material, unreal.MaterialFactoryNew())
+        shell.set_editor_property("used_with_skeletal_mesh", True)
+        eal.save_loaded_asset(shell)
+    mi = tools.create_asset(n, d, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    mel.set_material_instance_parent(mi, shell)
+    eal.save_loaded_asset(mi)
+    print(f"替身材质实例：{d}/{n}")
+    return mi
+
+
+def lit_info(pname, layer):
+    info = unreal.MaterialParameterInfo()
+    info.set_editor_property("name", pname)
+    if layer:
+        info.set_editor_property("association", unreal.MaterialParameterAssociation.LAYER_PARAMETER)
+        info.set_editor_property("index", 0)
+    else:
+        info.set_editor_property("association", unreal.MaterialParameterAssociation.GLOBAL_PARAMETER)
+        info.set_editor_property("index", -1)
+    return info
+
+
+def lit_slot_mi(slot, files, texcache):
+    import os
+    low = slot.lower()
+    parent_path = lit_arg(f"--slot-parent-{slot}", LIT_PARENTS.get(low, LIT_PARENTS["*"]))
+    parent = lit_parent(parent_path)
+    mi_name = f"MI_{name}_{slot}"
+    if eal.does_asset_exist(f"{dest}/{mi_name}"):
+        eal.delete_asset(f"{dest}/{mi_name}")
+    mi = tools.create_asset(mi_name, dest, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    mel.set_material_instance_parent(mi, parent)
+
+    def tex(key, kind):
+        f = files.get(key)
+        if not f:
+            return None
+        if f not in texcache:
+            stem = os.path.splitext(f)[0].replace(f"{name}_lit", "")   # Velissea_lit0_BC → 0_BC
+            texcache[f] = lit_import_tex(os.path.join(LIT_DIR, f), f"T_{name}_L{stem}", kind)
+        return texcache[f]
+
+    tp = [("Albedo", tex("bc", "bc")), ("Normal", tex("n", "n")), ("Mix", tex("arm", "mask"))]
+    if low == "skin":
+        if "scmt" not in texcache:
+            # --scmt=r,g,b（0～1）：皮肤 SCMT_Map 的纯色，通道含义还没查清。12-18 实测（第三轮）：1,1,1 脸灰白没血色；
+            # 0,0,0 奶黄；0.5 有淡腮红；1,0,0 腮红最清楚、灰绿最少（G、B 像在压次表面）。默认 1,0,0
+            sc = [float(x) for x in lit_arg("--scmt", "1,0,0").strip("\"'").split(",")][:3]
+            texcache["scmt"] = lit_import_tex(lit_solid_png("SCMT", tuple(int(max(0, min(1, v)) * 255) for v in sc)),
+                                              f"T_{name}_SCMT", "mask")
+        tp.append(("SCMT_Map", texcache["scmt"]))
+        # 皮肤微法线：主角皮肤材质的 SkinNormal_MICRO 是按主角 UV 平铺的细纹（12-18 实机：脸和手臂上有横向细条纹），换平法线
+        if "flatn" not in texcache:
+            texcache["flatn"] = lit_import_tex(lit_solid_png("FlatN", (128, 128, 255)), f"T_{name}_FlatN", "n")
+        tp.append(("SkinNormal_MICRO", texcache["flatn"]))
+    tvals = []
+    for pname, t in tp:
+        if t is None:
+            continue
+        v = unreal.TextureParameterValue()
+        v.set_editor_property("parameter_info", lit_info(pname, True))
+        v.set_editor_property("parameter_value", t)
+        tvals.append(v)
+    mi.set_editor_property("texture_parameter_values", tvals)
+    svals = []
+    for pname, x in list(LIT_DRY) + (list(LIT_SKIN_SCALARS) if low == "skin" else []):
+        v = unreal.ScalarParameterValue()
+        v.set_editor_property("parameter_info", lit_info(pname, pname not in dict(LIT_DRY)))
+        v.set_editor_property("parameter_value", x)
+        svals.append(v)
+    mi.set_editor_property("scalar_parameter_values", svals)
+    # 颜色：Albedo Controls（R 饱和度、G 亮度、B 对比度），图层 0。默认 1,1,1（不改）；--slot-albedo-<槽名>=1,0.9,1 调
+    # 皮肤默认 1.3,0.85,1（12-18 实测四档里灰绿最少；等皮肤颜色图本身画足血色再看要不要回到 1,1,1）
+    ac = lit_arg(f"--slot-albedo-{slot}", lit_arg("--slot-albedo", LIT_ALBEDO.get(low, "1,1,1,0"))).strip("\"'")
+    c = [float(x) for x in ac.split(",")] + [0.0, 0.0]
+    v = unreal.VectorParameterValue()
+    v.set_editor_property("parameter_info", lit_info("Albedo Controls", True))
+    v.set_editor_property("parameter_value", unreal.LinearColor(c[0], c[1], c[2], c[3]))
+    mi.set_editor_property("vector_parameter_values", [v])
+    eal.save_asset(mi.get_path_name(), only_if_is_dirty=False)
+    print(f"受光材质实例 {mi_name}：父 {parent_path}，图层 0：" + " ".join(p for p, t in tp if t) +
+          "，数值：" + " ".join(f"{p}={x}" for p, x in list(LIT_DRY) + (list(LIT_SKIN_SCALARS) if low == "skin" else [])) +
+          f"，Albedo Controls={ac}")
+    return mi
+
+
+def lit_solid_png(tag, rgb):
+    import os
+    import struct
+    import tempfile
+    import zlib
+    path = os.path.join(tempfile.gettempdir(), f"{name}_{tag}.png")
+    raw = b"".join(b"\x00" + bytes(rgb) * 4 for _ in range(4))
+
+    def chunk(t, data):
+        c = struct.pack(">I", len(data)) + t + data
+        return c + struct.pack(">I", zlib.crc32(t + data) & 0xFFFFFFFF)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+    with open(path, "wb") as f:
+        f.write(png)
+    return path
+
+
+if LIT_DIR:
+    import json
+    import os
+    meta_path = os.path.join(LIT_DIR, f"{name}_lit.json")
+    try:
+        with open(meta_path, encoding="utf-8") as f:
+            lit_meta = json.load(f)
+    except Exception as e:  # noqa: BLE001
+        print(f"受光材质：读不了 {meta_path}：{e}")
+        lit_meta = {"slots": {}}
+    cache = {}
+    for slot_name, files in lit_meta.get("slots", {}).items():
+        SLOT_MIS[slot_name.lower()] = lit_slot_mi(slot_name, files, cache)
+
 # 注意：get_editor_property 拿到的是拷贝，改完要按下标放回去，不然材质槽还是 FBX 自带的那个
 # （12-15 实机：整只一个颜色，多半就是这个原因）
 mats = mesh.get_editor_property("materials")
 for i in range(len(mats)):
     slot = mats[i]
-    slot.set_editor_property("material_interface", use)
+    sname = str(slot.get_editor_property("material_slot_name"))
+    # FBX 导入后槽名可能带后缀（Skin_001、Skin.001）：按前缀认
+    lit = SLOT_MIS.get(sname.lower()) or next((m for k, m in SLOT_MIS.items() if sname.lower().startswith(k)), None)
+    if SLOT_MIS and lit is None:
+        print(f"受光材质：槽 {sname} 认不出，用 {use.get_name() if use else '默认'}")
+    slot.set_editor_property("material_interface", lit or use)
     mats[i] = slot
 mesh.set_editor_property("materials", mats)
 # 改材质槽不会把包标成“已修改”，save_loaded_asset 会悄悄跳过（12-15 实机：之前所有包的槽其实都还是 FBX 自带材质）
 eal.save_asset(mesh.get_path_name(), only_if_is_dirty=False)
-got = [str(s.get_editor_property("material_interface").get_path_name()) if s.get_editor_property("material_interface") else "空"
+got = [str(s.get_editor_property("material_slot_name")) + "=" + (str(s.get_editor_property("material_interface").get_path_name()) if s.get_editor_property("material_interface") else "空")
        for s in mesh.get_editor_property("materials")]
 print(f"材质槽：{len(got)} 个 → " + "，".join(got))
 eal.save_directory(dest)

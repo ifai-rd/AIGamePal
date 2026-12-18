@@ -159,6 +159,66 @@ function M.matchCharRender(comp, player, cfg)
     return true
 end
 
+-- 名字里带 _<槽名> 的材质在第几个槽（分材质槽的包：MI_<名字>_Skin …），找不到返回 nil
+function M.slotIndex(comp, slot)
+    local n = tonumber((U.call(comp, "GetNumMaterials"))) or 1
+    local want = "_" .. slot:lower()
+    for i = 0, n - 1 do
+        local m = U.call(comp, "GetMaterial", i)
+        local nm = U.valid(m) and (U.str(U.call(m, "GetName")) or "") or ""
+        nm = nm:lower()
+        if nm:sub(-#want) == want or nm:find(want .. "_", 1, true) then return i end
+    end
+    return nil
+end
+
+-- PetMatScalars / PetMatVectors：每项 "名字[@槽名]=值"，名字里的下划线当空格。
+-- 写全局一份、图层 0 一份（游戏角色材质的参数在图层 0 上）
+function M.applyMatParams(comp, scal, vecs)
+    local bySlot = {}
+    local function add(kind, item)
+        local k, v = item:match("^%s*([^=]+)=%s*(.-)%s*$")
+        if not k then return end
+        local nm, slot = k:match("^(.-)@([%w_]+)%s*$")
+        nm = (nm or k):gsub("_", " "):gsub("%s+$", "")
+        local idx = 0
+        if slot then
+            idx = M.slotIndex(comp, slot)
+            if not idx then U.log("材质参数：没有槽 " .. slot .. "，跳过 " .. item); return end
+        end
+        bySlot[idx] = bySlot[idx] or {}
+        table.insert(bySlot[idx], { kind = kind, name = nm, val = v })
+    end
+    for item in (vecs or ""):gmatch("[^;]+") do add("vec", item) end
+    for item in (scal or ""):gmatch("[^;]+") do add("scal", item) end
+    for idx, items in pairs(bySlot) do
+        local m0 = U.call(comp, "GetMaterial", idx)
+        local mid = U.valid(m0) and U.call(comp, "CreateDynamicMaterialInstance", idx, m0, FName("None"))
+        if not U.valid(mid) then
+            U.log("材质参数：槽 " .. idx .. " 做不出动态材质实例")
+        else
+            for _, it in ipairs(items) do
+                local layer = { Name = FName(it.name), Association = 0, Index = 0 }
+                if it.kind == "vec" then
+                    local a, b, c, d = it.val:match("^([-%d%.]+)%s*,%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,?%s*([-%d%.]*)$")
+                    if a then
+                        local col = { R = tonumber(a), G = tonumber(b), B = tonumber(c), A = tonumber(d) or 0 }
+                        local ok = U.ok(mid, "SetVectorParameterValue", FName(it.name), col)
+                        U.ok(mid, "SetVectorParameterValueByInfo", layer, col)
+                        U.log(("材质颜色参数：槽 %d %s 设成 %s（%s）"):format(idx, it.name, it.val, ok and "成功" or "失败"))
+                    end
+                elseif tonumber(it.val) then
+                    local x = tonumber(it.val)
+                    local ok = U.ok(mid, "SetScalarParameterValue", FName(it.name), x)
+                    U.ok(mid, "SetScalarParameterValueByInfo", layer, x)
+                    local back = U.call(mid, "K2_GetScalarParameterValue", FName(it.name))
+                    U.log(("材质参数：槽 %d %s 设成 %s（%s），读回 %s"):format(idx, it.name, it.val, ok and "成功" or "失败", tostring(back)))
+                end
+            end
+        end
+    end
+end
+
 function M.build(body, cfg)
     cfg = M.lookCfg(cfg)
     local path, animPaths = M.expand(cfg)
@@ -193,33 +253,10 @@ function M.build(body, cfg)
     if tonumber(cfg.PetMatFade) then scal = (scal and scal .. ";" or "") .. "Fade=" .. tostring(cfg.PetMatFade) end
     -- 12-17 站长：衣服贴图很白很亮、又灰灰脏脏的。颜色（Albedo Controls：R 饱和度、G 亮度、B 对比度）原来打包时写死，
     -- 现在也能在 settings.txt 里实时试：PetMatVectors = "Albedo_Controls=1.2,0.8,1.3,0"
+    -- 12-18 分材质槽后：参数名后面加 @槽名 只改那个槽（比如 "Albedo_Controls@Skin=1.15,0.9,1,0"），不加是槽 0
     local vecs = cfg.PetMatVectors
     if type(vecs) ~= "string" or vecs == "" then vecs = nil end
-    if scal or vecs then
-        pcall(function()
-            local m0 = U.call(comp, "GetMaterial", 0)
-            local mid = U.valid(m0) and U.call(comp, "CreateDynamicMaterialInstance", 0, m0, FName("None"))
-            if not U.valid(mid) then U.log("材质参数：做不出动态材质实例"); return end
-            for item in (vecs or ""):gmatch("[^;]+") do
-                local k, a, b, c_, d = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,?%s*([-%d%.]*)%s*$")
-                if k then
-                    k = k:gsub("_", " "):gsub("%s+$", "")
-                    local col = { R = tonumber(a), G = tonumber(b), B = tonumber(c_), A = tonumber(d) or 0 }
-                    local ok = U.ok(mid, "SetVectorParameterValue", FName(k), col)
-                    U.log(string.format("材质颜色参数：%s 设成 %s,%s,%s,%s（%s）", k, a, b, c_, tostring(col.A), ok and "成功" or "失败"))
-                end
-            end
-            for item in (scal or ""):gmatch("[^;]+") do
-                local k, v = item:match("^%s*([^=]+)=%s*([-%d%.]+)%s*$")
-                if k and tonumber(v) then
-                    k = k:gsub("_", " "):gsub("%s+$", "")
-                    local ok = U.ok(mid, "SetScalarParameterValue", FName(k), tonumber(v))
-                    local back = U.call(mid, "K2_GetScalarParameterValue", FName(k))
-                    U.log(string.format("材质参数：%s 设成 %s（%s），读回 %s", k, v, ok and "成功" or "失败", tostring(back)))
-                end
-            end
-        end)
-    end
+    if scal or vecs then pcall(M.applyMatParams, comp, scal, vecs) end
     -- PetMaterial：
     --   auto（默认）：模型槽上是包里带的材质实例（MI_<名字>，打包时用“替身母材质”接到游戏角色材质上、贴图烹好写死）就用它；
     --     不是的话（旧包）按 char 处理。12-15 实机：这样宠物有颜色、受光照，和游戏角色一个质感。

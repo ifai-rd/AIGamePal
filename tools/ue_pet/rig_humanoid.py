@@ -87,6 +87,10 @@ DOZE_FX = "--doze-fx" in argv
 # 用 Cycles 把环境光遮蔽（腋下、腿根、脖子下变暗）和“从上面来的柔光”（头顶、肩膀亮，肚子下面、脚底暗）
 # 烘进贴图，乘到原贴图上。光的方向是固定的，但不受光材质也能看出立体感。0 = 不烘
 BAKE_SHADING = float(argv[argv.index("--bake-shading") + 1]) if "--bake-shading" in argv else 0.0
+# 受光材质版（12-18，docs/建模AI交接说明.md 第六节）：GPT 交的 glb 按 Skin / Hair / Cloth / Metal 分材质，带法线、
+# 粗糙度金属度、AO 贴图。--base-image 画了明暗的颜色图.png：用这张替换底色图（不受光分档包用 <名字>_unlit.png，
+# 受光版用 glb 里不画明暗的那张）；同一套 UV，尺寸不同会缩放
+BASE_IMAGE = argv[argv.index("--base-image") + 1] if "--base-image" in argv else None
 NAME = os.path.splitext(os.path.basename(SRC))[0]
 os.makedirs(OUT, exist_ok=True)
 
@@ -217,8 +221,66 @@ def morandi(px, sat, val, mix, contrast=1.0, grey=(0.62, 0.58, 0.56)):
     return float(np.abs(px[..., :3] - rgb).mean())
 
 
+def _linked_image(sock):
+    """顺着连线往上找贴图节点（中间可能隔着法线贴图、拆分通道之类的节点），找不到返回 None"""
+    seen, stack = set(), [sock]
+    while stack:
+        s = stack.pop()
+        for link in s.links:
+            n = link.from_node
+            if n.name in seen:
+                continue
+            seen.add(n.name)
+            if n.type == "TEX_IMAGE" and n.image:
+                return n.image
+            stack.extend(i for i in n.inputs if i.is_linked)
+    return None
+
+
+def material_maps():
+    """glTF 导入后每个材质用的贴图：{材质名: {base, normal, rough, metal, occlusion, rough_val, metal_val}}"""
+    out = {}
+    for m in bpy.data.materials:
+        if not (m.use_nodes and m.node_tree):
+            continue
+        bsdf = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is None:
+            continue
+        d = {k: _linked_image(bsdf.inputs[i]) for k, i in
+             (("base", "Base Color"), ("normal", "Normal"), ("rough", "Roughness"), ("metal", "Metallic"))}
+        d["rough_val"] = float(bsdf.inputs["Roughness"].default_value)
+        d["metal_val"] = float(bsdf.inputs["Metallic"].default_value)
+        # glTF 的 AO 放在一个叫 glTF Material Output / glTF Settings 的节点组的 Occlusion 输入上
+        occ = next((n for n in m.node_tree.nodes if n.type == "GROUP" and "Occlusion" in n.inputs), None)
+        d["occlusion"] = _linked_image(occ.inputs["Occlusion"]) if occ else None
+        out[m.name] = d
+    return out
+
+
+def base_images():
+    """只调底色图：法线、粗糙度这些线性贴图不能拿去调暖白、调色（12-18 受光材质版起 glb 里会有）。
+    一张底色都认不出（老模型的节点不标准）就照旧全调"""
+    bases = {d["base"].name for d in material_maps().values() if d["base"] is not None}
+    return [im for im in bpy.data.images if im.name in bases] or list(bpy.data.images)
+
+
+def replace_base(path):
+    import os.path as op
+    bases = [im for im in base_images() if im.size[0] > 0]
+    if len(bases) != 1:
+        raise SystemExit(f"--base-image 只支持一张底色图的模型（这个模型有 {len(bases)} 张）")
+    im, src = bases[0], bpy.data.images.load(op.abspath(path))
+    if tuple(src.size) != tuple(im.size):
+        src.scale(*im.size)
+    im.pixels[:] = src.pixels[:]
+    im.pack()
+    print(f"底色图换成 {path}（{im.size[0]}×{im.size[1]}）")
+
+
 def fix_texture():
-    for im in bpy.data.images:
+    if BASE_IMAGE:
+        replace_base(BASE_IMAGE)
+    for im in base_images():
         w, h = im.size
         if w == 0 or (not TEXTURE_FIXES and WARM_WHITES <= 0 and TEX_VIVID <= 0 and not TEX_MORANDI):
             continue
@@ -276,7 +338,38 @@ def loose_parts(obj):
                     stack.append(y)
         parts.append(comp)
     bm.free()
-    return parts
+    return _join_material_seams(obj.data, parts)
+
+
+def _join_material_seams(me, parts):
+    """12-18 受光材质版：glb 每个材质是单独一块（glTF 的 primitive），材质交界处的顶点是断开的，同一个零件
+    会被切成几段（比如长袜和鞋分在两个材质，就认不出整条腿）。位置相同、但所在面的材质不同的顶点接回同一个零件；
+    同一材质里的贴图接缝照旧不接（和以前一样）"""
+    if len(me.materials) < 2:
+        return parts
+    mats = [set() for _ in me.vertices]
+    for poly in me.polygons:
+        for vi in poly.vertices:
+            mats[vi].add(poly.material_index)
+    comp_of = {vi: ci for ci, comp in enumerate(parts) for vi in comp}
+    root = list(range(len(parts)))
+
+    def find(a):
+        while root[a] != a:
+            root[a] = root[root[a]]
+            a = root[a]
+        return a
+    bykey = {}
+    for v in me.vertices:
+        bykey.setdefault(tuple(round(x, 6) for x in v.co), []).append(v.index)
+    for vs in bykey.values():
+        for a in vs[1:]:
+            if mats[a] != mats[vs[0]]:
+                root[find(comp_of[a])] = find(comp_of[vs[0]])
+    merged = {}
+    for ci, comp in enumerate(parts):
+        merged.setdefault(find(ci), []).extend(comp)
+    return list(merged.values())
 
 
 def classify(co, idx):
@@ -322,8 +415,15 @@ def add_hips(obj, co, kinds, parts):
     for v in ret["verts"]:
         v.co = Vector((v.co.x * 0.135, v.co.y * 0.10 - 0.028, v.co.z * 0.075 + 0.875))
     uvl = bm.loops.layers.uv.active
+    # 衬裤用长袜那块的材质（受光材质版分了材质槽：0 号不一定是布料）
+    leg_mat = 0
+    legset = set(legv)
+    for poly in me.polygons:
+        if poly.vertices[0] in legset:
+            leg_mat = poly.material_index
+            break
     for f in {f for v in ret["verts"] for f in v.link_faces}:
-        f.material_index = 0
+        f.material_index = leg_mat
         for loop in f.loops:
             loop[uvl].uv = ref_uv
     bm.to_mesh(me)
@@ -1461,7 +1561,91 @@ def rig_girl(obj):
     return rig
 
 
+def _pixels(im, size=None):
+    """贴图像素（左下角原点、RGBA 浮点），size 不同时先缩放一份副本"""
+    if size and tuple(im.size) != tuple(size):
+        im = im.copy()
+        im.scale(*size)
+    return np.array(im.pixels[:], dtype=np.float32).reshape(im.size[1], im.size[0], 4)
+
+
+def _save_png(path, px, srgb):
+    h, w = px.shape[:2]
+    im = bpy.data.images.new(os.path.basename(path), w, h, alpha=True)
+    if not srgb:
+        im.colorspace_settings.name = "Non-Color"
+    im.pixels[:] = px.ravel()
+    im.filepath_raw = path
+    im.file_format = "PNG"
+    im.save()
+    bpy.data.images.remove(im)
+
+
+def export_lit_maps():
+    """受光材质版：按材质写出虚幻要用的贴图和 <名字>_lit.json（打包时 import_pet_ue.py --lit-dir 读）。
+    几个材质共用一套贴图就只写一套。法线从 glTF（OpenGL，绿色朝上）翻成虚幻的 DirectX（绿色朝下）；
+    ARM：R = AO（没有就 1）、G = 粗糙度、B = 金属度（glTF 的 metallicRoughness 是 G 粗糙度、B 金属度）。
+    glb 里没有任何法线、粗糙度贴图（老模型）就不写"""
+    import json
+    maps = material_maps()
+    if not any(d["normal"] or d["rough"] or d["metal"] for d in maps.values()):
+        return None
+    written, slots = {}, {}   # 同一张图只写一次：底色、法线按贴图名，ARM 按（AO、粗糙度、金属度）的来源
+
+    def once(key, suffix, make):
+        if key not in written:
+            fn = f"{NAME}_lit{len(written)}_{suffix}.png"
+            _save_png(os.path.join(OUT, fn), *make())
+            written[key] = fn
+        return written[key]
+    for mname, d in maps.items():
+        base = d["base"]
+        size = tuple(base.size) if base else (1024, 1024)
+        files = {}
+        if base:
+            files["bc"] = once(("bc", base.name), "BC", lambda: (_pixels(base), True))
+        if d["normal"]:
+            def make_n(im=d["normal"]):
+                n = _pixels(im, size)
+                n[..., 1] = 1.0 - n[..., 1]
+                return n, False
+            files["n"] = once(("n", d["normal"].name), "N", make_n)
+
+        def make_arm(d=d):
+            arm = np.ones((size[1], size[0], 4), dtype=np.float32)
+            if d["occlusion"]:
+                arm[..., 0] = _pixels(d["occlusion"], size)[..., 0]
+            arm[..., 1] = _pixels(d["rough"], size)[..., 1] if d["rough"] else d["rough_val"]
+            arm[..., 2] = _pixels(d["metal"], size)[..., 2] if d["metal"] else d["metal_val"]
+            return arm, False
+        akey = ("arm", d["occlusion"].name if d["occlusion"] else None,
+                d["rough"].name if d["rough"] else round(d["rough_val"], 3),
+                d["metal"].name if d["metal"] else round(d["metal_val"], 3))
+        files["arm"] = once(akey, "ARM", make_arm)
+        slots[mname] = files
+    path = os.path.join(OUT, f"{NAME}_lit.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"name": NAME, "slots": slots}, f, ensure_ascii=False, indent=1)
+    print(f"受光材质贴图：{len(written)} 张，材质 {', '.join(slots)} → {path}")
+    return path
+
+
+def unlink_extra_maps():
+    """FBX 里只留底色图：法线、粗糙度这些已经单独写出去了，留在 FBX 里打包时会被当成底色图（取第一张贴图）"""
+    for m in bpy.data.materials:
+        if not (m.use_nodes and m.node_tree):
+            continue
+        bsdf = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is None:
+            continue
+        for i in ("Normal", "Roughness", "Metallic"):
+            for link in list(bsdf.inputs[i].links):
+                m.node_tree.links.remove(link)
+
+
 def finish(obj, rig):
+    if export_lit_maps():
+        unlink_extra_maps()
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "rigged.blend"))
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
