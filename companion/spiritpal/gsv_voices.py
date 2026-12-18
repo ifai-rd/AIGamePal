@@ -5,6 +5,7 @@
                  "gpt_weights": "GPT_weights/daxiaojie-e15.ckpt",
                  "sovits_weights": "SoVITS_weights/daxiaojie_e8_s576.pth",
                  "ref_audio": "ref_audios/daxiaojie.wav", "ref_text": "参考录音里说的话", "ref_lang": "zh"}]}
+也可以直接写成列表 [{...}]，不带外面的 {"voices": ...}。
 路径可以是相对 voices.json 的，也可以是绝对路径。声音包不进仓库（my_voices 被 gitignore）。
 """
 from __future__ import annotations
@@ -46,7 +47,10 @@ def load_voices(folder: Path) -> list[dict]:
         except Exception as e:  # noqa: BLE001
             log.warning("声音包 %s 读不了：%s", f, e)
             continue
-        for v in data.get("voices", []) if isinstance(data, dict) else []:
+        items = data.get("voices", []) if isinstance(data, dict) else data   # 也认直接写成 [ {...} ] 的
+        for v in items if isinstance(items, list) else []:
+            if not isinstance(v, dict):
+                continue
             vid = str(v.get("id") or "").strip()
             if not vid or vid in seen:
                 continue

@@ -203,6 +203,12 @@ class Speaker:
                         audio, rate = self.tts.synth(spoken)
                 except Exception as e:
                     log.warning("语音合成失败：%s", e)
+                try:   # 每句都打印用的是哪个声音（站长要求：换声音后能一眼看出生效没有）
+                    label = self.tts.voice_label() if hasattr(self.tts, "voice_label") else type(self.tts).__name__
+                except Exception:  # noqa: BLE001
+                    label = type(self.tts).__name__
+                who = getattr(self, "who", "")
+                log.info("【%s%s%s】%s", f"{who}｜" if who else "", label, "，提前合成好的" if hit else "", spoken)
             while True:   # 放进待播队列和清掉“正在合成”要一起做，免得插队时这句两头都不在、被弄丢
                 with self._lock:
                     try:

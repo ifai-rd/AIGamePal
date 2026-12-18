@@ -47,6 +47,16 @@ def test_load():
     assert gv.find_voice({"voices_dir": str(root / "gsv")}, "a")["name"] == "大小姐"
     assert gv.find_voice({"voices_dir": str(root / "gsv")}, "zzz") is None
     assert gv.voices_folder({}).parts[-2:] == ("my_voices", "gsv")
+    # 直接写成列表 [ {...} ] 的 voices.json 也认（社区声音包常见写法）
+    bare = root / "bare"
+    (bare / "k").mkdir(parents=True)
+    for n in ("k.ckpt", "k.pth", "ref.wav"):
+        (bare / "k" / n).write_bytes(b"x")
+    (bare / "k" / "voices.json").write_text(json.dumps([
+        {"id": "k", "name": "K姐", "gpt_weights": "k.ckpt", "sovits_weights": "k.pth",
+         "ref_audio": "ref.wav", "ref_text": "喜欢么？"}, "不是字典的跳过"], ensure_ascii=False), encoding="utf-8")
+    kv = gv.load_voices(bare)
+    assert [(v["id"], v["name"], v["problem"]) for v in kv] == [("k", "K姐", "")]
     return root
 
 
@@ -114,6 +124,8 @@ def test_settings(root):
     assert w.row_clone.isHidden()                              # 选了声音包，克隆录音那行藏起来
     _, voice = w._voice_cfg()
     assert voice["gsv_voice"] == "b"
+    w._collect_persona()                                       # 点“保存”时真的写进角色设置（12-18 实机：漏存，换声音不生效）
+    assert w.plocal["voice"]["gsv_voice"] == "b"
     w.cb_gsv.setCurrentIndex(0)
     assert not w.row_clone.isHidden()
     assert w._voice_cfg()[1]["gsv_voice"] == ""

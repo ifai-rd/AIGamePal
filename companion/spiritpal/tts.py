@@ -61,6 +61,10 @@ def pitch_shift(audio: np.ndarray, semitones: float) -> np.ndarray:
 class TTS:
     rate = 24000
 
+    def voice_label(self) -> str:
+        """这一句用的是哪个声音（打印在终端和日志里，方便确认换声音生效了没有）。"""
+        return getattr(self, "_last_label", None) or getattr(self, "label", None) or type(self).__name__
+
     def synth(self, text: str) -> tuple[np.ndarray, int]:
         raise NotImplementedError
 
@@ -142,6 +146,7 @@ class KokoroTTS(TTS):
             log.warning("音色 %s 不存在，改用 zf_001（可选：%s…）", self.voice, ", ".join(KOKORO_ZH_FEMALE[:6]))
             self.voice = "zf_001"
         self.speed = float(voice.get("speed", 1.1))
+        self.label = f"Kokoro {self.voice}"
         # 音调（半音，0 = 原声；2~4 更像卡通角色，太高会像花栗鼠）
         self.pitch = max(-6.0, min(8.0, float(voice.get("pitch", 0) or 0)))
 
@@ -380,6 +385,7 @@ class GptSovitsTTS(TTS):
         if not self._revive():
             return self._fallback(text, f"连不上 {self.url}")
         self._ensure_weights()
+        self._last_label = None
         import struct
         import threading
 
@@ -452,6 +458,7 @@ class GptSovitsTTS(TTS):
                 raise RuntimeError(f"声音“{v['name']}”不能用：{v['problem']}")
             self.ref, self.prompt, self.prompt_lang = v["ref_audio"], v["ref_text"], v["ref_lang"]
             self._weights = (v["gpt_weights"], v["sovits_weights"])
+            self.label = f"声音包“{v['name']}”（GPT-SoVITS）"
             log.info("GPT-SoVITS 用声音包里的“%s”", v["name"])
         elif voice.get("clone_audio"):
             from .voice_clone import check
@@ -460,12 +467,14 @@ class GptSovitsTTS(TTS):
             if why:
                 raise RuntimeError(f"克隆声音不能用：{why}")
             self.ref, self.prompt = str(Path(voice["clone_audio"]).resolve()), voice["clone_text"].strip()
+            self.label = f"克隆录音 {Path(voice['clone_audio']).name}（GPT-SoVITS）"
             # 克隆真人时先切回通用底模：实测要是还挂着别的角色权重，克隆出来会混进那个角色的音色
             self._weights = (cfg.get("base_gpt_weights", ""), cfg.get("base_sovits_weights", ""))
         else:
             # 用专门训练的角色权重：每次启动都切过去。实测 api_v2 会把最后一次切换写回 tts_infer.yaml，
             # 克隆过一次（切了底模）以后，下次启动角色声音就没了
             self._weights = (cfg.get("gpt_weights", ""), cfg.get("sovits_weights", ""))
+            self.label = f"全局设置 {Path(self._weights[0]).stem or '服务默认权重'}（GPT-SoVITS）"
         if not self.ref:
             raise RuntimeError("GPT-SoVITS 没有参考录音：在设置页“声音”里选一段录音")
         if not in_quiet_hours(self.quiet):
@@ -611,6 +620,7 @@ class GptSovitsTTS(TTS):
 
     def _quiet_fallback(self, text):
         """0–8 点：关掉自己拉起的服务，改用 Kokoro（CPU）说。"""
+        self._last_label = f"Kokoro {(getattr(self, 'voice', None) or {}).get('kokoro_voice', '')}（安静时段不用 GPT-SoVITS）"
         self.stop_server()
         if self._kokoro is None:
             self._kokoro = KokoroTTS(self.cfg.get("_kokoro", {}) or {}, self.voice)
@@ -644,6 +654,7 @@ class GptSovitsTTS(TTS):
         return False
 
     def _fallback(self, text, why: str):
+        self._last_label = f"Kokoro {(getattr(self, 'voice', None) or {}).get('kokoro_voice', '')}（GPT-SoVITS 用不了：{why}）"
         if not getattr(self, "_fallback_warned", False):
             log.warning("GPT-SoVITS 用不了（%s），先用 Kokoro 说，服务恢复后自动换回", why)
             self._fallback_warned = True
@@ -657,6 +668,7 @@ class GptSovitsTTS(TTS):
         if not self._revive():
             return self._fallback(text, f"连不上 {self.url}")
         self._ensure_weights()
+        self._last_label = None
         params = self._params(text, False)
         import httpx
 
