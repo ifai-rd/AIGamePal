@@ -1671,7 +1671,11 @@ class SettingsWindow(QWidget):
                 key = (tts_cfg["engine"], voice.get("kokoro_voice"), voice.get("qwen_speaker"), voice.get("speed"), voice.get("pitch"),
                        voice.get("clone_audio"), voice.get("clone_text"), voice.get("clone_consent"), voice.get("gsv_voice"))
                 if getattr(self, "_tts_key", None) != key:
-                    self._tts = build_tts(tts_cfg, voice)
+                    # 试听一律用 CPU 念：声音一样；NPU 版第一次要编译一两分钟，编译器还会往控制台打一堆看着吓人的报错，
+                    # 而且会和陪伴程序抢 NPU（12-18 实机：站长以为 NPU 坏了，其实陪伴程序那边早就在 NPU 上念了）
+                    cfg_try = dict(tts_cfg)
+                    cfg_try["kokoro"] = {**(tts_cfg.get("kokoro") or {}), "device": "cpu"}
+                    self._tts = build_tts(cfg_try, voice)
                     self._tts_key = key
                 audio, sr = self._tts.synth(clean_for_speech(text))
                 if audio is not None and len(audio):
