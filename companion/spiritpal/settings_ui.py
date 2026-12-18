@@ -149,7 +149,8 @@ class Toggle(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedSize(46, 24)
         self._pos = 1.0 if checked else 0.0
-        self._anim = QPropertyAnimation(self, b"pos", self)
+        # 动画属性不能叫 pos：和 QWidget 自带的 pos（位置）撞名，PySide6 6.12 上一拨开关，整个开关会跳到这一行的左上角
+        self._anim = QPropertyAnimation(self, b"knob", self)
         self._anim.setDuration(160)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self.toggled.connect(self._go)
@@ -166,7 +167,7 @@ class Toggle(QAbstractButton):
         self._pos = v
         self.update()
 
-    pos = Property(float, get_pos, set_pos)
+    knob = Property(float, get_pos, set_pos)
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -1861,7 +1862,10 @@ class SettingsWindow(QWidget):
                 msg = summary(self.store.get("npu", {}) or {})
             except Exception as e:  # noqa: BLE001
                 msg = f"检测失败：{e}"
-            QTimer.singleShot(0, self, lambda: self.lbl_npu.setText(msg))
+            try:
+                QTimer.singleShot(0, self, lambda: self.lbl_npu.setText(msg))
+            except RuntimeError:
+                pass   # 设置页已经关了
 
         threading.Thread(target=work, daemon=True).start()
 
