@@ -71,7 +71,7 @@ return {
     BossBarActorFields = { "Character", "OwnerCharacter", "BossCharacter", "TargetCharacter", "Enemy", "Boss" }, -- 血条上指向 Boss 的字段
     BossBarNameFields = { "BossName", "Text_BossName", "TXT_BossName", "BossNameText", "NameText", "Text_Name", "TXT_Name", "Name" }, -- 血条上写 Boss 名字的文字控件（读到中文名就用它，攻略本按中文名查）
     NearbyScanClasses = { "Character" },  -- 问攻略时扫附近敌人用的类（只在问的时候扫一次，不在每帧里）
-    NearbyScanRadius = 6000,    -- 扫多远（厘米，6000 = 60 米）
+    NearbyScanRadius = 8000,    -- 扫多远（厘米，8000 = 80 米。12-18 实机：精英 Boss 要走近才生成，61 米外整张图都扫不到它）
     BossDiag = true,            -- 开打却没认出 Boss 时，把屏幕上像血条的控件类名写进日志（最多每分钟一次），方便照着改上面两项
     LeaveSeconds = 0.9,         -- 打架 / 打 Boss 要藏起来时，先飞走多久（秒），0 = 直接消失
     ArriveSeconds = 0.7,        -- 打完飞回来用多久（秒），0 = 直接出现

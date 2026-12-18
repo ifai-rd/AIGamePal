@@ -23,25 +23,38 @@ def test_persona_loads():
 
 
 def test_rule_state_machine():
+    """12-18 站长：称呼只是性格，不是门槛。没叫只嘟囔一句再照常回答；接着聊的不挑；只有明着顶嘴才闹脾气。"""
     r = AddressRule.from_persona(load_persona("fish_queen"))
     assert r.on_user("主人，这个 Boss 怎么打") == "" and r.state == "normal"
     n1 = r.on_user("这个 Boss 怎么打")
-    assert "你叫我什么" in n1 and r.state == "warned" and not r.on_strike
-    n2 = r.on_user("快告诉我怎么打")
-    assert r.on_strike and "罢工" in n2 and "阴阳怪气" in n2
-    assert "罢工" in r.event_note()
-    n3 = r.on_user("说话啊")
-    assert r.on_strike, "罢工中一直没叫：继续罢工"
+    assert r.state == "warned" and "照常" in n1 and "不回答" not in n1, n1
+    # 接着聊（三分钟内、回答她的提问）：不挑称呼，也不会越积越多变成罢工
+    for t in ["快告诉我怎么打", "说话啊", "追杀者"]:
+        assert r.on_user(t, followup=True) == "" and r.state == "normal" and not r.on_strike, t
+    # 好几段对话都没叫：每段只嘟囔一句，永远不罢工
+    for _ in range(5):
+        r.on_user("那个怎么打")
+        assert r.state == "warned" and not r.on_strike
+    # 明着顶嘴才闹脾气；闹脾气也照样回答
+    n2 = r.on_user("凭什么叫你主人")
+    assert r.on_strike and "照样回答" in n2, n2
+    assert "照样回答" in r.on_user("快说", followup=True) and r.on_strike
+    assert "闹脾气" in r.event_note()
     n4 = r.on_user("主人，凭什么不教我")
     assert r.on_strike and "顶嘴" in n4, "叫了但在顶嘴：不算服软"
     n5 = r.on_user("主人我错了，教教我吧")
     assert not r.on_strike and "早这么乖不就好了" in n5
     assert r.event_note() == ""
-    # 恢复后又不叫：重新从提醒开始
-    assert "你叫我什么" in r.on_user("那个怎么打")
-    # 叫对一次就清零
     r.on_user("主人好")
     assert r.state == "normal" and r.misses == 0
+
+
+def test_misheard_titles_count():
+    """12-18 实机：语音识别把“女王大人”识别成“你王大人”，被当成没叫。"""
+    r = AddressRule.from_persona(load_persona("fish_queen"))
+    for t in ["你王大人，我在打追杀者", "竹人，这怎么打", "女皇陛下", "吕王大人前面的boss怎么打"]:
+        assert r.called_right(t), t
+    assert r.strip_call("你王大人，前面的boss怎么打") == "前面的boss怎么打"
 
 
 def test_called_right_negation():
@@ -69,9 +82,8 @@ def test_queen_titles_all_count():
     assert r.strip_call("主人女王 帮我看看这个Boss") == "帮我看看这个Boss"
     assert r.strip_call("主人") == "主人"
     assert r.strip_call("这个女王Boss怎么打") == "这个女王Boss怎么打"
-    # 罢工中“主人，我不会打”是服软求教，不是顶嘴
-    r.on_user("这怎么打")
-    r.on_user("快说")
+    # 闹脾气中“主人，我不会打”是服软求教，不是顶嘴
+    r.on_user("凭什么叫你女王")
     assert r.on_strike
     assert "早这么乖" in r.on_user("女王大人，我不会打这个，教教我") and not r.on_strike
 
@@ -93,26 +105,27 @@ def test_brain_reply_notes():
     b, sent, brain_mod = _brain("fish_queen")
     b._talk_shot_now = lambda: None
     said = []
-    b._say_plain = lambda line: said.append(line)
+    b._say_plain = lambda line, remember=True: said.append(line)
     n = len(sent)
-    b._reply("这个 Boss 怎么打")
-    # 第一次没叫：直接念写好的一句，不问 AI（12-15 实机：AI 收到提醒也照样回答）
-    assert len(sent) == n, "提醒这一步不经过大模型"
+    b._reply("这把刀好用吗")
+    # 没叫：先嘟囔一句写好的，然后照常问 AI 回答（12-18 站长：不能挡着不回答）
     assert said and "叫我什么" in said[-1]
+    assert len(sent) > n, "嘟囔完照常回答"
+    assert "罢工" not in sent[n][0]["content"] and "不回答" not in sent[n][0]["content"]
     del b._say_plain
     n = len(sent)
-    b._reply("我都没喊你主人，快说怎么打")   # 否定句不算叫了
+    b._reply("凭什么叫你主人，快说怎么打")   # 明着顶嘴
     sys1 = sent[n][0]["content"]
-    assert "罢工" in sys1 and b.on_strike()
+    assert "闹脾气" in sys1 and "照样回答" in sys1 and b.on_strike()
     last = sent[n][-1]["content"]
     last = last if isinstance(last, str) else str(last)
-    assert "罢工" in last and "玩家说：" in last, "罢工要求也贴在玩家这句话前面"
-    # 罢工中：紧急短句不念（交给 AI 阴阳），事件反应带上罢工指示、不用备好的台词池
-    assert b._quick_line({"type": "critical_hp", "percent": 5, "combat": True}) is False
+    assert "闹脾气" in last and "玩家说：" in last, "要求也贴在玩家这句话前面"
+    # 闹脾气中：紧急短句照念（喝药提醒是正事），事件反应带上语气指示
+    assert b._quick_line({"type": "critical_hp", "percent": 5, "combat": True}) is True
     n = len(sent)
     b._react({"type": "big_hit", "lost": 300, "hp": 200, "max": 1000})
-    assert any("罢工" in m[0]["content"] for m in sent[n:]), "事件反应也在罢工"
-    # 叫主人并服软：解除
+    assert any("闹脾气" in m[0]["content"] for m in sent[n:]), "事件反应也带语气"
+    # 叫主人并服软：消气
     n = len(sent)
     b._reply("主人我错了")
     assert "早这么乖不就好了" in sent[n][0]["content"] and not b.on_strike()
@@ -127,8 +140,7 @@ def test_recover_line_survives_nofound():
 
     b, sent, _ = _brain("fish_queen")
     r = b.address()
-    r.on_user("这怎么打")
-    r.on_user("快说")
+    r.on_user("偏不叫")
     assert r.on_strike
     note = r.on_user("主人，钥匙在哪儿啊？")
     assert "早这么乖不就好了" in note and r.keep_lines
@@ -147,7 +159,7 @@ def test_brain_other_persona_untouched():
     b._talk_shot_now = lambda: None
     n = len(sent)
     b._reply("今天好累")
-    assert "罢工" not in sent[n][0]["content"] and "你叫我什么" not in sent[n][0]["content"]
+    assert "闹脾气" not in sent[n][0]["content"] and "你叫我什么" not in sent[n][0]["content"]
     assert b.address() is None and not b.on_strike()
 
 
@@ -162,6 +174,7 @@ if __name__ == "__main__":
     test_persona_loads()
     test_rule_state_machine()
     test_called_right_negation()
+    test_misheard_titles_count()
     test_queen_titles_all_count()
     test_other_personas_unaffected()
     test_brain_reply_notes()

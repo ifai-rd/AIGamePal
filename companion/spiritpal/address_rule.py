@@ -1,17 +1,21 @@
-"""称呼规则：有的角色要求玩家用固定的称呼叫她（比如女王要玩家叫“主人”），不叫就先提醒、再罢工。
+"""称呼规则：有的角色要求玩家用固定的称呼叫她（比如女王要玩家叫“主人”）。
 
 人设文件里写一段 [address_rule] 就开启（没写的角色完全不受影响）：
 
     [address_rule]
     required = ["主人", "女王"]   # 玩家说话里带这些词之一才算叫对（“女王大人”里有“女王”，也算）
-    strike_after = 2              # 连着几句没叫就罢工（第 1 句只提醒）
-    warn_lines = ["【生气】你叫我什么？"]       # 第一次没叫时直接念其中一句（不经过大模型，必定生效）
-    strike = "你在罢工：……"                     # 罢工期间回答玩家、对游戏事件开口时给她的指示
+    warn_lines = ["【生气】你叫我什么？"]       # 没叫时先嘟囔其中一句，然后照常回答
+    strike = "你在罢工：……"                     # 罢工期间的语气指示
     recover = "他服软了：先说“哼，早这么乖不就好了。”……"   # 叫回来以后第一句的指示
     still_strike = "他叫了，但还在顶嘴：……"     # 叫了却在顶嘴时的指示（继续罢工）
-    defiance = ["凭什么", "偏不"]               # 带这些词算顶嘴，叫了也不解除罢工
+    defiance = ["凭什么", "偏不"]               # 带这些词算顶嘴
+    sound_alike = { "主人" = ["竹人"] }        # 语音识别常听错的写法，也算叫对
 
-罢工期间：不查攻略、不念写好的鼓励短句和台词池，只按 strike 指示阴阳怪气地旁观解说。
+12-18 站长：“无论如何唤醒它，都会有一些规则在挡住，非常不人性化”。所以现在的规矩是：
+- 称呼只是性格，不是门槛：没叫就嘟囔一句“你叫我什么？”，**然后照常回答**，从不因为称呼不回答。
+- 一段对话只管第一句：三分钟内接着说的、回答她提问的，都不再挑称呼（追问时谁会每句都喊“主人”）。
+- 语音识别听错的称呼也算（“你王大人”“竹人”）。
+- 只有明着顶嘴（“凭什么叫你主人”“偏不”）才罢工；罢工也只是语气冷、阴阳怪气，问的事照样答。叫一声并服软就恢复。
 状态只在这次游戏里有效，重开程序就清零。
 """
 from __future__ import annotations
@@ -25,13 +29,16 @@ log = logging.getLogger("spiritpal.address")
 DEFAULT_DEFIANCE = ["凭什么", "偏不", "就不", "我不叫", "我不服", "你算什么", "你算老几", "闭嘴", "滚", "烦死", "管得着", "少管",
                     "别管我", "爱叫不叫", "才不叫"]
 
-DEFAULT_WARN = "玩家这句话没有叫你“{word}”。这一句先不回答他的问题，只冷冷地反问一句“你叫我什么？”，十个字以内。"
-DEFAULT_STRIKE = ("【你在罢工】玩家不肯叫你“{word}”，你生气了：拒绝提供任何攻略、提示、建议和鼓励，"
-                  "他问什么都不教；只阴阳怪气地旁观解说他的操作，比如“哦，闪早了。”“这招都敢吃，有胆量。”。"
-                  "他得先叫你“{word}”并服软，你才恢复指导。")
-DEFAULT_RECOVER = "玩家刚叫了你“{word}”，服软了，罢工解除：先阴阳一句“哼，早这么乖不就好了。”，再正常回答他。"
-DEFAULT_STILL = ("玩家虽然叫了你“{word}”，但还在顶嘴，不算服软：继续罢工，冷冷地回一句，"
-                 "不提供任何攻略、提示和鼓励。")
+DEFAULT_WARN = ("玩家这句话没有叫你“{word}”，你已经嘟囔过“你叫我什么？”了。别再提称呼，"
+                "照常认真回答他这句话（问攻略就给攻略）。")
+DEFAULT_STRIKE = ("【你在闹脾气】玩家顶嘴，不肯叫你“{word}”：语气冷淡、阴阳怪气，但他问的事照样回答，"
+                  "攻略和提醒照给（你护短，只是嘴上不饶人）。他叫一声“{word}”并服软，你就消气。")
+DEFAULT_RECOVER = "玩家刚叫了你“{word}”，服软了：先阴阳一句“哼，早这么乖不就好了。”，再正常回答他。"
+DEFAULT_STILL = "玩家虽然叫了你“{word}”，但还在顶嘴：继续冷着脸，嘴上不饶人，但他问的事照样回答。"
+
+# 语音识别常把称呼听错（12-18 实机：“女王大人”识别成“你王大人”）。听错成这些也算叫对
+DEFAULT_SOUND_ALIKE = {"主人": ["竹人", "煮人", "主仁", "祖人", "朱人"], "女王": ["你王", "吕王", "绿王", "女皇", "旅王"],
+                       "陛下": ["必下", "闭下", "璧下"], "主子": ["珠子", "猪子"]}
 
 
 class AddressRule:
@@ -52,6 +59,10 @@ class AddressRule:
         self.defiance = [str(w) for w in (dfy if isinstance(dfy, list) else DEFAULT_DEFIANCE)]
         wl = data.get("warn_lines") or ["你叫我什么？"]
         self.warn_lines = [str(x) for x in (wl if isinstance(wl, list) else [wl]) if str(x).strip()]
+        alike = dict(DEFAULT_SOUND_ALIKE)
+        alike.update({str(k): [str(x) for x in (v if isinstance(v, list) else [v])]
+                      for k, v in (data.get("sound_alike") or {}).items()})
+        self.sound_alike = {w: alike.get(w, []) for w in self.required}
         self.misses = 0
         self.keep_lines: list[str] = []   # 这一句回答里必须放行的固定台词（服软后的开场白）
         self.state = self.NORMAL
@@ -78,7 +89,7 @@ class AddressRule:
 
     def called_right(self, text: str) -> bool:
         """说话里真的在叫“主人”才算。“我都没喊你主人”“凭什么叫你主人”“才不叫主人”“你不是我主人”不算（12-15 实机误判）。"""
-        t = re.sub(r"\s+", "", text or "")
+        t = self._canon(text)
         for w in self.required:
             ew = re.escape(w)
             neg = re.compile(r"(没|不|别|凭什么|休想|甭|算什么|才不)(让我|要我|想让我)?(有|要|想|会|用)?(喊|叫|称呼|称|当|认|是)?(过)?(你)?(我的|我)?(做|为|作)?" + ew)
@@ -87,30 +98,40 @@ class AddressRule:
                     return True
         return False
 
+    def _canon(self, text: str) -> str:
+        """去空格，把听错的称呼换回正确写法（“你王大人”→“女王大人”）。"""
+        t = re.sub(r"\s+", "", text or "")
+        for w, alts in self.sound_alike.items():
+            for a in alts:
+                t = t.replace(a, w)
+        return t
+
     def strip_call(self, text: str) -> str:
         """去掉句首的称呼（“主人，”“女王大人，”），查攻略时用（12-16 实机：搜索词成了“影之刃零 主人，这怎么打”）。"""
         if not self.required:
             return text
         words = "|".join(re.escape(w) for w in sorted(self.required, key=len, reverse=True))
         pat = re.compile(r"^\s*(?:(?:" + words + r")(?:大人|陛下|殿下)?[\s，,。.!！~、：:]*)+")
-        out = pat.sub("", text or "").strip()
+        out = pat.sub("", self._canon(text) if self.called_right(text) else (text or "")).strip()
         return out or text
 
     def defiant(self, text: str) -> bool:
         t = re.sub(r"\s+", "", text or "")
         return any(w in t for w in self.defiance)
 
-    def on_user(self, text: str) -> str:
-        """玩家说了一句话：更新状态，返回这一句回答时要加给她的指示（没有就是空字符串）。"""
+    def on_user(self, text: str, followup: bool = False) -> str:
+        """玩家说了一句话：更新状态，返回这一句回答时要加给她的指示（没有就是空字符串）。
+        followup：这句是接着刚才的对话说的（三分钟内说过话、或在回答她的提问）——不再挑称呼。
+        返回后看 self.state：WARNED 表示这句要先嘟囔一句 warn_line()，然后照常回答。"""
         self.keep_lines = []
         if not self.required:
             return ""
         if self.called_right(text):
             if self.state == self.STRIKE:
                 if self.defiant(text):
-                    log.info("称呼规则：叫了%s但在顶嘴，继续罢工", self.word)
+                    log.info("称呼规则：叫了%s但在顶嘴，继续闹脾气", self.word)
                     return self._fmt(self.still_tmpl)
-                log.info("称呼规则：叫了%s，服软，解除罢工", self.word)
+                log.info("称呼规则：叫了%s，服软，消气", self.word)
                 self.state, self.misses = self.NORMAL, 0
                 note = self._fmt(self.recover_tmpl)
                 # 指示里用引号写好的开场白（“哼，早这么乖不就好了。”）：查不到攻略时也要放行（12-15 实机被过滤掉了）
@@ -118,14 +139,20 @@ class AddressRule:
                 return note
             self.state, self.misses = self.NORMAL, 0
             return ""
-        self.misses += 1
-        if self.state == self.STRIKE or self.misses >= self.strike_after:
+        if self.defiant(text):
             if self.state != self.STRIKE:
-                log.info("称呼规则：连着 %d 句没叫%s，罢工", self.misses, self.word)
+                log.info("称呼规则：顶嘴（%s），闹脾气", text[:20])
             self.state = self.STRIKE
             return self._fmt(self.strike_tmpl)
+        if self.state == self.STRIKE:
+            return self._fmt(self.strike_tmpl)
+        if followup:
+            # 同一段对话里接着说、回答她的问题：不挑称呼（12-18 实机：她问“打哪个 Boss”，你答“追杀者”，被一句“叫我什么”挡回来）
+            self.state = self.NORMAL
+            return ""
+        self.misses += 1
         self.state = self.WARNED
-        log.info("称呼规则：没叫%s，提醒一次", self.word)
+        log.info("称呼规则：没叫%s，嘟囔一句再照常回答", self.word)
         return self._fmt(self.warn_tmpl)
 
     def warn_line(self) -> str:

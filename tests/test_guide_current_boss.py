@@ -213,6 +213,64 @@ def test_lua_reads_name_from_bar():
     assert fallback == "Boss_FuLaoDa", out
 
 
+def queen(lst, hp_max=850):
+    from spiritpal.config import load_persona
+    b, g, spoken = make("PBZ_Xigu_WP", [])
+    b.persona = load_persona("fish_queen")
+    guide(b, g, "【平静】听好了，我只说一遍：按住格挡磨杀气。")
+
+    def lookup(q):
+        g.queries.append(q)
+        return "【本地攻略·组织猎杀者 追命（六重镰 猎杀）打法】按住格挡磨杀气。", True
+    g.lookup_scored = lookup
+    b.link.st["hpMax"] = hp_max
+    with_scan(b, lst)
+    return b, g, spoken
+
+
+def test_replay_1218_elite_boss_next_to_you():
+    """12-18 实机原样重放：站在精英 Boss 钩子人旁边问“主人，前面这个boss怎么打？”，
+    扫到的只有它一个（血 18720，玩家 850），以前因为“至少 3 个敌人才比血量”没认出来，问了三遍“打哪个”。"""
+    b, g, spoken = queen([{"name": "Monster_HookMan", "cls": "BP_Monster_HookMan_C", "max": 18720, "hp": 18720, "d": 302}])
+    b.user_said("主人，前面这个boss怎么打？")
+    settle(b)
+    assert g.queries and "追命" in g.queries[0], (g.queries, spoken)
+    assert not any("哪个" in t for t in spoken), spoken
+
+
+def test_replay_1218_answer_not_blocked_by_title():
+    """12-18 实机：她问“打哪个 Boss”，玩家答“是追杀者是追杀者”（没叫主人、名字也被识别错），
+    被一句“叫我什么？再说一遍”挡回来；再答“你王大人，我在打追杀者”又被挡。现在都直接按追命查。"""
+    b, g, spoken = queen([{"name": "Monster_Unknown", "cls": "BP_Monster_Unknown_C", "max": 20000, "d": 900}])
+    b.user_said("主人，前面这个boss怎么打？")
+    settle(b)
+    assert "哪个" in spoken[-1] and not g.queries, (spoken, g.queries)
+    b.user_said("是追杀者是追杀者。")
+    settle(b)
+    assert not any("叫我什么" in t for t in spoken), spoken
+    assert g.queries and "追命" in g.queries[0], g.queries
+    assert b.memory.data["boss_names"]["Monster_Unknown"] == "组织猎杀者 追命"
+    # 过一会儿再问“是这个boss吗”：记得刚说过的，不再问一遍
+    g.queries.clear()
+    b._prev_user_at = 0
+    b.user_said("你王大人，是这个boss吗？")
+    settle(b)
+    assert not any("叫我什么" in t for t in spoken), spoken
+    assert g.queries and "追命" in g.queries[0], g.queries
+
+
+def test_first_line_of_conversation_still_grumbles_but_answers():
+    b, g, spoken = queen([{"name": "Monster_HookMan", "max": 18720, "d": 302}])
+    b.user_said("前面这个boss怎么打？")
+    settle(b)
+    assert any("叫我什么" in t for t in spoken), spoken     # 性格还在：嘟囔一句
+    assert g.queries and "追命" in g.queries[0]              # 但照样回答
+    n = len(spoken)
+    b.user_said("那二阶段呢？")                              # 接着聊：不再挑称呼
+    settle(b)
+    assert not any("叫我什么" in t for t in spoken[n:]), spoken[n:]
+
+
 def test_lua_scan_nearby():
     from lupa import lua54
     L = lua54.LuaRuntime(unpack_returned_tuples=True)

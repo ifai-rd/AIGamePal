@@ -102,8 +102,10 @@ BOSS_REF_RE = re.compile(r"boss|首领|这个|这只|这家伙|这货|它|他|�
 BOSS_WORD_RE = re.compile(r"boss|首领|它|他|这只|这家伙|这货", re.I)
 RECENT_BOSS_SECONDS = 600     # 血条没了（死了、跑了）以后，多久内还算“正在打的那个”
 BOSS_ASK_SECONDS = 90         # 问了“哪个 Boss”以后，多久内玩家报的名字算回答
-BOSS_SPOT_RADIUS = 4000       # 离记下的 Boss 位置多近（厘米，40 米）算“站在它跟前”
+BOSS_SPOT_RADIUS = 8000       # 离记下的 Boss 位置多近（厘米，80 米）算“站在它跟前”（12-18 实机：场地边上离钩子人 61 米）
 SCAN_WAIT_SECONDS = 1.2       # 问攻略时等 mod 扫附近敌人最多多久
+BOSS_HP_RATIO = 8             # 附近的敌人血量是玩家的几倍以上算 Boss（12-18 实机：精英 Boss 钩子人 18720，玩家 850）
+CONVO_GAP = 180               # 多久没说话算新的一段对话（称呼只在一段对话的第一句挑）
 CJK_RE = re.compile(r"[一-鿿]")
 
 WHERE_LINES = (
@@ -379,6 +381,8 @@ class Brain:
             self.speaker.stop()
 
     def user_said(self, text: str, emotion: str | None = None, look: bool = False):
+        self._prev_user_at = getattr(self, "_talk_at", 0.0)   # 上一句什么时候说的：判断是不是接着聊
+        self._talk_at = time.time()
         self._user_last = self._asked_at = time.time()
         # 这一句的截图：按键那一刻截的优先；打字、一直听的就现在截。看一眼（look）自己会截
         shot = None
@@ -752,14 +756,15 @@ class Brain:
         self._last_event[kind] = now
         self._push(10 - prio, ("event", ev))
 
-    def _say_plain(self, line: str):
-        """不经过大模型，直接念一句（开场白固定模式、大模型没开时）。"""
+    def _say_plain(self, line: str, remember: bool = True):
+        """不经过大模型，直接念一句（开场白固定模式、大模型没开时）。remember=False：不记进聊天记录（嘟囔一句称呼）。"""
         m = TAG_RE.match(line)
         emote = EMOTE_TAGS[m.group(1)] if m else "happy"
         line = line[m.end():] if m else line
         self.speaker.say(line, emote)
         self._last_spoke = time.time()
-        self.history.append({"role": "assistant", "content": line})
+        if remember:
+            self.history.append({"role": "assistant", "content": line})
         self._log_line(line)
 
     def address(self) -> AddressRule | None:
@@ -781,8 +786,6 @@ class Brain:
         kind = ev.get("type", "")
         if not self.quick_urgent:
             return False
-        if self.on_strike():
-            return False   # 罢工中：写好的短句都是提醒和鼓励，不念；交给 AI 阴阳怪气地旁观
         if kind == "low_hp" and not ev.get("combat") and not ev.get("boss"):
             return False  # 不在打架时残血不急，交给 AI 慢慢说
         lines = self.persona.get("quick_lines", kind, default=None) or []
@@ -1326,16 +1329,12 @@ class Brain:
         from .vision import LOOK_WORDS
 
         cancel_id = self._cancel
-        # 称呼规则（比如女王要叫“主人”）：先更新状态。第一次没叫：直接念写好的一句“你叫我什么？”，
-        # 不回答、不先应一声、不经过大模型（12-15 实机：deepseek-flash 收到提醒指示也照样回答问题）
+        # 称呼规则（比如女王要叫“主人”）：只是性格，不是门槛（12-18 站长：怎么叫都被规则挡住）。
+        # 一段对话的第一句没叫：先嘟囔一句写好的“你叫我什么？”，然后照常回答；接着聊的、回答她提问的不挑
         rule = None if (look or auto) else self.address()   # “看一眼”和自动搭话都不算玩家开口说话
-        rule_note = rule.on_user(text) if rule else ""
+        rule_note = rule.on_user(text, followup=self._is_followup()) if rule else ""
         if rule and rule.state == AddressRule.WARNED:
-            if self.ui:
-                self.ui.user_text(text)
-            self.history.append({"role": "user", "content": text})
-            self._say_plain(rule.warn_line())
-            return
+            self._say_plain(rule.warn_line(), remember=False)
         if self.llm_on and not auto:
             vc0 = self.cfg.get("vision", {}) or {}
             seeing = look or (vc0.get("auto_on_words", True) and LOOK_WORDS.search(text))
@@ -1349,7 +1348,6 @@ class Brain:
             self.ui.status("思考中…")
             if not auto:
                 self.ui.user_text(text)
-        striking = bool(rule and rule.on_strike)   # 罢工时不查攻略
         msgs = [{"role": "system", "content": self._system()}, *self.history,
                 {"role": "user", "content": text}]
         vc = self.cfg.get("vision", {}) or {}
@@ -1371,7 +1369,7 @@ class Brain:
         tools = TOOLS if self.llm.tools_supported else None
         mode = "chat"
         # 听起来像在问攻略：不指望模型自己去查（实测 4 个本地模型 24 次里 0 次主动调用），程序先查
-        if WHERE_RE.search(text) and not img and not self._region_known() and not striking:
+        if WHERE_RE.search(text) and not img and not self._region_known():
             self._answer_started = True
             self._say_plain(self._pick_fresh(WHERE_LINES, "where").format(me=self.persona.names["me"],
                                                                           call=self.persona.names["call"]))
@@ -1379,14 +1377,21 @@ class Brain:
         # 只因为提到 Boss 就当问攻略不行：“你先别说了，我打 Boss”是要她安静（#41 复测两次都被当成问攻略）
         asks_quiet = self_tune.USER_ASK_RE.search(text) and not GUIDE_WORDS.search(re.sub(r"boss|首领", "", text, flags=re.I))
         # 刚问过“在打哪个 Boss”，这句报了名字（“彭猛”）：算问攻略，顺便记住游戏里这个代号叫什么
-        answered = None if (img or striking) else self._boss_answer(text)
-        if (GUIDE_WORDS.search(text) or answered) and not img and not asks_quiet and not striking:
+        answered = None if img else self._boss_answer(text)
+        if (GUIDE_WORDS.search(text) or answered) and not img and not asks_quiet:
             mode = "guide"
             tools = None
             # 问的是哪个 Boss：问题里点名的，或者正在打的（“这关怎么过”）。资料里得真提到它才算查到，
             # 不然小模型会把别的 Boss 的打法、通用机制套上去（实测编出“红点连击三下破防”）
             names = {answered} if answered else self._bosses_in(text)
             q = f"{answered} 打法 {text}" if answered else text
+            if not answered and len(names) == 1:
+                named = next(iter(names))
+                full = next((b["name"] for b in self._guide_bosses() if named == b["name"] or named in b["aliases"]), "")
+                if full:
+                    self._remember_named(full)
+                    if full not in q:
+                        q = f"{full} {q}"
             region = self.map_cn(((self.link.state() if self.link else {}) or {}).get("map"))
             if not names and BOSS_REF_RE.search(text):
                 code = self._identify_boss(region)
@@ -1432,8 +1437,6 @@ class Brain:
             last = msgs[-1]
             if isinstance(last.get("content"), str):
                 msgs[-1] = {**last, "content": f"[回答前必须遵守：{rule_note}]\n玩家说：{last['content']}"}
-            if striking:
-                tools = None   # 罢工时不去查攻略
         self._last_user_text = text
         msgs = self._trim_for_image(msgs)   # 也记下这次带没带图（_trimmed_img）
 
@@ -1622,6 +1625,8 @@ class Brain:
             hit = next((a for a in b["aliases"] if a in text), None)
             if hit:
                 found.add(hit)
+        if not found and re.search(r"打|boss|首领", text, re.I):
+            found = self._match_bosses(text)   # 名字听错了（“追杀者”）也认得
         return found
 
     def _guide_bosses(self) -> list[dict]:
@@ -1718,6 +1723,7 @@ class Brain:
             return ""
         maxes = sorted(float(e.get("max") or 0) for e in lst)
         median = maxes[len(maxes) // 2] if maxes else 0
+        me = float((self.link.state() or {}).get("hpMax") or 0)
         guide_names = {a for b in self._guide_bosses() for a in [b["name"], *b["aliases"]]}
         for e in sorted(lst, key=lambda e: e.get("d") or 0):
             name = str(e.get("name") or "")
@@ -1725,7 +1731,9 @@ class Brain:
             mx = float(e.get("max") or 0)
             if (cn and (cn in guide_names or self._known_name(cn))) \
                     or re.search(r"boss", f"{name} {e.get('cls') or ''}", re.I) \
+                    or (me > 0 and mx >= me * BOSS_HP_RATIO) \
                     or (len(lst) >= 3 and median > 0 and mx >= median * 4):
+                self._last_scan_code = name
                 return name
         return ""
 
@@ -1790,6 +1798,51 @@ class Brain:
                 and not any(a in beaten for a in b["aliases"] + [b["name"]])]
         return left[0] if len(left) == 1 else ""
 
+    def _is_followup(self) -> bool:
+        """这句是不是接着刚才的对话说的：三分钟内说过话，或者她刚问了一句话（“在打哪个 Boss？”）还在等回答。"""
+        now = time.time()
+        if now - getattr(self, "_prev_user_at", 0.0) < CONVO_GAP:
+            return True
+        ask = getattr(self, "_boss_ask", None)
+        if ask and now - ask[1] < BOSS_ASK_SECONDS:
+            return True
+        last = next((m.get("content") for m in reversed(self.history) if m.get("role") == "assistant"), "")
+        return bool(isinstance(last, str) and re.search(r"[？?]\s*$", last) and now - self._last_spoke < 90)
+
+    def _match_bosses(self, text: str, fuzzy: bool = True) -> set[str]:
+        """这句话里说的是攻略本里的哪个 Boss（返回攻略本里的名字）。先按名字、别名找；找不到再容错：
+        语音识别常把名字听错（12-18 实机：“组织猎杀者 追命”说成、识别成“追杀者”），有两个字连着对上、
+        而且只对得上一个 Boss，就算是它。"""
+        t = re.sub(r"[^\w]", "", text or "")
+        hits = {b["name"] for b in self._guide_bosses() if any(a in t for a in b["aliases"])}
+        if hits or not fuzzy:
+            return hits
+        t = re.sub(r"boss|首领|怎么打|怎么过|打法|攻略|主人|女王|大人|陛下|本小姐|这个|那个|我在|在打|是|的|了|吗|呢|呀|啊", "", t, flags=re.I)
+        grams = {t[i:i + 2] for i in range(len(t) - 1)}
+        if not grams:
+            return set()
+        owners: dict[str, set] = {}
+        for b in self._guide_bosses():
+            for a in b["aliases"]:
+                if len(a) >= 3:
+                    for i in range(len(a) - 1):
+                        owners.setdefault(a[i:i + 2], set()).add(b["name"])
+        found = set()
+        for g in grams:
+            o = owners.get(g)
+            if o and len(o) == 1:
+                found |= o
+        return found if len(found) == 1 else set()
+
+    def _remember_named(self, name: str):
+        """玩家说了在打哪个 Boss：记成“最近在打的”，再问就不用重说；扫到过认不出的代号就顺便记住代号 → 中文名。"""
+        self._recent_boss_seen = (name, time.time())
+        code = getattr(self, "_last_scan_code", "")
+        if code and not CJK_RE.search(code) and code != "Boss" and not self.boss_cn(code):
+            self.memory.data.setdefault("boss_names", {})[code] = name
+            self.memory.save()
+            log.info("记住了 Boss 名字：%s = %s", code, name)
+
     def _ask_which_boss(self, code: str, region: str):
         """不知道是哪个 Boss：问一句，顺便报出这片区域还没打过的几个，玩家说名字就行。"""
         self._boss_ask = (code or "", time.time())
@@ -1809,16 +1862,14 @@ class Brain:
         ask = getattr(self, "_boss_ask", None)
         if not ask or time.time() - ask[1] > BOSS_ASK_SECONDS:
             return ""
-        hits = {b["name"] for b in self._guide_bosses() if any(a in text for a in b["aliases"])}
+        hits = self._match_bosses(text)
         if len(hits) != 1:
             return ""
         name = hits.pop()
         self._boss_ask = None
-        code = ask[0]
-        if code and code != "Boss" and not CJK_RE.search(code):
-            self.memory.data.setdefault("boss_names", {})[code] = name
-            self.memory.save()
-            log.info("记住了 Boss 名字：%s = %s", code, name)
+        if ask[0]:
+            self._last_scan_code = ask[0]
+        self._remember_named(name)
         return name
 
     def _lookup(self, query: str) -> str:
