@@ -10,34 +10,16 @@ from mathutils import Vector
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=os.path.abspath("velissea.glb"))
 sc = bpy.context.scene
-# 模拟以基色为主的卡通材质，保留少量立体明暗，只改渲染场景。
-for mat in bpy.data.materials:
-    if not mat.node_tree:
-        continue
-    tree = mat.node_tree
-    shader = next((n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
-    if not shader or not shader.inputs["Base Color"].is_linked:
-        continue
-    tex = shader.inputs["Base Color"].links[0].from_socket
-    shader.inputs["Base Color"].default_value = (0.4, 0.4, 0.4, 1)
-    tree.links.new(tex, shader.inputs["Emission Color"])
-    shader.inputs["Emission Strength"].default_value = 0.72
-    dim = tree.nodes.new("ShaderNodeMixRGB")
-    dim.blend_type = "MULTIPLY"
-    dim.inputs[0].default_value = 1
-    dim.inputs[2].default_value = (0.29, 0.29, 0.29, 1)
-    tree.links.new(tex, dim.inputs[1])
-    tree.links.new(dim.outputs[0], shader.inputs["Base Color"])
-    shader.inputs["Specular IOR Level"].default_value = 0.06
+# 直接使用交付材质。主光和环境光作用于网格，不将贴图接到自发光。
 sc.render.engine = "CYCLES"
 sc.cycles.samples = 10
 sc.cycles.use_denoising = True
-sc.cycles.max_bounces = 4
+sc.cycles.max_bounces = 2
 sc.view_settings.view_transform = "Standard"
 sc.world = bpy.data.worlds.new("Studio")
 bg = sc.world.node_tree.nodes.get("Background")
 bg.inputs[0].default_value = (1, 1, 1, 1)
-bg.inputs[1].default_value = 0.57
+bg.inputs[1].default_value = 0.52
 sc.render.image_settings.file_format = "JPEG"
 sc.render.image_settings.quality = 94
 sc.render.image_settings.color_mode = "RGB"
@@ -47,7 +29,7 @@ links = sc.world.node_tree.links
 light = nodes.new("ShaderNodeLightPath")
 add = nodes.new("ShaderNodeMath")
 add.operation = "ADD"
-add.inputs[1].default_value = 0.57
+add.inputs[1].default_value = 0.52
 links.new(light.outputs["Is Camera Ray"], add.inputs[0])
 links.new(add.outputs[0], bg.inputs[1])
 
@@ -65,13 +47,33 @@ def softbox(location, watts, size):
     aim(ob, (0, 0, 0.85))
 
 
-softbox((2, -2.7, 3.7), 63, 3.0)
-softbox((-2, -1.5, 1.8), 16, 2)
-softbox((1, 2.2, 2.9), 50, 2.4)
+softbox((-2.4, -3.7, 4.7), 80, 4.2)
+softbox((2, -2.3, 1.6), 16, 3)
+softbox((1, 2.2, 2.9), 24, 3.1)
 bpy.ops.object.camera_add()
 cam = sc.camera = bpy.context.object
 cam.data.type = "ORTHO"
 
+
+if "--materials" in sys.argv:
+    sc.cycles.samples = 4
+    sc.render.resolution_percentage = 100
+    sc.render.resolution_x = 900
+    sc.render.resolution_y = 680
+    for name, h, d, w, angle, e in [
+        ("crown", 127, -32, 240, 11, 0.055),
+        ("shoes", 1368, -43, 257, 24, 0.39),
+        ("shoeprofile", 1366, -44, 254, 89, 0.09),
+    ]:
+        k = 1.6 / 1347
+        a = math.radians(angle)
+        cam.data.ortho_scale = w * k
+        c = Vector((0, d * k, (1427 - h) * k))
+        cam.location = c + Vector((4 * math.sin(a), -4 * math.cos(a), 4 * e))
+        aim(cam, c)
+        sc.render.filepath = os.path.abspath("preview/" + name + ".jpg")
+        bpy.ops.render.render(write_still=True)
+    sys.exit(0)
 
 if "--details" in sys.argv:
     sc.render.resolution_percentage = 100
@@ -150,7 +152,7 @@ def diagram():
             bpy.context.object.data.materials.append(mat)
 
     label(-1, 1.735, "薇莉瑟  /  发束与裙摆运动参考", ink, 0.054)
-    label(0.651, 1.736, "VELISSEA     /     01", berry, 0.035)
+    label(0.651, 1.736, "VELISSEA     /     02", berry, 0.035)
     line([(-1, 1.692), (1, 1.692)], silver)
     pts = [
         (-0.139, 1.474),

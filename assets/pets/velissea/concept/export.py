@@ -23,6 +23,10 @@ for obj in bpy.context.selected_objects:
     obj.data.materials.append(mat)
     for loop in obj.data.uv_layers.active.data:
         u, v = loop.uv[:]
+        if obj.name.startswith("金冠"):
+            # 冠丝单独展开，截面的暗边和金色亮边沿着金属弧线延伸。
+            loop.uv = ((380 + 396 * u) / 2048, 1 - (1560 + 94 * v) / 2048)
+            continue
         loop.uv = (
             (1382 + 148 * (0.224 + 0.27 * v)) / 2048,
             1 - (1554 + 108 * (0.15 + 0.66 * u)) / 2048,
