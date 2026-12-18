@@ -5,7 +5,7 @@ from pathlib import Path
 import bpy
 
 model = bpy.context.scene.objects["Velissea"]
-assert [m.name for m in model.data.materials] == ["Skin", "Hair", "Cloth", "Metal"]
+assert [m.name for m in model.data.materials] == ["Skin", "Hair", "Cloth", "Metal", "SkinBody"]
 assert len(model.data.uv_layers) == 1
 bpy.ops.object.select_all(action="DESELECT")
 model.select_set(True)
