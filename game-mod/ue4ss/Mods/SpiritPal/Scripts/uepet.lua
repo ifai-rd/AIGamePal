@@ -126,6 +126,39 @@ function M.lookCfg(cfg)
     end })
 end
 
+-- 12-18 站长问受光版为什么发灰发绿。游戏常给主角单独打光（光照通道 1、2 上的补光、轮廓光），
+-- 或者用自定义深度和模板值让后期单独给角色调色；我们新加的模型组件只在默认通道 0、没有模板值，这些都吃不到，
+-- 只剩场景（竹林）的环境光。生成宠物时记一行主角身体模型和宠物的这几项（只一次，不每帧调）；
+-- PetCopyCharRender = true 时照抄主角的光照通道、自定义深度和模板值
+M.RENDER_KEYS = { "bRenderCustomDepth", "CustomDepthStencilValue", "bCastDynamicShadow", "bAffectDynamicIndirectLighting", "bReceivesDecals" }
+function M.renderInfo(c)
+    if not U.valid(c) then return "无" end
+    local lc = U.field(c, "LightingChannels")
+    local function b(k)
+        local v = U.field(lc, k)   -- U.field(nil, k) 返回 nil
+        return v == true and "1" or (v == false and "0" or "?")
+    end
+    local parts = { "光照通道" .. b("bChannel0") .. b("bChannel1") .. b("bChannel2") }
+    for _, k in ipairs(M.RENDER_KEYS) do parts[#parts + 1] = k .. "=" .. tostring(U.field(c, k)) end
+    return table.concat(parts, " ")
+end
+
+function M.matchCharRender(comp, player, cfg)
+    local pm = U.valid(player) and U.field(player, "Mesh") or nil
+    U.log("渲染设置：主角 " .. M.renderInfo(pm) .. "；宠物 " .. M.renderInfo(comp))
+    if cfg.PetCopyCharRender ~= true or not U.valid(pm) then return false end
+    local lc = U.field(pm, "LightingChannels")
+    if lc ~= nil then
+        U.ok(comp, "SetLightingChannels", U.field(lc, "bChannel0") == true, U.field(lc, "bChannel1") == true, U.field(lc, "bChannel2") == true)
+    end
+    local cd = U.field(pm, "bRenderCustomDepth")
+    if cd ~= nil then U.ok(comp, "SetRenderCustomDepth", cd == true) end
+    local sv = tonumber(U.field(pm, "CustomDepthStencilValue"))
+    if sv then U.ok(comp, "SetCustomDepthStencilValue", sv) end
+    U.log("渲染设置：照抄主角后，宠物 " .. M.renderInfo(comp))
+    return true
+end
+
 function M.build(body, cfg)
     cfg = M.lookCfg(cfg)
     local path, animPaths = M.expand(cfg)
@@ -149,6 +182,7 @@ function M.build(body, cfg)
     U.ok(comp, "SetCollisionEnabled", 0)
     local staleNote = M.clearStale(comp, mesh)
     U.ok(comp, "SetCastShadow", cfg.PetCastShadow ~= false)
+    pcall(M.matchCharRender, comp, body.player, cfg)
     local matNote = "包里自带材质"
     if (cfg.PetMatProbe or 0) > 0 then pcall(M.probeMaterial, comp) end
     -- 运行时改材质标量参数（只在生成宠物时做一次，给槽 0 做一个动态材质实例）：

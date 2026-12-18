@@ -161,6 +161,7 @@ return {
     PetYaw = 0,                 -- 模型正面和游戏前方差几度（12-14 实机：tools/ue_pet 做的模型 0 就是正对前方）；settings.txt 里也能改
     PetFootOffset = 20,         -- 模型原点在脚底：从精灵中心往下挪多少厘米（大约是模型高度的一半）
     PetCastShadow = true,
+    PetCopyCharRender = false,  -- 受光版试验：宠物照抄主角的光照通道、自定义深度和模板值（游戏可能给主角单独打光或单独调色）。日志“渲染设置”一行看两边的值
     HumanMaterial = "unlit",    -- 人形宠物（金发女王）用哪种材质：unlit = 不受光（颜色准）；auto = 借游戏写实材质（受光、会偏灰）。PetMaterial 写了别的就以它为准
     PetMaterial = "auto",       -- auto：包里带了 MI_<名字>（替身母材质打包）就用它，不然运行时借角色材质；keep / char / skin / 包里材质名
     PetCharMaterialSkip = 0,    -- 角色材质候选跳过前几个（第一个不好看时试下一个）
