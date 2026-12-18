@@ -112,7 +112,22 @@ function M.diagnose(path)
 end
 
 -- 在精灵身上挂骨骼模型。成功返回 { comp, anims = {名字 = 动作资源}, foot }；失败返回 nil, 原因
+-- 每只宠物自己的贴图设置（config 的 PetLooks，按 PetAsset 的名字）：换宠物时不用手改分档贴图、不受光亮度。
+-- 只管和模型绑定的几项（PetUnlitSatSet、PetUnlitSatLevels、PetUnlitTexture、PetUnlitBrightness），亮度、对比度、饱和度滑条还是全局的
+M.LOOK_KEYS = { PetUnlitSatSet = true, PetUnlitSatLevels = true, PetUnlitTexture = true, PetUnlitBrightness = true }
+function M.lookCfg(cfg)
+    local nm = tostring(cfg.PetAsset or ""):match("([%w_]+)$") or ""
+    nm = nm:gsub("^SK_", "")
+    local look = type(cfg.PetLooks) == "table" and cfg.PetLooks[nm] or nil
+    if not look then return cfg end
+    return setmetatable({}, { __index = function(_, k)
+        if M.LOOK_KEYS[k] and look[k] ~= nil then return look[k] end
+        return cfg[k]
+    end })
+end
+
 function M.build(body, cfg)
+    cfg = M.lookCfg(cfg)
     local path, animPaths = M.expand(cfg)
     if not path then return nil, "没设 PetAsset" end
     local mesh = U.load(path)
