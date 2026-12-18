@@ -76,3 +76,31 @@ if __name__ == "__main__":
     test_lift_lags_and_overshoots()
     test_skirt_wind()
     print("ok")
+
+
+def test_no_jump_when_stopping():
+    """12-18 站长：停下后头发还会顿两下。扬起量 lift 落回、冲过 0 再回来时，发梢和裙摆的角度每帧都要连续，不能跳。"""
+    L = lua54.LuaRuntime(unpack_returned_tuples=True)
+    L.execute(f'package.path = [[{SCRIPTS.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end')
+    worst = L.execute(r'''
+    local M = require("uepet")
+    local P = {}
+    local tip = { b = "twintail3.L", kind = "tail", k = 3, side = 1 }
+    local sk = { b = "skirt4", kind = "skirt", a = math.pi, i = 4 }
+    local prev, worst = {}, 0
+    for i = 1, 60 * 6 do
+      local sp = (i < 60 * 2) and 600 or 0     -- 飞 2 秒，然后停下 4 秒
+      local H = M.hairWind(P, { dt = 1/60, st = { speed = sp } })
+      for _, f in ipairs({ tip, sk }) do
+        local q = M.flowQuat(f, i / 60, 1, nil, H)
+        local p = prev[f.b]
+        if p and i > 60 * 2 + 30 then   -- 停下半秒后：飞的时候拍打本来就快，只看落回的过程
+          local d = math.abs(q.X * p.X + q.Y * p.Y + q.Z * p.Z + q.W * p.W)
+          worst = math.max(worst, 2 * math.deg(math.acos(math.min(1, d))))
+        end
+        prev[f.b] = q
+      end
+    end
+    return worst
+    ''')
+    assert worst < 1, ("停下后相邻两帧角度跳了（原来约 9.6 度）", worst)
