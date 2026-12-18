@@ -277,7 +277,7 @@ def test_minute_timer_and_combat_topics():
 
 
 def test_talk_shot_is_reference_only():
-    """站长：按的这一次对话，就给这一次的截图，不要给上次的。截图跟着这一句走，按下说话键那一刻截。"""
+    """站长：按的这一次对话，就给这一次的截图，不要给上次的。截图跟着这一句走，松开说话键那一刻截。"""
     import spiritpal.vision as vision
     b, link, sent = _sim_brain(can_see=True, no_worker=True)
     old = vision.grab_screen
@@ -285,8 +285,8 @@ def test_talk_shot_is_reference_only():
     vision.grab_screen = lambda side=1024: (next(shots), "ok")
     try:
         # 连着说两句：按键截 SHOT1 → 说第一句；按键截 SHOT2 → 说第二句。两句还在排队
-        b.talk_key_down(); b.user_said("你少说两句吧")
-        b.talk_key_down(); b.user_said("这是什么")
+        b.talk_key_up(); b.user_said("你少说两句吧")
+        b.talk_key_up(); b.user_said("这是什么")
         jobs = sorted(b._jobs.queue)
         assert [j[2][1][1] for j in jobs] == ["SHOT1", "SHOT2"], jobs
         n = len(sent)

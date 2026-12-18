@@ -185,8 +185,6 @@ class App:
         if self.open_mic:
             self.open_mic.paused = True
         self.brain.interrupt()
-        # 按下那一刻截图，跟着这一句走（后台截，不耽误开麦）
-        threading.Thread(target=self.brain.talk_key_down, daemon=True, name="talk-shot").start()
         try:
             self.recorder.start()
         except Exception as e:
@@ -204,6 +202,8 @@ class App:
         if self.bus: self.bus.listening(False)
         if short:
             return   # 只点了一下（可能是在双击开“一直听”），不识别
+        # 松开那一刻截图（12-18 站长：说完话时的画面才是要问的），跟着这一句走，后台截、不耽误识别
+        threading.Thread(target=self.brain.talk_key_up, daemon=True, name="talk-shot").start()
         threading.Thread(target=self._transcribe, args=(audio,), daemon=True).start()
 
     # ------------------------------------------------------------ 一直听（双击说话键）
@@ -502,28 +502,12 @@ def run_gui(cfg, persona):
             app.brain.interrupt()
             app.brain.look()
 
-    def say_now():
-        if app.ready:
-            app.brain.say_now()
-
-    # pynput 回调在别的线程，切回界面线程
-    def on_ui(fn):
-        return lambda: bus.call_soon(fn)
-
     hk = cfg["hotkeys"]
     app.on_setting, app.settings_now = on_setting, quick.tune_values
     app.on_open_mic = (lambda on: setattr(win, "open_mic", on)) if win else None
     keys = Hotkeys(hk, app.ptt_down, app.ptt_up, on_double=(lambda: threading.Thread(
         target=app.toggle_open_mic, daemon=True).start()) if (cfg.get("open_mic") or {}).get("double_tap", True) else None,
-        combos={
-        hk.get("stop_talking", ""): stop_talking,
-        hk.get("toggle_banter", ""): on_ui(toggle_banter),
-        hk.get("look", ""): look_now,
-        hk.get("say_now", ""): say_now,
-        hk.get("toggle_bubble", ""): on_ui(lambda: quick_toggle("bubble")),
-        hk.get("toggle_subtitles", ""): on_ui(lambda: quick_toggle("subtitles")),
-        hk.get("toggle_voice", ""): on_ui(lambda: quick_toggle("voice")),
-    })
+        combos={})   # 12-18 站长：只留说话键，组合快捷键全去掉（闭嘴、看一眼、吐槽开关这些在右键头像 / 托盘菜单里）
     keys.start()
 
     def open_settings_window():
@@ -557,8 +541,26 @@ def run_gui(cfg, persona):
         "退出": qapp.quit,
     }
 
+    # 查不到攻略时：托盘弹一条“去 B 站搜”，点通知或菜单里那一项就打开搜索页
+    last_link = {}
+
+    def open_last_link():
+        if last_link.get("url"):
+            import webbrowser
+            webbrowser.open(last_link["url"])
+
+    def on_link(title, url):
+        last_link.update(title=title, url=url)
+        if tray is not None:
+            tray.showMessage("攻略本里没查到", f"点这里去{title}")
+
+    bus.sig_link.connect(on_link)
+
     def fill_menu(menu):
-        build_quick_menu(menu, quick.values(), lambda k, v: bus.call_soon(lambda: quick_set(k, v)), extra)
+        ext = dict(extra)
+        if last_link.get("url"):
+            ext = {"-0": None, last_link["title"]: open_last_link, **ext}
+        build_quick_menu(menu, quick.values(), lambda k, v: bus.call_soon(lambda: quick_set(k, v)), ext)
 
     avatar_menu = QMenu()
 
@@ -568,7 +570,9 @@ def run_gui(cfg, persona):
 
     if win:
         win.attach_menu(show_avatar_menu)
+    tray = None
     tray = make_tray(qapp, persona, {}, on_show=fill_menu)
+    tray.messageClicked.connect(open_last_link)
     apply_quick(cfg)
     tray.showMessage("零伴 SpiritPal", f"{persona.name}正在醒来…按住 {hk.get('push_to_talk')} 跟她说话")
 

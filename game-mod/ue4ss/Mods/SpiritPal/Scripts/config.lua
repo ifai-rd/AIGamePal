@@ -342,7 +342,6 @@ return {
 
     ---------------------------------------------------------------- 快捷键（UE4SS 键名）
     KeyToggle = "F10",          -- 显示/隐藏
-    KeyCycleMode = "F10",       -- 配合 Ctrl：切换右肩/左肩/头顶
     KeyDiagnostics = "F10",     -- 配合 Ctrl+Shift：写诊断日志
 
     UpdateEveryFrame = true,    -- 跟着游戏每一帧刷新（推荐）；旧版 UE4SS 不支持时自动改用 UpdateMs

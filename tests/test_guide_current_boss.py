@@ -296,7 +296,7 @@ def test_where_am_i_uses_map_not_guides():
     n = len(b2.llm.msgs)
     b2.user_said("主人，这是哪？")
     settle(b2)
-    assert not g2.queries and len(b2.llm.msgs) == n and "看一眼" in spoken2[-1], spoken2
+    assert not g2.queries and len(b2.llm.msgs) == n and "你看看" in spoken2[-1], spoken2
 
 
 def test_whats_ahead_uses_game_state_not_web():

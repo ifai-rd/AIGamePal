@@ -106,13 +106,13 @@ def test_speed_mul_engines():
     set_speed_mul(None, 1.2)
 
 
-def test_hotkeys_dont_clash():
+def test_only_talk_key():
+    """12-18 站长：组合快捷键都去掉，只留说话键；闭嘴、看一眼、开关这些在右键菜单里。"""
     import tomllib
     hk = tomllib.loads((ROOT / "companion" / "config.toml").read_text(encoding="utf-8"))["hotkeys"]
-    combos = [v for v in hk.values() if "+" in v]
-    assert len(combos) == len(set(combos)), hk
-    for k in ("toggle_bubble", "toggle_subtitles", "toggle_voice"):
-        assert hk[k].startswith("ctrl+alt+"), hk[k]
+    assert hk == {"push_to_talk": "`"}, hk
+    main = (ROOT / "companion" / "spiritpal" / "__main__.py").read_text(encoding="utf-8")
+    assert "combos={})" in main and '"看一眼屏幕": look_now' in main and '"让她闭嘴": stop_talking' in main
 
 
 def test_menu_gui():

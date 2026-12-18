@@ -1796,10 +1796,10 @@ class SettingsWindow(QWidget):
         # 快捷开关：和右键头像、托盘菜单、快捷键是同一套
         self.t_qsub = Toggle(True)
         self.t_qsub.toggled.connect(lambda _: self._dirty_if_user())
-        c2.lay.addWidget(row("头像字幕", self.t_qsub, "右下角头像上方的字。右键头像、Ctrl+Alt+U 也能开关"))
+        c2.lay.addWidget(row("头像字幕", self.t_qsub, "右下角头像上方的字。右键头像也能开关"))
         self.t_qvoice = Toggle(True)
         self.t_qvoice.toggled.connect(lambda _: self._dirty_if_user())
-        c2.lay.addWidget(row("说话声音", self.t_qvoice, "关了也照样出字。右键头像、Ctrl+Alt+M 也能开关"))
+        c2.lay.addWidget(row("说话声音", self.t_qvoice, "关了也照样出字。右键头像也能开关"))
         self.seg_qspeed = Segmented([("slow", "慢"), ("normal", "正常"), ("fast", "快")], "normal")
         self.seg_qspeed.changed.connect(lambda _: self._dirty_if_user())
         c2.lay.addWidget(row("语速", self.seg_qspeed, "在角色自己的语速上再调快或调慢"))
@@ -1951,7 +1951,7 @@ class SettingsWindow(QWidget):
         c = Card("跟随", "follow")
         self.seg_mode = Segmented([("shoulder_right", "右肩"), ("shoulder_left", "左肩"), ("above", "头顶")], "shoulder_right")
         self.seg_mode.changed.connect(lambda k: self._game_set("Mode", k))
-        c.lay.addWidget(row("位置", self.seg_mode, "游戏里也可以按 Ctrl+F10 切换"))
+        c.lay.addWidget(row("位置", self.seg_mode, ""))
         self.s_side = LabeledSlider(30, 220, 110, 5, "{:.0f} cm")
         self.s_side.changed.connect(lambda v: self._game_set("SideOffset", int(v)))
         c.lay.addWidget(row("离你多远", self.s_side))
@@ -1988,32 +1988,15 @@ class SettingsWindow(QWidget):
 
     # ---------------------------------------------------------- 按键
     def _page_keys(self):
-        pg = Page("按键", "Keys", "点一下按钮，再按你想用的键。组合键（如 ctrl+alt+t）直接在输入框里改。")
+        pg = Page("按键", "Keys", "点一下按钮，再按你想用的键。")
         c = Card("说话", "talk")
         self.k_ptt = KeyCapture("`")
         self.k_ptt.changed.connect(lambda _: self._dirty())
         c.lay.addWidget(row("按住说话", self.k_ptt, "默认是 Esc 下面的 ` 键。鼠标侧键填 mouse_x1 / mouse_x2"))
-        self.f_stop = QLineEdit()
-        self.f_stop.textEdited.connect(lambda _: self._dirty())
-        c.lay.addWidget(row("让她闭嘴", self.f_stop))
-        self.f_banter = QLineEdit()
-        self.f_banter.textEdited.connect(lambda _: self._dirty())
-        c.lay.addWidget(row("吐槽开关", self.f_banter))
-        self.f_look = QLineEdit()
-        self.f_look.textEdited.connect(lambda _: self._dirty())
-        c.lay.addWidget(row("看一眼屏幕", self.f_look, "截一张图给她看（图片不出你的电脑）。也可以直接说“你看这个”"))
-        self.f_saynow = QLineEdit()
-        self.f_saynow.textEdited.connect(lambda _: self._dirty())
-        c.lay.addWidget(row("现在说一句", self.f_saynow, "不管冷却，马上看一眼游戏状态说一句。拍视频时想要她在这个镜头开口就按它"))
-        self.f_qbubble, self.f_qsub, self.f_qvoice = QLineEdit(), QLineEdit(), QLineEdit()
-        for f, label, hint in ((self.f_qbubble, "头顶对话框开关", "游戏里精灵头上的字"),
-                               (self.f_qsub, "头像字幕开关", "右下角头像上方的字"),
-                               (self.f_qvoice, "声音开关", "静音时照样出字")):
-            f.textEdited.connect(lambda _: self._dirty())
-            c.lay.addWidget(row(label, f, hint + "。右键右下角头像也能改"))
+        c.lay.addWidget(row("其他", QLabel("让她闭嘴、看一眼屏幕、吐槽开关、字幕和声音开关：右键右下角头像或托盘图标"), ""))
         pg.add(c)
         c2 = Card("游戏内", "in game")
-        for k, d in (("F10", "显示 / 隐藏精灵"), ("Ctrl + F10", "切换位置（右肩 / 左肩 / 头顶）"), ("Ctrl + Shift + F10", "写诊断日志")):
+        for k, d in (("F10", "显示 / 隐藏精灵"), ("Ctrl + Shift + F10", "写诊断日志")):
             v = QLabel(d)
             v.setProperty("role", "hint")
             kl = QLabel(k)
@@ -2160,13 +2143,6 @@ class SettingsWindow(QWidget):
         hk = st.get("hotkeys", {}) or {}
         self.k_ptt.value = hk.get("push_to_talk", "`")
         self.k_ptt._refresh()
-        self.f_stop.setText(hk.get("stop_talking", ""))
-        self.f_banter.setText(hk.get("toggle_banter", ""))
-        self.f_look.setText(hk.get("look", "ctrl+alt+v"))
-        self.f_saynow.setText(hk.get("say_now", "ctrl+alt+n"))
-        self.f_qbubble.setText(hk.get("toggle_bubble", "ctrl+alt+h"))
-        self.f_qsub.setText(hk.get("toggle_subtitles", "ctrl+alt+u"))
-        self.f_qvoice.setText(hk.get("toggle_voice", "ctrl+alt+m"))
         from .quick import quick_values
         q = quick_values(st.cfg)
         self.t_qsub.setChecked(q["subtitles"])
@@ -2238,10 +2214,6 @@ class SettingsWindow(QWidget):
         st.set("quick.voice", self.t_qvoice.isChecked())
         st.set("quick.speed", self.seg_qspeed.value())
         st.set("hotkeys.push_to_talk", self.k_ptt.value)
-        for k, f in (("stop_talking", self.f_stop), ("toggle_banter", self.f_banter), ("look", self.f_look),
-                     ("say_now", self.f_saynow), ("toggle_bubble", self.f_qbubble), ("toggle_subtitles", self.f_qsub),
-                     ("toggle_voice", self.f_qvoice)):
-            st.set(f"hotkeys.{k}", f.text().strip())
 
     # ---------------------------------------------------------- 游戏实时设置
     def _pet_height_show(self):

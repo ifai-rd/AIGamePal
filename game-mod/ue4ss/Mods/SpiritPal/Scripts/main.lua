@@ -569,14 +569,7 @@ RegisterKeyBind(key(cfg.KeyToggle), function()
         emit("pet_toggled", { visible = not S.userHidden })
     end)
 end)
-RegisterKeyBind(key(cfg.KeyCycleMode), { ModifierKey.CONTROL }, function()
-    inGame(function()
-        local m = S.follow:cycleMode()
-        local names = { shoulder_right = "右肩", shoulder_left = "左肩", above = "头顶" }
-        S.bubble:say("我换到" .. (names[m] or m) .. "啦～", 2)
-        U.log("位置模式: " .. m)
-    end)
-end)
+-- Ctrl+F10 换位置已去掉（12-18 站长：组合快捷键都不要）。位置在设置页“位置”里改
 RegisterKeyBind(key(cfg.KeyDiagnostics), { ModifierKey.CONTROL, ModifierKey.SHIFT }, function()
     inGame(function()
         local ctx = context()
@@ -617,4 +610,4 @@ for _, name in ipairs(cfg.CombatKeys or {}) do
     end
 end
 
-U.log("v" .. VERSION .. " 已加载。F10 显示/隐藏 · Ctrl+F10 换位置 · Ctrl+Shift+F10 诊断")
+U.log("v" .. VERSION .. " 已加载。F10 显示/隐藏 · Ctrl+Shift+F10 诊断")
