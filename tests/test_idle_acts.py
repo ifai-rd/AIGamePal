@@ -82,7 +82,8 @@ end
 a:play("look")
 for _ = 1, 30 do a:update(1 / 60, true) end
 local ws = {}
-for _ = 1, 30 do local _, _, k, w = a:update(1 / 60, false); ws[#ws + 1] = w or 0 end
+for _ = 1, 60 do   -- 连续不平静 0.4 秒后才开始淡出（12-17），再 0.3 秒淡完
+ local _, _, k, w = a:update(1 / 60, false); ws[#ws + 1] = w or 0 end
 local off = IA.new({ HDIdleActs = false }, {}, rnd)
 off:play("hop")
 return started, table.concat(keys, ","), table.concat(ws, ","), off:update(1 / 60, true) == nil

@@ -538,7 +538,11 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             end
             if self.uePet and self.uePet.poses and (self.cfg.HumanActPoses or 0) <= 0 then
                 -- 人形宠物（12-16 站长：一个待机姿势做好就行）：不做挥手、伸懒腰、转圈这些，只留东张西望
-                acfg = setmetatable({ HDActs = self.cfg.HumanIdleActs or { "look" } }, { __index = acfg })
+                local list = { table.unpack(self.cfg.HumanIdleActs or { "look" }) }
+                -- 12-17 站长：有鼻涕泡和 Zzz 的宠物（yolumo），站久了会打瞌睡（DozeAfter 秒都没事干才打，一次 DozeDur 秒）
+                if self.uePet.doze and (self.cfg.DozeFx or 1) > 0 then list[#list + 1] = "doze" end
+                -- DozeAfter、DozeDur 每次现读 cfg，settings.txt 里改了马上生效
+                acfg = IA.actCfg(acfg, list, self.cfg, self.uePet.doze ~= nil)
             end
             self.acts = IA.new(acfg, IA.hasFrom(roles))
         end
@@ -617,6 +621,9 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             flyEnter = self.cfg.HumanFlyEnter, flyExit = self.cfg.HumanFlyExit, landStill = self.cfg.HumanLandStill, landLag = self.cfg.HumanLandLag, hairWind = self.cfg.HairWind, hairWindMul = self.cfg.HairWindMul, hairFlapHz = self.cfg.HairFlapHz,
             hairFlapDeg = self.cfg.HairFlapDeg, hairHz = self.cfg.HairSpringHz, hairDamp = self.cfg.HairSpringDamp, skirtWind = self.cfg.SkirtWind, skirtWindDeg = self.cfg.SkirtWindDeg,
             skirtFlapDeg = self.cfg.SkirtFlapDeg, skirtWindMax = self.cfg.SkirtWindMaxDeg, blink = self.cfg.HumanBlink, blinkEvery = self.cfg.BlinkEvery, blinkTime = self.cfg.BlinkTime, blinkAxis = self.cfg.BlinkAxis, blinkTalkMul = self.cfg.BlinkTalkMul, glanceHead = st and st.glanceHead, blinkClosed = self.cfg.BlinkClosed,
+            dozeFx = self.cfg.DozeFx, dozeDur = self.cfg.DozeDur, bubbleHz = self.cfg.BubbleHz, zzzYawSign = self.cfg.ZzzYawSign,
+            actU = (actKey and self.acts and self.acts.cur == actKey) and self.acts:progress() or nil,
+            rotor = self.cfg.Rotor, rotorHz = self.cfg.RotorHz, rotorFastHz = self.cfg.RotorFastHz, rotorDozeHz = self.cfg.RotorDozeHz, rotorTau = self.cfg.RotorTau, rotorAxis = self.cfg.RotorAxis,
             eyesClosed = (actKey == "doze") or (self.cfg.PoseForce == "doze"), flowPerFrame = self.cfg.HumanFlowPerFrame, flowAmp = self.cfg.HumanFlowAmp, bobHz = cfgM.HumanLayer and cfgM.HDBobHz or nil, talkPose = (self.cfg.HumanTalkPose or 0) > 0, actPoses = (self.cfg.HumanActPoses or 0) > 0, flowDebug = (self.cfg.HumanFlowDebug or 0) > 0,
         })
     end

@@ -13,6 +13,7 @@
   （GPT 交接说明里量的），不分零件、不补髋，接缝顶点合并后用 Blender 自动权重；姿势用 c_float_ops / c_fly_ops
   （手垂在肚子两侧、飞时略前倾收腿、说话只转头）；默认不调暖白、不调鲜艳，先看原色；眨眼压扁到 0.02（写进姿势表）。
     python tools/ue_pet/rig_humanoid.py -- assets/pets/yolumo/yolumo.glb 输出文件夹 --profile creature --preview
+    （yolumo 现在用：--profile creature --rotor --bake-shading 0.35 --doze-fx --preview）
 
 做了什么：
 1. 读入模型，按“互不相连的部件”分组，再按位置认出是头、双马尾、身子、袖子、手臂、手指、裙子、腿、鞋。
@@ -76,6 +77,16 @@ TEX_VIVID = float(argv[argv.index("--tex-vivid") + 1]) if "--tex-vivid" in argv 
 # 给不受光版单独出一个包用（配 --tex-vivid 0）；游戏里 PetUnlitTexture 写这个包的名字，写实版仍用原来的包
 TEX_MORANDI = ([float(x) for x in argv[argv.index("--tex-morandi") + 1].split(",")]
                if "--tex-morandi" in argv else None)
+# 12-17 站长：yolumo 头顶加一个会转的小螺旋桨（原创样式：两片叶子形桨叶 + 圆帽座 + 短杆，不照搬现有作品的道具）。
+# --rotor 加上；单独一根 rotor 骨头挂在 head 下面，游戏里 Lua 转它（uepet.lua 的 rotorStep）。只对 --profile creature
+ROTOR = "--rotor" in argv
+# --doze-fx 加上（12-17 站长）：打瞌睡时鼻子冒一个泡泡、头顶冒“Zzz”。bubble 骨头挂 head，z1 z2 z3 挂 zzz（zzz 挂 root，
+# 游戏里转它让 Z 朝着镜头）。平时游戏里把它们缩到看不见（uepet.lua 的 dozeStep）。只对 --profile creature
+DOZE_FX = "--doze-fx" in argv
+# 12-17 站长：yolumo 在游戏里（不受光材质）一整块纯黄、没有明暗。--bake-shading 强度（比如 0.35）：
+# 用 Cycles 把环境光遮蔽（腋下、腿根、脖子下变暗）和“从上面来的柔光”（头顶、肩膀亮，肚子下面、脚底暗）
+# 烘进贴图，乘到原贴图上。光的方向是固定的，但不受光材质也能看出立体感。0 = 不烘
+BAKE_SHADING = float(argv[argv.index("--bake-shading") + 1]) if "--bake-shading" in argv else 0.0
 NAME = os.path.splitext(os.path.basename(SRC))[0]
 os.makedirs(OUT, exist_ok=True)
 
@@ -333,7 +344,7 @@ def eye_pivot(co, ids):
     return ((mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, mn[2] + (mx[2] - mn[2]) * EYE_PIVOT)
 
 
-def build_armature(eyes=None):
+def build_armature(eyes=None, rotor_at=None, doze=None):
     arm = bpy.data.armatures.new(NAME + "_Skeleton")
     rig = bpy.data.objects.new(NAME + "_Rig", arm)
     bpy.context.scene.collection.objects.link(rig)
@@ -362,6 +373,15 @@ def build_armature(eyes=None):
     if CREATURE:   # 没有裙子、头发
         for side, piv in (eyes or {}).items():
             add(f"eye.{side}", piv, (piv[0], piv[1], piv[2] + 0.02), "head")
+        if rotor_at:   # 螺旋桨骨头：头在帽座，尾巴朝上（游戏里绕骨头方向那根轴转）
+            add("rotor", rotor_at, (rotor_at[0], rotor_at[1], rotor_at[2] + 0.12), "head")
+        if doze:   # 泡泡骨头头在鼻孔（从这里鼓出来）；Z 的总骨头在头的中轴上，三个 Z 各一根，头在字中心
+            n = doze["nose"]
+            add("bubble", n, (n[0], n[1] - 0.05, n[2]), "head")
+            pv = doze["pivot"]
+            add("zzz", pv, (pv[0], pv[1], pv[2] + 0.1), None)
+            for i, (c, hgt) in enumerate(doze["zs"], 1):
+                add(f"z{i}", c, (c[0], c[1], c[2] + hgt), "zzz")
         bpy.ops.object.mode_set(mode="OBJECT")
         return rig
     add("hair", (0, 0.06, 1.47), (0, 0.13, 1.42), "head")       # 双马尾总根（后脑），没有权重，转它两条一起甩
@@ -1059,8 +1079,10 @@ def rig_creature(obj):
     co = np.array([v.co[:] for v in obj.data.vertices])
     eyes, balls = eye_parts(obj, loose_parts(obj))
     print("眼睛：", {k: len(v) for k, v in eyes.items()} or "没找到（EYE_UV 不对？），不加眨眼骨头")
-    rig = build_armature({k: eye_pivot(co, balls[k]) for k in eyes})
-    off = [b for b in rig.data.bones if b.name == "root" or b.name.startswith("eye.")]
+    rotor_at = rotor_base(co) if ROTOR else None
+    doze = doze_points(co) if DOZE_FX else None
+    rig = build_armature({k: eye_pivot(co, balls[k]) for k in eyes}, rotor_at, doze)
+    off = [b for b in rig.data.bones if b.name in ("root", "rotor") + DOZE_BONES or b.name.startswith("eye.")]
     for b in off:   # 自动权重只算身体骨头
         b.use_deform = False
     bpy.ops.object.select_all(action="DESELECT")
@@ -1076,8 +1098,267 @@ def rig_creature(obj):
         for g in obj.vertex_groups:
             g.remove(ids)
         obj.vertex_groups["eye." + side].add(ids, 1.0, "REPLACE")
+    if rotor_at:
+        obj = add_rotor(obj, rig, rotor_at)
+    if BAKE_SHADING > 0:
+        bake_shading(obj, BAKE_SHADING)
+    if doze:   # 烘完明暗再加：泡泡和 Z 不挡鼻子、头顶的明暗
+        obj = add_doze_fx(obj, doze)
     print("自动权重：", ", ".join(g.name for g in obj.vertex_groups))
     return rig
+
+
+# ---------------- 头顶小螺旋桨（--rotor）
+# 贴图左下角没用到的一小块（yolumo 的 UV 从 v=0.05 往上才有东西）：涂两块纯色，螺旋桨的面 UV 都指到色块中间
+ROTOR_LEAF = (0.035, 0.022, (0.47, 0.73, 0.31))   # 叶子形桨叶：嫩绿
+ROTOR_WOOD = (0.095, 0.022, (0.86, 0.72, 0.46))   # 帽座、短杆、顶上的小圆球：浅木色
+
+
+def rotor_base(co):
+    """帽座的位置：头顶正中最高点往下一点点（坐进头里，转起来看不到缝）。"""
+    top = co[np.abs(co[:, 0]) < 0.08]
+    p = top[top[:, 2].argmax()]
+    return (0.0, float(p[1]), float(p[2]) - 0.012)
+
+
+def paint_rotor_colors():
+    for im in bpy.data.images:
+        w, h = im.size
+        if w == 0:
+            continue
+        px = np.array(im.pixels[:], dtype=np.float32).reshape(h, w, 4)
+        for u, v, rgb in (ROTOR_LEAF, ROTOR_WOOD):
+            x0, x1 = int((u - 0.025) * w), int((u + 0.025) * w)
+            y0, y1 = int((v - 0.018) * h), int((v + 0.018) * h)
+            px[y0:y1, x0:x1, :3] = rgb
+            px[y0:y1, x0:x1, 3] = 1.0
+        im.pixels[:] = px.ravel()
+        im.pack()
+
+
+def add_rotor(obj, rig, at):
+    """帽座（扁圆柱）+ 短杆 + 顶上小圆球 + 两片叶子形桨叶（略微翘起、带一点扭角，像真的桨），
+    全部只跟 rotor 骨头，合进身体同一个网格、同一张贴图（不受光材质只认 1 个材质槽）。"""
+    x0, y0, z0 = at
+    parts = []
+
+    def prim(op, uv, **kw):
+        op(**kw)
+        o = bpy.context.active_object
+        for d in o.data.uv_layers.active.data if o.data.uv_layers else []:
+            d.uv = uv
+        parts.append(o)
+        return o
+
+    wood, leaf = ROTOR_WOOD[:2], ROTOR_LEAF[:2]
+    prim(bpy.ops.mesh.primitive_cylinder_add, wood, vertices=16, radius=0.045, depth=0.03, location=(x0, y0, z0 + 0.012))
+    prim(bpy.ops.mesh.primitive_cylinder_add, wood, vertices=10, radius=0.011, depth=0.1, location=(x0, y0, z0 + 0.075))
+    prim(bpy.ops.mesh.primitive_uv_sphere_add, wood, segments=12, ring_count=8, radius=0.02, location=(x0, y0, z0 + 0.13))
+    for sgn in (1, -1):
+        b = prim(bpy.ops.mesh.primitive_uv_sphere_add, leaf, segments=16, ring_count=8, radius=1.0,
+                 location=(x0 + sgn * 0.15, y0, z0 + 0.125))
+        b.scale = (0.14, 0.045, 0.007)
+        # 叶尖往上翘 6°、绕长轴扭 10°（两片方向相反，转起来像桨不是像风车片）
+        b.rotation_euler = (math.radians(10 * sgn), math.radians(-6 * sgn), 0)
+    for o in parts:
+        if not o.data.uv_layers:
+            o.data.uv_layers.new()
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in parts:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = parts[0]
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+    for o in parts:   # 新建的 uv 层可能是空的：再指一遍
+        uvp = ROTOR_LEAF[:2] if o.dimensions.x > 0.2 else ROTOR_WOOD[:2]
+        for d in o.data.uv_layers.active.data:
+            d.uv = uvp
+        g = o.vertex_groups.new(name="rotor")
+        g.add(list(range(len(o.data.vertices))), 1.0, "REPLACE")
+        o.data.materials.clear()
+        o.data.materials.append(obj.data.materials[0])
+        for poly in o.data.polygons:
+            poly.use_smooth = True
+    paint_rotor_colors()
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in parts:
+        o.select_set(True)
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    uvname = obj.data.uv_layers.active.name
+    for o in parts:
+        o.data.uv_layers.active.name = uvname
+    bpy.ops.object.join()
+    print("头顶螺旋桨：已加上，位置", at)
+    return obj
+
+
+# ---------------- 打瞌睡的鼻涕泡和头顶 Zzz（--doze-fx）
+# 和螺旋桨一样画在贴图左下角没用的地方：泡泡是一块渐变（中间浅、边上淡蓝、左上角白高光），Z 是一块纯色
+DOZE_BONES = ("bubble", "zzz", "z1", "z2", "z3")
+BUBBLE_UV = (0.155, 0.022)
+BUBBLE_R = 0.075                                   # 泡泡最大时的半径（米，模型高 1.6）
+ZZZ_UV = (0.215, 0.022, (0.56, 0.68, 0.98))        # 天蓝色的 Z
+# 三个 Z：相对 zzz 骨头（头的中轴）的位置和字高，一个比一个高、一个比一个大，在脸的右上方（从正面看在右边）
+ZZZ_LAYOUT = (((0.30, 0.0, 0.10), 0.09), ((0.41, 0.0, 0.25), 0.12), ((0.55, 0.0, 0.44), 0.16))
+
+
+def doze_points(co):
+    """鼻孔：嘴（脸最往前的地方）往上 3 厘米、脸的表面上，稍微偏左一点点；zzz 的中心在头的中轴上、嘴的高度。"""
+    mid = co[(np.abs(co[:, 0]) < 0.03) & (co[:, 2] > 1.25)]
+    tip = mid[mid[:, 1].argmin()]
+    nz = float(tip[2]) + 0.03
+    band = mid[np.abs(mid[:, 2] - nz) < 0.006]
+    ny = float(band[:, 1].min()) if len(band) else float(tip[1])
+    nose = (0.012, ny + 0.004, nz)
+    pivot = (0.0, -0.05, float(tip[2]))
+    zs = [((pivot[0] + dx, pivot[1] + dy, pivot[2] + dz), h) for (dx, dy, dz), h in ZZZ_LAYOUT]
+    print("打瞌睡道具：鼻孔", tuple(round(v, 3) for v in nose), "Z 的中心", tuple(round(v, 3) for v in pivot))
+    return {"nose": nose, "pivot": pivot, "zs": zs}
+
+
+def paint_doze_colors():
+    for im in bpy.data.images:
+        w, h = im.size
+        if w == 0:
+            continue
+        px = np.array(im.pixels[:], dtype=np.float32).reshape(h, w, 4)
+        # 泡泡：u、v 各 ±1 映射到 ±0.022、±0.016
+        u0, v0 = BUBBLE_UV
+        x0, x1 = int((u0 - 0.024) * w), int((u0 + 0.024) * w)
+        y0, y1 = int((v0 - 0.018) * h), int((v0 + 0.018) * h)
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        a = ((xx + 0.5) / w - u0) / 0.022
+        b = ((yy + 0.5) / h - v0) / 0.016
+        r = np.clip(np.sqrt(a * a + b * b), 0, 1)
+        center, rim = np.array((0.84, 0.94, 1.0)), np.array((0.52, 0.74, 0.96))
+        col = center + (rim - center) * (r[..., None] ** 2)
+        hl = np.exp(-(((a + 0.38) ** 2 + (b - 0.42) ** 2) / 0.03))   # 左上角的高光
+        col = col + (1 - col) * hl[..., None]
+        px[y0:y1, x0:x1, :3] = col
+        px[y0:y1, x0:x1, 3] = 1.0
+        u, v, rgb = ZZZ_UV
+        x0, x1 = int((u - 0.025) * w), int((u + 0.025) * w)
+        y0, y1 = int((v - 0.018) * h), int((v + 0.018) * h)
+        px[y0:y1, x0:x1, :3] = rgb
+        px[y0:y1, x0:x1, 3] = 1.0
+        im.pixels[:] = px.ravel()
+        im.pack()
+
+
+def add_doze_fx(obj, doze):
+    """鼻涕泡（一个球，从鼻孔往前下方鼓出来）+ 三个 Z（三根方条拼的，有一点厚度，正面朝前）。
+    全部合进身体同一个网格、同一张贴图；泡泡只跟 bubble 骨头，每个 Z 只跟自己的骨头。"""
+    made = []   # (物体, 骨头名, uv 函数)
+    n = doze["nose"]
+    R = BUBBLE_R
+    c = (n[0], n[1] - R * 0.85, n[2] - R * 0.35)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=12, radius=R, location=c)
+    o = bpy.context.active_object
+    u0, v0 = BUBBLE_UV
+    made.append((o, "bubble", lambda p, c=c: (u0 + (p[0] - c[0]) / R * 0.022, v0 + (p[2] - c[2]) / R * 0.016)))
+    for i, (zc, hgt) in enumerate(doze["zs"], 1):
+        w, t, d = hgt * 0.8, hgt * 0.18, 0.022
+        bars = []
+        for dz in (hgt / 2 - t / 2, -hgt / 2 + t / 2):   # 上下两横
+            bpy.ops.mesh.primitive_cube_add(size=1, location=(zc[0], zc[1], zc[2] + dz))
+            bars.append(bpy.context.active_object)
+            bars[-1].scale = (w, d, t)
+        # 斜杠：从右上到左下（正面看，Blender 正视图 X 朝右）
+        dx, dz = w - t, hgt - 2 * t
+        bpy.ops.mesh.primitive_cube_add(size=1, location=zc)
+        bars.append(bpy.context.active_object)
+        bars[-1].scale = (math.hypot(dx, dz) + t * 0.6, d, t)
+        bars[-1].rotation_euler = (0, -math.atan2(dz, dx), 0)
+        bpy.ops.object.select_all(action="DESELECT")
+        for b in bars:
+            b.select_set(True)
+        bpy.context.view_layer.objects.active = bars[0]
+        bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+        bpy.ops.object.join()
+        zu = ZZZ_UV[:2]
+        made.append((bpy.context.active_object, f"z{i}", lambda p, zu=zu: zu))
+    for o, bone, uvf in made:
+        bpy.ops.object.select_all(action="DESELECT")
+        o.select_set(True)
+        bpy.context.view_layer.objects.active = o
+        bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+        if not o.data.uv_layers:
+            o.data.uv_layers.new()
+        mw = o.matrix_world
+        uvl = o.data.uv_layers.active.data
+        for poly in o.data.polygons:
+            poly.use_smooth = bone == "bubble"
+            for li in poly.loop_indices:
+                uvl[li].uv = uvf(mw @ o.data.vertices[o.data.loops[li].vertex_index].co)
+        g = o.vertex_groups.new(name=bone)
+        g.add(list(range(len(o.data.vertices))), 1.0, "REPLACE")
+        o.data.materials.clear()
+        o.data.materials.append(obj.data.materials[0])
+    paint_doze_colors()
+    bpy.ops.object.select_all(action="DESELECT")
+    for o, _, _ in made:
+        o.select_set(True)
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    uvname = obj.data.uv_layers.active.name
+    for o, _, _ in made:
+        o.data.uv_layers.active.name = uvname
+    bpy.ops.object.join()
+    print("打瞌睡道具：鼻涕泡、三个 Z 已加上")
+    return obj
+
+
+# ---------------- 把明暗烘进贴图（--bake-shading）
+def bake_shading(obj, strength):
+    """Cycles 烘两张图：环境光遮蔽（AO）、物体空间法线。明暗 = AO × (0.55 + 0.45 × 朝上程度)，
+    贴图乘 1 - strength × (1 - 明暗)。烘 1024 再放大到原贴图大小（明暗是低频的，够用）。"""
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.cycles.samples = 48
+    mat = obj.data.materials[0]
+    nt = mat.node_tree
+    src = next((n.image for n in nt.nodes if n.type == "TEX_IMAGE" and n.image), None)
+    if src is None:
+        print("烘明暗：材质里没找到贴图，跳过")
+        return
+    W, H = src.size
+    R = 1024
+    res = {}
+    for kind in ("AO", "NORMAL"):
+        img = bpy.data.images.new("bake_" + kind, R, R, alpha=False, float_buffer=True)
+        node = nt.nodes.new("ShaderNodeTexImage")
+        node.image = img
+        nt.nodes.active = node
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        if kind == "NORMAL":
+            bpy.ops.object.bake(type="NORMAL", normal_space="OBJECT", margin=8)
+        else:
+            sc.world = sc.world or bpy.data.worlds.new("W")
+            bpy.ops.object.bake(type="AO", margin=8)
+        res[kind] = np.array(img.pixels[:], dtype=np.float32).reshape(R, R, 4)
+        nt.nodes.remove(node)
+    ao = res["AO"][..., 0]
+    up = res["NORMAL"][..., 2]          # 物体空间法线 z（0～1 存的是 -1～1）
+    up = np.clip(up * 2 - 1, -1, 1)
+    shade = ao * (0.55 + 0.45 * (up * 0.5 + 0.5))
+    shade = shade / max(1e-3, float(np.percentile(shade, 95)))   # 最亮的地方 ≈ 原色
+    shade = np.clip(shade, 0, 1)
+    # 放大到原贴图大小（双线性）
+    ys = np.linspace(0, R - 1, H)
+    xs = np.linspace(0, R - 1, W)
+    y0 = np.floor(ys).astype(int); y1 = np.minimum(y0 + 1, R - 1); fy = (ys - y0)[:, None]
+    x0 = np.floor(xs).astype(int); x1 = np.minimum(x0 + 1, R - 1); fx = (xs - x0)[None, :]
+    big = (shade[y0][:, x0] * (1 - fx) + shade[y0][:, x1] * fx) * (1 - fy) + \
+          (shade[y1][:, x0] * (1 - fx) + shade[y1][:, x1] * fx) * fy
+    px = np.array(src.pixels[:], dtype=np.float32).reshape(H, W, 4)
+    k = 1 - strength * (1 - big)
+    px[..., :3] *= k[..., None]
+    src.pixels[:] = px.ravel()
+    src.pack()
+    print(f"烘明暗：强度 {strength}，平均变暗 {float((1 - k).mean()):.3f}，最暗 {float(k.min()):.2f}")
 
 
 def rig_girl(obj):

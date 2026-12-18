@@ -359,6 +359,10 @@ function M.build(body, cfg)
         end
         pet.eyes = M.findEyes(comp)
         if pet.eyes then note = note .. "；会眨眼" end
+        pet.rotor = M.findRotor(comp)
+        if pet.rotor then note = note .. "；头顶螺旋桨" end
+        pet.doze = M.findDozeFx(comp)
+        if pet.doze then note = note .. "；打瞌睡有鼻涕泡和 Zzz" end
     end
     if staleNote then note = note .. "；" .. staleNote end
     return pet, note
@@ -449,6 +453,8 @@ function M.pose(pet, m)
     end
     local P = pet.poses
     M.blinkStep(pet, m)
+    M.rotorStep(pet, m)
+    M.dozeStep(pet, m)
     local done = M.poseStep(pet, P, m)
     if m.flowDebug and P and P.flowOf and P.flowOf["twintail3.L"] then M.flowDebug(pet, P, m, done) end
     local flowing = M.flowStep(pet, P, m, done) > 0 or (P and P.flow and #P.flow > 0 and (m.flowPerFrame or 2) > 0)
@@ -605,6 +611,134 @@ function M.blinkLevel(E, now, m)
         E.next, E.dbl = now + every * (0.5 + math.random()), false
     end
     return 1
+end
+
+-- 头顶小螺旋桨（12-17 站长：yolumo 头顶加一个会转的，带着它飞）。rig_humanoid.py --rotor 加的 rotor 骨头，挂在 head 下面。
+-- 读出静止时它和头在组件空间的朝向，之后每帧：现在头的朝向 × 头静止朝向的逆 × 它静止的朝向 × 绕自己骨头方向转 θ。
+-- 每帧 2 次引擎调用（读头、设它），只有带螺旋桨的宠物才有
+function M.findRotor(comp)
+    local idx = tonumber((U.call(comp, "GetBoneIndex", FName("rotor"))))
+    if not idx or idx < 0 then return nil end
+    local r = U.call(comp, "GetBoneRotationByName", FName("rotor"), 1)
+    local h = U.call(comp, "GetBoneRotationByName", FName("head"), 1)
+    if not r or not h then return nil end
+    return { name = FName("rotor"), head = FName("head"), rest = M.rotToQuat(r), headRest = M.rotToQuat(h), ang = 0, hz = 0 }
+end
+
+-- 转速（纯 Lua）：悬停 RotorHz、快飞到 RotorFastHz（按她自己的速度），打瞌睡慢下来；转速有惯性（tau 秒追上），
+-- 起飞时慢慢转快、停下时慢慢转慢，不会一下转一下停。返回这一帧转到的角度（弧度）
+function M.rotorSpin(R, m)
+    local dt = math.min(0.1, m.dt or 1 / 60)
+    local sp = (m.st and m.st.speed) or 0
+    local k = math.max(0, math.min(1, (sp - 80) / 440))
+    local want = (m.rotorHz or 2.5) + ((m.rotorFastHz or 6) - (m.rotorHz or 2.5)) * k
+    if m.eyesClosed then want = m.rotorDozeHz or 0.8 end
+    if (m.rotor or 1) <= 0 then want = 0 end
+    R.hz = R.hz + (want - R.hz) * math.min(1, dt / (m.rotorTau or 0.6))
+    R.ang = (R.ang + R.hz * 2 * math.pi * dt) % (2 * math.pi)
+    return R.ang
+end
+
+function M.rotorStep(pet, m)
+    local R = pet.rotor
+    if not R then return end
+    local ang = M.rotorSpin(R, m)
+    if R.hz < 0.01 and R.still then return end
+    R.still = R.hz < 0.01
+    local hr = U.call(pet.comp, "GetBoneRotationByName", R.head, 1)
+    local hq = hr and M.rotToQuat(hr) or R.headRest
+    local hd = M.qmul(hq, { X = -R.headRest.X, Y = -R.headRest.Y, Z = -R.headRest.Z, W = R.headRest.W })
+    local s, c = math.sin(ang / 2), math.cos(ang / 2)
+    local ax = m.rotorAxis or "Y"   -- 骨头方向那根轴（和眨眼的 BlinkAxis 一样，导进虚幻后是 Y）
+    local spin = { X = ax == "X" and s or 0, Y = ax == "Y" and s or 0, Z = ax == "Z" and s or 0, W = c }
+    U.ok(pet.comp, "SetBoneRotationByName", R.name, M.quatToRot(M.qmul(hd, M.qmul(R.rest, spin))), 1)
+end
+
+-- 打瞌睡的鼻涕泡和头顶 Zzz（12-17 站长）。rig_humanoid.py --doze-fx 加的 bubble、zzz、z1~z3 骨头。
+-- 平时缩到看不见；打瞌睡时泡泡一呼一吸地鼓、惊醒时“啵”地破掉，三个 Z 一个接一个冒出来，整组转向镜头。
+-- 只在打瞌睡时多调引擎（泡泡 1 次、转向 1 次、Z 冒出来那一下各几次），平时 0 次
+function M.findDozeFx(comp)
+    local idx = tonumber((U.call(comp, "GetBoneIndex", FName("bubble"))))
+    if not idx or idx < 0 then return nil end
+    local D = { names = {}, rest = {}, cur = {} }
+    for _, nm in ipairs({ "bubble", "z1", "z2", "z3" }) do
+        local sc = U.call(comp, "GetBoneScaleByName", FName(nm), 1)
+        local x = sc and tonumber(sc.X)
+        if not x or x <= 0 then U.log("打瞌睡道具：读不到 " .. nm .. " 的缩放，不用"); return nil end
+        D.names[#D.names + 1] = FName(nm)
+        D.rest[#D.rest + 1] = { X = x, Y = tonumber(sc.Y) or x, Z = tonumber(sc.Z) or x }
+        D.cur[#D.cur + 1] = 1
+    end
+    local r = U.call(comp, "GetBoneRotationByName", FName("zzz"), 1)
+    D.zzz, D.zzzRest = FName("zzz"), r and M.rotToQuat(r) or nil
+    M.dozeApply(comp, D, { 0, 0, 0, 0 })   -- 先藏起来
+    return D
+end
+
+local function ease(x)   -- 0~1 冒出来：稍微冲过头再回来，像弹出来的
+    x = math.max(0, math.min(1, x))
+    return 1 - (1 - x) * (1 - x) * (1 - 2.2 * x)
+end
+
+-- 打瞌睡进行到 u（0~1）、t 秒时：泡泡和三个 Z 各多大（0 = 看不见，1 = 做模型时的大小）。纯 Lua
+function M.dozeLevels(u, t, m)
+    local pop = m.bubblePopAt or 0.85            -- 和 idleacts 的打瞌睡一样：0.85 时惊醒
+    local hz = m.bubbleHz or 0.45                -- 一呼一吸
+    local b = 0
+    if u < pop then
+        local grow = math.min(1, u / 0.35)       -- 先慢慢鼓起来
+        b = grow * (0.62 + 0.38 * (0.5 - 0.5 * math.cos(t * 2 * math.pi * hz)))
+        local late = math.max(0, (u - pop + 0.1) / 0.1)   -- 惊醒前最后一下鼓得最大
+        b = b * (1 + 0.25 * late)
+    end
+    local z = {}
+    local starts = { 0.12, 0.27, 0.42 }
+    for i = 1, 3 do
+        local k = 0
+        if u < pop then
+            k = ease((u - starts[i]) / 0.06)
+            if u >= starts[i] then k = k * (1 + 0.06 * math.sin(t * 2 * math.pi * 0.7 + i)) end   -- 轻轻呼吸
+        end
+        z[i] = math.max(0, k)
+    end
+    return math.max(0, b), z
+end
+
+function M.dozeApply(comp, D, lv)
+    for i, nm in ipairs(D.names) do
+        local k = math.max(0.001, lv[i])           -- 缩成 0 在虚幻里可能算出坏的法线，用 0.001
+        if math.abs(k - D.cur[i]) > 0.005 then
+            D.cur[i] = k
+            local r = D.rest[i]
+            U.ok(comp, "SetBoneScaleByName", nm, { X = r.X * k, Y = r.Y * k, Z = r.Z * k }, 1)
+        end
+    end
+end
+
+function M.dozeStep(pet, m)
+    local D = pet.doze
+    if not D then return end
+    local on = m.eyesClosed and (m.dozeFx or 1) > 0
+    if not on then
+        if D.shown then D.shown = false; M.dozeApply(pet.comp, D, { 0, 0, 0, 0 }) end
+        return
+    end
+    D.shown = true
+    local t = m.t or 0
+    local dur = m.dozeDur or 7
+    local u = m.actU or ((t % dur) / dur)          -- 排查时 PoseForce=doze 没有进度，按时间循环
+    local b, z = M.dozeLevels(u, t, m)
+    M.dozeApply(pet.comp, D, { b, z[1], z[2], z[3] })
+    -- 整组 Z 转向镜头：镜头在她背后时转 180°，Z 就还是正着读、在画面右上方
+    if D.zzzRest and m.st and m.st.camYaw and m.st.yaw and (z[1] > 0.01) then
+        local d = ((m.st.camYaw + 180 - m.st.yaw + 180) % 360 - 180) * (m.zzzYawSign or 1)
+        if not D.yaw or math.abs(d - D.yaw) > 2 then
+            D.yaw = d
+            local h = math.rad(d) / 2
+            local q = { X = 0, Y = 0, Z = math.sin(h), W = math.cos(h) }
+            U.ok(pet.comp, "SetBoneRotationByName", D.zzz, M.quatToRot(M.qmul(q, D.zzzRest)), 1)
+        end
+    end
 end
 
 function M.blinkStep(pet, m)
