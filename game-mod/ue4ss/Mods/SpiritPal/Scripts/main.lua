@@ -213,6 +213,8 @@ local EMOTES = {
     smug = { excite = 0.5, hop = true, secs = 1.5 },
     sad = { excite = 0.0, hop = false, secs = 2.5 },
     neutral = { excite = 0.0, hop = false, secs = 0.1 },
+    -- 12-18 站长：按说话键时她跳一下很奇怪。改成不跳，转头看主角一眼（像在听）
+    listen = { excite = 0.2, hop = false, secs = 1.0, look = 2.0 },
 }
 
 local function parseColor(s)
@@ -234,6 +236,7 @@ local function runCommand(c)
             S.emoteExcite = e.excite
             S.emoteUntil = os.clock() + e.secs
             if e.hop then S.follow:pulseHop() end
+            if e.look then S.follow:lookAtPlayer(e.look) end
         end
     elseif cmd == "visible" then
         S.userHidden = c[2] == "0"
