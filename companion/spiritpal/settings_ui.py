@@ -1439,6 +1439,25 @@ class SettingsWindow(QWidget):
         self.cb_qwen.currentTextChanged.connect(lambda _: self._dirty_if_user())
         self.row_qwen = row("Qwen 音色", self.cb_qwen, "Vivian：明亮少女音；Serena：温柔少女音")
         c.lay.addWidget(self.row_qwen)
+        # 声音包：别人训练好的 GPT-SoVITS 声音（my_voices/gsv 里的 voices.json），每个角色各挑一个
+        gw = QWidget()
+        gl = QHBoxLayout(gw)
+        gl.setContentsMargins(0, 0, 0, 0)
+        self.cb_gsv = NoWheelCombo()
+        self.cb_gsv.setEditable(False)
+        self.cb_gsv.currentIndexChanged.connect(lambda _: (self._dirty_if_user(), self._gsv_vis()))
+        gl.addWidget(self.cb_gsv, 1)
+        b_gdir = QPushButton("打开文件夹")
+        b_gdir.setCursor(Qt.PointingHandCursor)
+        b_gdir.clicked.connect(self._open_gsv_dir)
+        gl.addWidget(b_gdir)
+        b_gref = QPushButton("刷新")
+        b_gref.setCursor(Qt.PointingHandCursor)
+        b_gref.clicked.connect(lambda: self._fill_gsv(self.cb_gsv.currentData() or ""))
+        gl.addWidget(b_gref)
+        self.row_gsv = row("声音", gw, "选“我录的克隆声音”就用下面的录音；选声音包里的声音就用它训练好的权重，不用录音。"
+                                       "声音包放在 my_voices\\gsv 文件夹（每个包一份 voices.json），放好点“刷新”")
+        c.lay.addWidget(self.row_gsv)
         # 克隆声音：拍了室友做成角色，再让他录 10 秒，角色就用他的声音说话（要先装好并启动 GPT-SoVITS）
         self.clone_audio = ""
         cw = QWidget()
@@ -1494,7 +1513,46 @@ class SettingsWindow(QWidget):
         eng = self.seg_tts.value()
         self.row_kokoro.setVisible(eng == "kokoro")
         self.row_qwen.setVisible(eng == "qwen3tts")
-        self.row_clone.setVisible(eng == "gptsovits")
+        self.row_gsv.setVisible(eng == "gptsovits")
+        self._gsv_vis()
+
+    def _gsv_vis(self):
+        """选了声音包里的声音时，克隆录音那一行用不上，藏起来。"""
+        if hasattr(self, "row_clone"):
+            self.row_clone.setVisible(self.seg_tts.value() == "gptsovits" and not (self.cb_gsv.currentData() or ""))
+
+    def _gsv_cfg(self) -> dict:
+        return (self.store.get("tts", {}) or {}).get("gptsovits", {}) or {}
+
+    def _fill_gsv(self, current: str = ""):
+        """下拉框：第一项“我录的克隆声音”（原来的用法），后面是声音包里的声音。"""
+        from .gsv_voices import load_voices, voices_folder
+
+        voices = load_voices(voices_folder(self._gsv_cfg()))
+        self.cb_gsv.blockSignals(True)
+        self.cb_gsv.clear()
+        self.cb_gsv.addItem("我录的克隆声音（用下面的录音）", "")
+        for v in voices:
+            label = v["name"] if v["name"] == v["id"] else f"{v['name']}（{v['id']}）"
+            self.cb_gsv.addItem(label + (f" ⚠ {v['problem']}" if v["problem"] else ""), v["id"])
+        if current and self.cb_gsv.findData(current) < 0:   # 声音包被挪走了也先留着，免得保存时悄悄清掉
+            self.cb_gsv.addItem(f"{current}（找不到了）", current)
+        self.cb_gsv.setCurrentIndex(max(self.cb_gsv.findData(current or ""), 0))
+        self.cb_gsv.blockSignals(False)
+        self._gsv_vis()
+
+    def _open_gsv_dir(self):
+        import os
+        import subprocess
+
+        from .gsv_voices import voices_folder
+
+        d = voices_folder(self._gsv_cfg())
+        d.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32":
+            os.startfile(str(d))  # noqa: S606
+        else:
+            subprocess.Popen(["xdg-open", str(d)])  # noqa: S603,S607
 
     def _clone_dest(self) -> Path:
         return APP_DIR / "my_voices" / f"{self.pkey}.wav"
@@ -1586,7 +1644,7 @@ class SettingsWindow(QWidget):
         voice.update(kokoro_voice=self.cb_kokoro.currentText(), qwen_speaker=self.cb_qwen.currentText(),
                      speed=round(self.s_speed.value(), 2), pitch=round(self.s_pitch.value(), 1),
                      clone_audio=self.clone_audio, clone_text=self.f_clone_text.text().strip(),
-                     clone_consent=self.cb_consent.isChecked())
+                     clone_consent=self.cb_consent.isChecked(), gsv_voice=self.cb_gsv.currentData() or "")
         tts = copy.deepcopy(self.store.get("tts", {}))
         tts["engine"] = self.seg_tts.value()
         tts["volume"] = round(self.s_vol.value(), 2)
@@ -1610,7 +1668,7 @@ class SettingsWindow(QWidget):
                 from .tts import build_tts, clean_for_speech
 
                 key = (tts_cfg["engine"], voice.get("kokoro_voice"), voice.get("qwen_speaker"), voice.get("speed"), voice.get("pitch"),
-                       voice.get("clone_audio"), voice.get("clone_text"), voice.get("clone_consent"))
+                       voice.get("clone_audio"), voice.get("clone_text"), voice.get("clone_consent"), voice.get("gsv_voice"))
                 if getattr(self, "_tts_key", None) != key:
                     self._tts = build_tts(tts_cfg, voice)
                     self._tts_key = key
@@ -2062,6 +2120,7 @@ class SettingsWindow(QWidget):
         self.lb_clone.setText(Path(self.clone_audio).name if self.clone_audio else "还没有录音")
         self.f_clone_text.setText(voice.get("clone_text", "") or "")
         self.cb_consent.setChecked(bool(voice.get("clone_consent", False)))
+        self._fill_gsv(voice.get("gsv_voice", "") or "")
         self.s_vol.set_value(st.get("tts.volume", 1.0))
         self._voice_vis()
 

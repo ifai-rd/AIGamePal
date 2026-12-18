@@ -143,6 +143,9 @@ quiet_hours = ""
 # 克隆真人声音时切回的通用底模（GPT-SoVITS 自带的，填它在你电脑上的路径）。留空 = 不切换
 base_gpt_weights = ""
 base_sovits_weights = ""
+# 声音包（别人训练好的声音，每个一对权重 + 参考录音）放这里，一个包一个文件夹，里面写 voices.json。
+# 每个角色在设置页“声音”里挑一个；选了声音包就不用上面的全局权重和克隆录音
+voices_dir = "my_voices/gsv"
 
 [guides]
 # 本地攻略库：把 .md / .txt 攻略放进 companion/guides/ 文件夹

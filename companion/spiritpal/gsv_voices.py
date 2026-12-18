@@ -1,0 +1,81 @@
+"""GPT-SoVITS 声音包：别人训练好的声音（每个一对 .ckpt/.pth 权重 + 一段参考录音），每个角色在设置页挑一个。
+
+声音包放在 companion/my_voices/gsv/ 下面，一个包一个文件夹，里面一份 voices.json：
+    {"voices": [{"id": "daxiaojie", "name": "大小姐",
+                 "gpt_weights": "GPT_weights/daxiaojie-e15.ckpt",
+                 "sovits_weights": "SoVITS_weights/daxiaojie_e8_s576.pth",
+                 "ref_audio": "ref_audios/daxiaojie.wav", "ref_text": "参考录音里说的话", "ref_lang": "zh"}]}
+路径可以是相对 voices.json 的，也可以是绝对路径。声音包不进仓库（my_voices 被 gitignore）。
+"""
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+
+log = logging.getLogger("spiritpal.gsv_voices")
+
+GSV_DIR = "my_voices/gsv"
+
+
+def voices_folder(cfg: dict | None = None) -> Path:
+    from .config import APP_DIR
+
+    p = Path((cfg or {}).get("voices_dir") or GSV_DIR)
+    return p if p.is_absolute() else APP_DIR / p
+
+
+def _abs(base: Path, p: str) -> str:
+    if not p:
+        return ""
+    q = Path(p)
+    return str(q if q.is_absolute() else (base / q).resolve())
+
+
+def load_voices(folder: Path) -> list[dict]:
+    """读文件夹里所有 voices.json（本层和下一层），返回声音列表；路径都换成绝对路径，
+    每个声音带 problem 字段：空 = 能用，否则是不能用的原因（文件缺、参考文本没填）。id 重复时先读到的为准。"""
+    folder = Path(folder)
+    if not folder.is_dir():
+        return []
+    files = sorted(folder.glob("voices.json")) + sorted(folder.glob("*/voices.json"))
+    out, seen = [], set()
+    for f in files:
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except Exception as e:  # noqa: BLE001
+            log.warning("声音包 %s 读不了：%s", f, e)
+            continue
+        for v in data.get("voices", []) if isinstance(data, dict) else []:
+            vid = str(v.get("id") or "").strip()
+            if not vid or vid in seen:
+                continue
+            seen.add(vid)
+            d = {"id": vid, "name": str(v.get("name") or vid), "pack": f.parent.name,
+                 "gpt_weights": _abs(f.parent, v.get("gpt_weights", "")),
+                 "sovits_weights": _abs(f.parent, v.get("sovits_weights", "")),
+                 "ref_audio": _abs(f.parent, v.get("ref_audio", "")),
+                 "ref_text": str(v.get("ref_text") or "").strip(),
+                 "ref_lang": str(v.get("ref_lang") or "zh")}
+            d["problem"] = problem(d)
+            out.append(d)
+    return out
+
+
+def problem(v: dict) -> str:
+    for key, what in (("gpt_weights", "GPT 权重（.ckpt）"), ("sovits_weights", "SoVITS 权重（.pth）"),
+                      ("ref_audio", "参考录音")):
+        if not v.get(key):
+            return f"没写{what}"
+        if not Path(v[key]).is_file():
+            return f"找不到{what}：{v[key]}"
+    if not v.get("ref_text"):
+        return "voices.json 里没填参考录音说的话（ref_text）"
+    return ""
+
+
+def find_voice(cfg: dict | None, vid: str) -> dict | None:
+    for v in load_voices(voices_folder(cfg)):
+        if v["id"] == vid:
+            return v
+    return None
