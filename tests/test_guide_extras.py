@@ -105,3 +105,10 @@ def test_last_session_note():
     assert prev["stuck"] == "彭猛" and prev["map"] == "悲泣溪谷", prev
     note = b._last_session_note(prev)
     assert "悲泣溪谷" in note and "彭猛" in note and "死了 1 次" in note, note
+
+
+if __name__ == "__main__":
+    for k, f in list(globals().items()):
+        if k.startswith("test_") and callable(f):
+            f()
+    print("test_guide_extras OK")

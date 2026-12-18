@@ -99,3 +99,10 @@ def test_followup_keeps_same_boss():
     b.user_said("那二阶段呢？")
     settle(b)
     assert g.queries and "追命" in g.queries[0], g.queries
+
+
+if __name__ == "__main__":
+    for k, f in list(globals().items()):
+        if k.startswith("test_") and callable(f):
+            f()
+    print("test_rules_review OK")

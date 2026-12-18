@@ -40,3 +40,10 @@ def test_settings_page_has_button():
     assert "清空聊天记录" in src and "box.clickedButton() is not yes" in src   # 先确认（深色弹窗）
     main = (ROOT / "companion" / "spiritpal" / "__main__.py").read_text(encoding="utf-8")
     assert "take_flag(APP_DIR)" in main and "clear_chat()" in main
+
+
+if __name__ == "__main__":
+    for k, f in list(globals().items()):
+        if k.startswith("test_") and callable(f):
+            f()
+    print("test_clear_chat OK")

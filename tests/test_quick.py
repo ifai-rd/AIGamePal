@@ -155,6 +155,6 @@ if __name__ == "__main__":
     test_chatty_levels()
     test_bad_values()
     test_speed_mul_engines()
-    test_hotkeys_dont_clash()
+    test_only_talk_key()
     test_menu_gui()
     print("test_quick OK")
