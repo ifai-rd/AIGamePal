@@ -112,6 +112,11 @@ function Follow:cycleMode()
 end
 
 function Follow:pulseHop() self.hop = 0.45 end
+-- 转头看主角 secs 秒（按说话键时：像在听他说话）
+function Follow:lookAtPlayer(secs)
+    self.glance, self.glanceLeft = "player", secs or 2
+    self.nextGlance = math.max(self.nextGlance or 0, (secs or 2) + 1)
+end
 
 -- 平时（不说话、没在快飞）的朝向。站长 12-12：老对着镜头很怪，要优先看角色或角色看的方向，偶尔看一眼镜头。
 -- 做法：平时和角色看同一个方向，但朝镜头那边侧过来一点（最多 IdleTurnToCamera 度，看得到侧脸，不是一直后脑勺）；
