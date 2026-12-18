@@ -97,7 +97,7 @@ assets/pets/<名字>/
 
 ---
 
-## 五、受光材质版（12-18 定，薇莉瑟 v3 起）
+## 六、受光材质版（12-18 定，薇莉瑟 v3 起）
 
 目标：让角色在游戏光照下像真的布料、皮肤和金属，不发灰发绿、不油、不像发光手办。路线参考已在本作实机成功的 Karin 换装 MOD
 （[材质与贴图记录](https://github.com/ccd775/GameModdingKnowledge/blob/main/games/phantom-blade-zero/MATERIALS_AND_TEXTURES.md)），
