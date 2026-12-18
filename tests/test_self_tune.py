@@ -164,8 +164,8 @@ def test_promise_without_tag_gets_confirmed():
     assert len(llm.msgs) == 2 and "只输出对应的设置标记" in llm.msgs[1][-1]["content"]
     assert all("设置" not in t for t in spoken)
     # 没答应什么的普通回答不会多问一次
-    b2, llm2, _ = make(["【开心】这个 Boss 先闪红光再打。"])
-    b2.user_said("这个 Boss 怎么打")
+    b2, llm2, _ = make(["【开心】彭猛先闪黑光再打。"])
+    b2.user_said("彭猛怎么打")   # 点了名：“这个 Boss”没认出是谁时会先问玩家，不调大模型
     settle(b2)
     assert len(llm2.msgs) == 1
 
