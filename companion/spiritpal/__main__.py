@@ -191,7 +191,7 @@ class App:
             log.error("麦克风打不开：%s", e)
             return
         if self.bus: self.bus.listening(True)
-        self.link.emote("surprised")
+        self.link.emote("listen")   # 12-18 站长：按键时别跳，转头看主角就好
 
     def ptt_up(self, short: bool = False):
         if not self.ready:
