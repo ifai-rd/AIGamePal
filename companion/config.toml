@@ -223,7 +223,7 @@ opacity = 0.96
 # 英特尔 NPU 加速（Core Ultra 处理器才有）。开关在：[tts.kokoro] device、[stt] device、[llm] provider、[guides] semantic，
 # 设置页 → 灵智 → “NPU 加速”里都能点。没有 NPU / 没准备模型时这些开关自动不起作用，照常用原来的方式。
 # 模型都放在 companion\models\npu\ 里
-# NPU 大模型从哪下载（留空 = OpenVINO/Qwen3-4B-int4-cw-ov；下不到会从 Qwen/Qwen3-4B 自己转换，要 16GB 以上内存）
+# NPU 大模型从哪下载现成的 OpenVINO 模型（留空 = 从 Qwen/Qwen3-4B 自己转换成 NPU 推荐格式，要 16GB 以上内存、二三十分钟）
 llm_model = ""
 # 攻略语义搜索用的向量模型（留空 = OpenVINO/Qwen3-Embedding-0.6B-int8-ov）
 embed_model = ""

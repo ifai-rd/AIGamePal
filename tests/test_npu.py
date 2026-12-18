@@ -340,6 +340,71 @@ def test_prepare_survives_gbk_console():
     print("PASS prepare survives gbk console")
 
 
+def test_sensevoice_static_for_npu():
+    """12-18 实机：NPU 编译动态长度的 SenseVoice 失败。改成固定约 10 秒一段：帧数算法和 GenAI 新版一致，补静音、超长切段。"""
+    assert npu.sv_static_frames(10) == 172 and npu.sv_static_frames(30) == 508   # 和 GenAI static_model.cpp 算出来的一样
+    n = npu.sv_samples_for_frames(172)
+    assert npu.sv_frames(n) == 172 and npu.sv_frames(n + 1) == 173
+
+    calls = []
+
+    class Res:
+        def __init__(self, t, emo):
+            self.texts, self.metadata = [t], [{"emotion": emo}]
+
+    class Pipe:
+        def generate(self, audio, **kw):
+            calls.append(len(audio))
+            return Res(f"<|zh|>第{len(calls)}段", "HAPPY" if len(calls) == 1 else "ANGRY")
+
+    sv = stt.SenseVoiceNPU.__new__(stt.SenseVoiceNPU)
+    sv.window, sv.pipe, sv.language, sv.last_emotion = 8000, Pipe(), "zh", None
+    out = sv.transcribe(np.ones(20000, dtype=np.float32))   # 8000 + 8000 + 4000（不到 0.3 秒，丢掉）
+    assert calls == [8000, 8000] and out == "第1段第2段", (calls, out)
+    assert sv.last_emotion == stt.EMOTION_ZH["HAPPY"]
+
+    try:
+        import openvino as ov
+        from openvino import opset13 as ops
+    except ImportError:
+        print("PASS sensevoice static（没装 OpenVINO，跳过模型改形状）")
+        return
+    import shutil
+    import tempfile
+
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    try:
+        src = tmp / npu.SENSEVOICE_DIR
+        src.mkdir()
+        feats = ops.parameter([-1, -1, 560], ov.Type.f32, name="input_features")
+        lens = ops.parameter([-1], ov.Type.i64, name="speech_lengths")
+        lang = ops.parameter([-1], ov.Type.i64, name="language")
+        tn = ops.parameter([-1], ov.Type.i64, name="textnorm")
+        s = ops.reduce_sum(feats, ops.constant(np.array([2], dtype=np.int64)), False)
+        m = ov.Model([s, lens, lang, tn], [feats, lens, lang, tn], "fake_sv")
+        ov.save_model(m, str(src / "openvino_model.xml"))
+        (src / "am.mvn").write_text("x")
+        (src / "config.json").write_text("{}")
+        npu._mark_ok(src, {})
+        cfg = {"models_dir": str(tmp)}
+        old = npu.model_path
+        npu.model_path = lambda name, cfg=None: tmp / name
+        try:
+            out = npu.build_sensevoice_static(cfg)
+            mt = (out / ".ok").stat().st_mtime_ns
+            assert npu.build_sensevoice_static(cfg) == out and (out / ".ok").stat().st_mtime_ns == mt, "第二次不用重做"
+        finally:
+            npu.model_path = old
+        got = ov.Core().read_model(str(out / "openvino_model.xml"))
+        shp = {i.get_any_name(): i.get_partial_shape() for i in got.inputs}
+        assert shp["input_features"].is_static and shp["input_features"].to_shape() == ov.Shape([1, 172, 560]), shp
+        assert all(shp[k].is_static for k in shp)
+        assert (out / "am.mvn").exists() and (out / "config.json").exists()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("PASS sensevoice static for npu")
+
+
 if __name__ == "__main__":
     test_kokoro_static_crop()
     test_kokoro_npu_not_ready()
@@ -353,3 +418,4 @@ if __name__ == "__main__":
     test_settings_roundtrip()
     test_setup_installs_and_enables()
     test_prepare_survives_gbk_console()
+    test_sensevoice_static_for_npu()
