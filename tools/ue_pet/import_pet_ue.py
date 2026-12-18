@@ -593,7 +593,10 @@ def lit_slot_mi(slot, files, texcache):
     tp = [("Albedo", tex("bc", "bc")), ("Normal", tex("n", "n")), ("Mix", tex("arm", "mask"))]
     if low == "skin":
         if "scmt" not in texcache:
-            texcache["scmt"] = lit_import_tex(lit_solid_png("SCMT", (255, 255, 255)), f"T_{name}_SCMT", "mask")
+            # --scmt=r,g,b（0～1）：皮肤 SCMT_Map 的纯色，四个通道的含义还没查清（12-18 实测 1,1,1 比主角原图干净）
+            sc = [float(x) for x in lit_arg("--scmt", "1,1,1").split(",")][:3]
+            texcache["scmt"] = lit_import_tex(lit_solid_png("SCMT", tuple(int(max(0, min(1, v)) * 255) for v in sc)),
+                                              f"T_{name}_SCMT", "mask")
         tp.append(("SCMT_Map", texcache["scmt"]))
         # 皮肤微法线：主角皮肤材质的 SkinNormal_MICRO 是按主角 UV 平铺的细纹（12-18 实机：脸和手臂上有横向细条纹），换平法线
         if "flatn" not in texcache:
