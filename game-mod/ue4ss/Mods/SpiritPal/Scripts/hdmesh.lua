@@ -536,7 +536,7 @@ end
 -- 名字和材质里记着的参数对上（不分大小写，也可以写一部分）就用材质里的写法，对不上照原样设。
 local function applyScalars(mid, cand, cfg)
     local done = {}
-    for item in tostring(cfg.PetCharScalar or ""):gmatch("[^;]+") do
+    for item in tostring(M.charScalarText(cfg)):gmatch("[^;]+") do
         local k, v = item:match("^%s*([^=]-)%s*=%s*(.-)%s*$")
         local x = tonumber(v)
         if k and k ~= "" and x then
@@ -580,9 +580,30 @@ local function applyVectors(mid, cand, cfg)
     return done
 end
 
+-- 12-18 实机（对照 Karin 换装 MOD）：借来的角色材质里残留的主角贴图（Mix、SCMT_Map、细节图）会按我们的 UV 印成绿斑和脏灰。
+-- 默认把它们都换成中性纯色（PetCharNeutral = false 关掉）；PetCharFill 里写了的以 PetCharFill 为准。
+-- Mix：R = AO、G = 粗糙度、B = 金属度，布料全哑光；SCMT_Map 实测纯色 1 最干净；Dissolve 之类不动
+M.NEUTRAL_FILL = { { key = "mix", val = "1,1,0,1" }, { key = "scmt", val = "1,1,1,1" }, { key = "detailcolor", val = "0.5,0.5,0.5,1" } }
+-- 游戏角色材质默认六成“雨水湿润”（MAI_Character：Wetness Min/Max 0.6），默认关掉（PetCharDry = false 不关）
+M.DRY = "Wetness Min=0;Wetness Max=0;RainDrops | StaticDrops Intensity=0;RainDrops | DrippingDrop Intensity=0"
+
+function M.fillRules(cfg)
+    local rules = M.parseFill(cfg.PetCharFill)
+    if cfg.PetCharNeutral ~= false then
+        for _, r in ipairs(M.NEUTRAL_FILL) do rules[#rules + 1] = r end
+    end
+    return rules
+end
+
+function M.charScalarText(cfg)
+    local s = cfg.PetCharScalar or ""
+    if cfg.PetCharDry ~= false then s = M.DRY .. ";" .. s end
+    return s
+end
+
 local function applyFill(mid, cand, world, cfg)
     local done = {}
-    local rules = M.parseFill(cfg.PetCharFill)
+    local rules = M.fillRules(cfg)
     if #rules == 0 then return done end
     for _, tx in ipairs(cand.texs or {}) do
         if tx.name ~= cand.param then
