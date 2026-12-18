@@ -151,9 +151,12 @@ JOINTS = {**JOINTS, **MODEL_JOINTS.get(NAME.lower(), {})}
 # 12-18 实机第一版：绕前后轴弯了 35°，薇莉瑟的手掌其实朝前，手指是往小指那边侧着折的，像断了。
 # 改成按手的网格算手掌朝向（见 skin），绕指根那条横线往掌心弯，角度也收小
 FINGER_KNUCKLE = 0.58   # 指根在手骨的这个比例处（从手腕算）。薇莉瑟的手掌顶点在 0.3～0.6，手指从 0.6 开始
-FINGER_CURL = float(argv[argv.index("--finger-curl") + 1]) if "--finger-curl" in argv else 24.0
+# 12-18 实机放大看：模型手指是五根直圆柱、只有一个指根关节，四指连拇指一起弯像爪子。改成由建模把手直接做成放松微握的样子，
+# 这里默认不再弯（0 = 不加指骨）；以后模型手指有了指节再按需打开
+FINGER_CURL = float(argv[argv.index("--finger-curl") + 1]) if "--finger-curl" in argv else 0.0
 FINGER_AXIS = {}   # 每只手往掌心弯绕的轴（A 字站姿里，世界坐标），skin 时按手的网格算
-if not CREATURE:
+PALM = {}          # 每只手掌心朝向（A 字站姿里，世界坐标），skin 时按手的网格算；站姿据此把掌心转向大腿
+if not CREATURE and FINGER_CURL > 0:
     _h, _t = (Vector(v) for v in JOINTS["hand.L"])
     _k = _h + (_t - _h) * FINGER_KNUCKLE
     JOINTS["hand.L"] = (tuple(_h), tuple(_k))
@@ -572,10 +575,12 @@ def skin(obj, rig, co, groups):
         if base == "skirt":
             _skin_skirt(p, idx, bones, vg)
             continue
-        if base == "finger" and N("fingers." + side) in bones:
-            _skin_fingers(p, idx, side, bones, vg)
-            continue
-        names = [N(n.format(s=side)) for n in ALLOWED[base]]
+        if base == "finger":
+            _palm_normal(p, side, bones)
+            if N("fingers." + side) in bones:
+                _skin_fingers(p, idx, side, bones, vg)
+                continue
+        names = [N(n.format(s=side)) for n in ALLOWED[base] if N(n.format(s=side)) in bones]
         d = np.stack([seg_dist(p, *bones[n])[0] * BIAS.get(n, 1.0) for n in names], 1)
         w = 1.0 / (d + 0.004) ** 4
         _assign(w, names, idx, vg)
@@ -594,16 +599,28 @@ def _skin_fingers(p, idx, side, bones, vg):
     wf = np.clip((t - (k - 0.08)) / 0.18, 0, 1)
     wf = wf * wf * (3 - 2 * wf)
     _assign(np.stack([1 - wf + 1e-6, wf + 1e-6], 1), [N("hand." + side), N("fingers." + side)], idx, vg)
+    ax = np.cross(d, np.array(PALM[side]))
+    FINGER_AXIS[side] = tuple(ax / np.linalg.norm(ax))
+    print(f"手 {side}：手指弯曲轴 {tuple(round(float(x), 2) for x in FINGER_AXIS[side])}")
+
+
+def _palm_normal(p, side, bones):
+    """手掌朝向：手的网格是扁的，最薄的方向是手掌法线；指尖本来就往掌心那边弯一点，用它定正负"""
+    h0, t1 = bones[N("hand." + side)][0], bones[N("hand." + side)][1]
+    if N("fingers." + side) in bones:
+        t1 = bones[N("fingers." + side)][1]
+    L = np.linalg.norm(t1 - h0)
+    d = (t1 - h0) / L
+    t = (p - h0) @ d / L
     c = p - p.mean(0)
     n = np.linalg.eigh(c.T @ c)[1][:, 0]
     n = n - d * (n @ d)
     n /= np.linalg.norm(n)
-    tips = t > k + 0.1
+    tips = t > FINGER_KNUCKLE + 0.1
     off = float(((p[tips] - h0) @ n).mean()) if tips.any() else 0.0
     palm = n if off > 0 else -n
-    ax = np.cross(d, palm)
-    FINGER_AXIS[side] = tuple(ax / np.linalg.norm(ax))
-    print(f"手 {side}：掌心朝 {tuple(round(float(x), 2) for x in palm)}，手指弯曲轴 {tuple(round(float(x), 2) for x in FINGER_AXIS[side])}")
+    PALM[side] = tuple(float(x) for x in palm)
+    print(f"手 {side}：掌心朝 {tuple(round(float(x), 2) for x in palm)}")
 
 
 def _skin_skirt(p, idx, bones, vg):
@@ -682,7 +699,7 @@ def apply_pose(rig, ops, lift=0.0, turn=0.0):
     bpy.context.view_layer.update()
     root = rig.pose.bones["root"]
     root.matrix = Matrix.Translation((0, 0, lift)) @ Matrix.Rotation(math.radians(turn), 4, "Z") @ root.matrix
-    if ops and not CREATURE:   # 手指自然收拢（每个姿势都一样，所以相对手不转）
+    if ops and not CREATURE and FINGER_CURL > 0:   # 手指自然收拢（每个姿势都一样，所以相对手不转）
         ops = list(ops) + [(f"fingers.{s}", "curl", FINGER_CURL) for s in ("L", "R")]
     ops = [op for op in ops if N(op[0]) in rig.pose.bones]   # 小动物没有双马尾、裙摆，那些转角跳过
     order = sorted(range(len(ops)), key=lambda i: (bone_depth(rig, ops[i][0]), i))
@@ -830,8 +847,44 @@ def wrist_twist(s, sg, deg):
     return [(f"forearm.{s}", "twist", deg * sg * 0.5), (f"hand.{s}", "twist", deg * sg * 0.5)]
 
 
-# 站着时掌心翻向大腿（12-18 站长：像游戏主角那样手掌自然垂下；原来掌心朝前，像在展示手）
-STAND_PALM_IN = 80.0
+# 站着时掌心翻向大腿（12-18 站长：像游戏主角那样手掌自然垂下；原来掌心朝前，像在展示手）。
+# 12-18 实机放大看：固定拧 80° 拧反了，站着手背朝前、掌心朝后偏外。改成绑骨时按手的网格算：
+# 摆好站姿后试不同拧法，挑掌心最朝大腿（略朝后）、拇指朝前的那个，左右手各算各的（solve_stand_palm）
+STAND_PALM_IN = {"L": 0.0, "R": 0.0}
+PALM_TARGET_BACK = 0.25   # 掌心朝里，稍微朝后一点（真人放松站着的样子）
+
+
+def _twist_of(palm_in, s):
+    return palm_in.get(s, 0.0) if isinstance(palm_in, dict) else palm_in
+
+
+def palm_world(rig, s):
+    """当前姿势下 s 侧掌心朝向（世界坐标）"""
+    pb = rig.pose.bones[N("hand." + s)]
+    r = pb.matrix.to_3x3() @ pb.bone.matrix_local.to_3x3().inverted()
+    return (r @ Vector(PALM.get(s, (0, -1, 0)))).normalized()
+
+
+def solve_stand_palm(rig):
+    if CREATURE or not PALM:
+        return
+    best = {}
+    for s, sg in (("L", 1), ("R", -1)):
+        want = Vector((-sg, PALM_TARGET_BACK, 0)).normalized()   # 左手在 +X，朝身体是 -X；身后是 +Y
+        cands = [(-180 + 10 * i) for i in range(36)]
+        for step in (None, 5, 1):
+            if step:
+                c0 = best[s][1]
+                cands = [c0 + step * j for j in range(-2, 3)]
+            for deg in cands:
+                apply_pose(rig, stand_float_ops(palm_in={s: deg}))
+                score = palm_world(rig, s).dot(want)
+                if s not in best or score > best[s][0]:
+                    best[s] = (score, deg)
+        STAND_PALM_IN[s] = float(best[s][1])
+        apply_pose(rig, stand_float_ops())
+        print(f"站姿 {s} 手：拧 {STAND_PALM_IN[s]:.0f}°，掌心朝 {tuple(round(x, 2) for x in palm_world(rig, s))}（和目标夹角 {math.degrees(math.acos(min(1, best[s][0]))):.0f}°）")
+    apply_pose(rig, [])
 
 
 def stand_float_ops(bob=0.0, arm=0.0, leg=0.0, palm_in=STAND_PALM_IN):
@@ -844,7 +897,7 @@ def stand_float_ops(bob=0.0, arm=0.0, leg=0.0, palm_in=STAND_PALM_IN):
     # 收回到 A 字站姿那样（约 20°），肘往前弯约 30°，手落在身体两侧偏前，不被双马尾挡住
     ops = [o for o in ops if not o[0].startswith(("upperarm", "forearm"))]
     ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -(2 + arm * 0.5) * sg), (f"upperarm.{s}", X, -6 - arm * 0.3),
-                                (f"forearm.{s}", Y, 4 * sg), (f"forearm.{s}", X, -30 - arm * 0.5)] + wrist_twist(s, sg, palm_in))
+                                (f"forearm.{s}", Y, 4 * sg), (f"forearm.{s}", X, -30 - arm * 0.5)] + wrist_twist(s, sg, _twist_of(palm_in, s)))
     ops += [("thigh.L", X, -2 - leg * 0.3), ("shin.L", X, 12 + leg * 0.5), ("foot.L", X, 30),
             ("thigh.R", X, 2 + leg * 0.2), ("shin.R", X, 8 - leg * 0.3), ("foot.R", X, 26),
             ("thigh.L", Y, -2), ("thigh.R", Y, 2)]
@@ -1662,6 +1715,7 @@ def rig_girl(obj):
     obj.parent = rig
     mod = obj.modifiers.new("Armature", "ARMATURE")
     mod.object = rig
+    solve_stand_palm(rig)
     return rig
 
 
