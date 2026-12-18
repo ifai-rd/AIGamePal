@@ -243,6 +243,18 @@ def test_settings_roundtrip():
         w.t_npu_stt.setChecked(False)
         w._collect_app()
         assert st.get("llm.provider") == "ollama" and st.get("tts.kokoro.device") == "cpu" and st.get("stt.device") == "cpu"
+        # 后台“准备模型”把开关写进了文件：设置页要跟着打开，不然再点保存又写回关着
+        disk = SettingsStore(tmp)
+        disk.set("tts.kokoro.device", "npu")
+        disk.set("guides.semantic", True)
+        disk.save_app()
+        w.t_npu_guides.setChecked(False)
+        w._collect_app()
+        assert w._npu_sync_switches() is True
+        assert w.t_npu_tts.isChecked() and w.t_npu_guides.isChecked() and not w.t_npu_stt.isChecked()
+        w._collect_app()
+        assert st.get("tts.kokoro.device") == "npu" and st.get("guides.semantic") is True
+        assert w._npu_sync_switches() is False
         w.close()
         app.processEvents()
         # 开关动画属性曾经叫 pos，和 QWidget 的位置撞名：一拨开关它就跳到这一行左上角
@@ -268,6 +280,43 @@ def test_settings_roundtrip():
     print("PASS settings roundtrip")
 
 
+def test_setup_installs_and_enables():
+    """“准备模型”一条龙：缺组件先自己装；准备好的几项开关写进 config.local.toml（没有 NPU 时语音两项不开）。"""
+    import shutil
+    import tempfile
+
+    calls = []
+    old = (npu._pip, npu._missing, npu.has_npu, npu.ready, npu.subprocess.run)
+    try:
+        npu._missing = lambda m: True
+        npu._pip = lambda args, say=print: calls.append(args) or True
+
+        class R:
+            returncode = 0
+        npu.subprocess.run = lambda *a, **k: R()
+        assert npu.ensure_deps(say=lambda *_: None)
+        assert calls and calls[0][0] == "-r" and calls[0][1].endswith("requirements-npu.txt"), calls
+        npu._pip = lambda args, say=print: False
+        assert not npu.ensure_deps(say=lambda *_: None)
+        npu.subprocess.run = old[4]
+
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        shutil.copy(pathlib.Path(__file__).resolve().parents[1] / "companion" / "config.toml", tmp / "config.toml")
+        npu.ready = lambda name, cfg=None: name != npu.SENSEVOICE_DIR   # 语音识别没准备好
+        npu.has_npu = lambda: False
+        assert npu.enable_switches(["tts", "stt", "guides", "llm"], app_dir=tmp, say=lambda *_: None) == ["guides"]
+        npu.has_npu = lambda: True
+        assert npu.enable_switches(["tts", "stt", "guides"], app_dir=tmp, say=lambda *_: None) == ["tts", "guides"]
+        from spiritpal.settings_store import SettingsStore
+        st = SettingsStore(tmp)
+        assert st.get("tts.kokoro.device") == "npu" and st.get("guides.semantic") is True
+        assert st.get("stt.device") != "npu" and st.get("llm.provider") != "npu"   # 大模型不自动换
+        shutil.rmtree(tmp, ignore_errors=True)
+    finally:
+        npu._pip, npu._missing, npu.has_npu, npu.ready, npu.subprocess.run = old
+    print("PASS setup installs and enables")
+
+
 if __name__ == "__main__":
     test_kokoro_static_crop()
     test_kokoro_npu_not_ready()
@@ -279,3 +328,4 @@ if __name__ == "__main__":
     test_guides_semantic_merge()
     test_config_and_settings_keys()
     test_settings_roundtrip()
+    test_setup_installs_and_enables()

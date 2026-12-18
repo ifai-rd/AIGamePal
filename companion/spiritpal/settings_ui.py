@@ -1851,7 +1851,7 @@ class SettingsWindow(QWidget):
         bw = QWidget()
         bw.setLayout(br)
         c.lay.addWidget(row("模型", bw, "下载或转换上面打开的几项（大模型选了“英特尔 NPU”也一起）要用的模型，几分钟到半小时。"
-                                          "还没装 NPU 组件的话，先双击 companion\\npu.bat。用不了时这些开关自动不起作用，照常用原来的方式"))
+                                          "没装的 NPU 组件会自动装上，准备好的开关会自动打开。用不了时这些开关自动不起作用，照常用原来的方式"))
         return c
 
     def _npu_refresh(self):
@@ -1874,7 +1874,7 @@ class SettingsWindow(QWidget):
         which = [k for k, t in (("tts", self.t_npu_tts), ("stt", self.t_npu_stt), ("guides", self.t_npu_guides)) if t.isChecked()]
         if self.seg_where.value() == "npu":
             which.append("llm")
-        arg = ",".join(which) or "all"
+        arg = ",".join(which) or "tts,stt,guides"   # 一个都没开：把三项都准备好并打开（大模型要选了才准备）
         self.btn_npu_prep.setEnabled(False)
         self.btn_npu_prep.setText("准备中…")
 
@@ -1898,12 +1898,39 @@ class SettingsWindow(QWidget):
             def done():
                 self.btn_npu_prep.setEnabled(True)
                 self.btn_npu_prep.setText("准备模型")
-                if ok:
-                    self._set_status("NPU 模型准备好了 ✓  打开要用的开关，点“保存”")
+                changed = self._npu_sync_switches()
+                if changed and self.on_restart:
+                    self._set_status("NPU 准备好了 ✓  开关已打开，正在重启陪伴程序换上…")
+                    QTimer.singleShot(800, self.on_restart)
+                elif changed:
+                    self._set_status("NPU 准备好了 ✓  开关已打开，重启陪伴程序（start.bat）后生效")
+                elif ok:
+                    self._set_status("NPU 准备好了 ✓")
                 self._npu_refresh()
             QTimer.singleShot(0, self, done)
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _npu_sync_switches(self) -> bool:
+        """准备模型的后台命令会把开关写进 config.local.toml；这里同步到设置页，免得之后点“保存”又写回关着。
+        返回有没有开关变了（变了要重启陪伴程序才换上）。"""
+        try:
+            from .settings_store import SettingsStore
+
+            fresh = SettingsStore(self.store.app_dir)
+        except Exception:  # noqa: BLE001
+            return False
+        changed = False
+        for path, tog, on in (("tts.kokoro.device", self.t_npu_tts, "npu"), ("stt.device", self.t_npu_stt, "npu"),
+                              ("guides.semantic", self.t_npu_guides, True)):
+            val = fresh.get(path)
+            if val is None:
+                continue
+            if self.store.get(path) != val:
+                changed = True
+                self.store.set(path, val)
+            tog.setChecked(val == on)
+        return changed
 
     def _load_models(self, loud=False):
         base = self.store.get("llm.base_url", "http://127.0.0.1:11434").rstrip("/")

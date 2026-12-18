@@ -6,7 +6,7 @@ NPU 不占显卡、也不占 CPU 核心，正好用来给游戏让路：
 - 攻略语义搜索：换个说法问也能找到对的攻略。
 
 全部是可选项：没装 OpenVINO、没有 NPU、模型没准备好、编译失败，都自动退回原来的方式，只在日志里说一声。
-模型准备（下载/转换）：双击 npu.bat，或 python -m spiritpal --npu-setup。
+模型准备（装组件、下载/转换、打开开关）：设置页点“准备模型”，或双击 npu.bat（= python -m spiritpal --npu-setup）。
 """
 from __future__ import annotations
 
@@ -113,7 +113,7 @@ def summary(cfg: dict | None = None) -> str:
     """一句话说清楚现在能不能用 NPU。"""
     s = status(cfg)
     if not s["openvino"]:
-        return "还没装 NPU 组件：双击 companion\\npu.bat 安装（只有英特尔 Core Ultra 处理器有 NPU）"
+        return "还没装 NPU 组件：点“准备模型”会自动装（或双击 companion\\npu.bat；只有英特尔 Core Ultra 处理器有 NPU）"
     if not s["npu"]:
         return "这台电脑没检测到 NPU（要英特尔 Core Ultra 处理器，并装好 NPU 驱动），这些开关先不起作用"
     done = [n for k, n in (("tts", "语音合成"), ("stt", "语音识别"), ("llm", "大模型"), ("guides", "攻略搜索")) if s[k]]
@@ -262,13 +262,91 @@ def prepare(which: list[str], cfg: dict | None = None, say=print) -> bool:
     return ok
 
 
-def cmd_setup(cfg: dict, which: str = "all") -> int:
-    """python -m spiritpal --npu-setup [tts,stt,guides,llm|all]"""
+# 开关对应的配置项：模型准备好、电脑有 NPU，就把这些打开（大模型改动大——换模型、开口变慢——不自动切，设置页一点就换）
+SWITCHES = {"tts": ("tts.kokoro.device", "npu"), "stt": ("stt.device", "npu"), "guides": ("guides.semantic", True)}
+PIP_MIRRORS = ["https://pypi.org/simple/", "https://mirrors.cloud.tencent.com/pypi/simple/"]
+
+
+def _pip(args: list[str], say=print) -> bool:
+    """用陪伴程序自己的 Python 装包。玩家设了 PIP_INDEX_URL 就用它，否则先官方源、不行换腾讯云镜像。"""
+    idx = [os.environ["PIP_INDEX_URL"]] if os.environ.get("PIP_INDEX_URL") else PIP_MIRRORS
+    for url in idx:
+        say(f"安装：{' '.join(args)}（下载源 {url}）")
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-i", url, *args],
+                           cwd=str(APP_DIR), capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode == 0:
+            return True
+        tail = "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-4:])
+        say(f"[!] 没装上：{tail}")
+    return False
+
+
+def ensure_deps(say=print) -> bool:
+    """NPU 要用的组件没装就装上（OpenVINO 等）；PyTorch 太新（2.16 删了 jit.trace，转换不了模型）就换 2.15。
+    以前要先双击 npu.bat，现在设置页点“准备模型”、或者运行 --npu-setup 都会自己装。"""
+    global _devices
+    import importlib.util
+
+    need = [m for m in ("openvino", "openvino_genai", "optimum.intel") if _missing(m)]
+    if need:
+        say(f"还没装 NPU 组件（{'、'.join(need)}），先装上，几分钟…")
+        if not _pip(["-r", str(APP_DIR / "requirements-npu.txt")], say):
+            return False
+        importlib.invalidate_caches()
+        _devices = None   # 装好了重新检测设备
+    r = subprocess.run([sys.executable, "-c", "import torch,sys; sys.exit(0 if hasattr(torch.jit,'trace') else 3)"],
+                       capture_output=True)
+    if r.returncode == 3:
+        say("现在的 PyTorch 太新，转换不了模型，换成 2.15 版（语音照常能用）…")
+        if not _pip(["torch>=2.6,<2.16"], say):
+            say("[!] PyTorch 换不了（陪伴程序开着时文件被占用）。关掉陪伴程序，双击 companion\\npu.bat 再来一次")
+            return False
+    return True
+
+
+def _missing(mod: str) -> bool:
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec(mod) is None
+    except (ImportError, ValueError):
+        return True
+
+
+def enable_switches(keys: list[str], cfg: dict | None = None, app_dir: Path = APP_DIR, say=print) -> list[str]:
+    """把准备好的几项开关写进 config.local.toml（设置页读写的同一个文件）。没有 NPU 时不开（攻略搜索除外，CPU 也能跑）。"""
+    from .settings_store import SettingsStore
+
+    st = SettingsStore(app_dir)
+    on = []
+    for k in keys:
+        if k not in SWITCHES or not ready({"tts": KOKORO_DIR, "stt": SENSEVOICE_DIR, "guides": EMBED_DIR}[k], cfg):
+            continue
+        if k != "guides" and not has_npu():
+            continue
+        path, val = SWITCHES[k]
+        st.set(path, val)
+        on.append(k)
+    if on:
+        st.save_app()
+        say(f"已打开：{'、'.join(LABELS[k] for k in on)}（陪伴程序开着的话会自动换上，语音识别那项会自动重启）")
+    return on
+
+
+def cmd_setup(cfg: dict, which: str = "all", enable: bool = True) -> int:
+    """python -m spiritpal --npu-setup [tts,stt,guides,llm|all]：装组件、准备模型、打开开关，一条命令全做完。"""
     npu_cfg = cfg.get("npu", {}) or {}
+    if not ensure_deps():
+        print("\nNPU 组件没装上（网络不通？），原来的功能不受影响。把上面的内容截图发到 GitHub Issues。")
+        return 1
     print(summary(npu_cfg))
     if not has_npu():
         print("（没有 NPU 也可以先准备好模型，换到有 NPU 的电脑上就能直接用）")
     keys = list(PREPARERS) if which in ("", "all") else [k.strip() for k in which.split(",") if k.strip() in PREPARERS]
     ok = prepare(keys, npu_cfg)
-    print("\n准备好了。打开设置 → 灵智 → NPU 加速，把要用的打开。" if ok else "\n有的没准备好，按上面的提示处理后再运行一次。")
+    if enable:
+        enable_switches(keys, npu_cfg)
+    if ok and "llm" in keys:
+        print("大模型也准备好了：想用就在设置 → 灵智 → 用哪里的模型 选“英特尔 NPU”（不占显存，开口慢一两秒）。")
+    print("\n全部准备好了。" if ok else "\n有的没准备好，按上面的提示处理后再运行一次。")
     return 0 if ok else 1
