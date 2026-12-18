@@ -9,3 +9,4 @@ game-mod/ue4ss/Mods/SpiritPal/runtime/*
 companion/personas/*/persona.local.toml
 *.tmp
 companion/my_voices/
+install-report.txt

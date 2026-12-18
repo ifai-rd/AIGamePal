@@ -4,8 +4,7 @@
 
 ![立绘](docs/avatar_preview.png)
 
-> **关于角色**：你最初想要派蒙的外观和性格，但派蒙是米哈游的版权角色，这里不复刻她的模型、名字、长相或声音。
-> 「阿萤」是原创角色：提着小灯笼的萤火小妖，话痨、毒舌、心软，随身带一本记你死亡次数的“黑历史小本本”。
+> **关于角色**：「阿萤」是原创角色：提着小灯笼的萤火小妖，话痨、毒舌、心软，随身带一本记你死亡次数的“黑历史小本本”。
 > 名字、性格、立绘、声音、游戏内配色**全部是配置文件**，想换随时换（见“自定义”一节）。
 
 ---
@@ -52,6 +51,17 @@
 ---
 
 ## 安装（大约 20 分钟，大部分时间在下载模型）
+
+### 最省事：一键安装
+
+1. 下载这个项目（GitHub 页面上 Code → Download ZIP，或者到 Releases 下载 `AIGamePal-vX.Y.Z.zip`），解压到**全英文路径**，比如 `D:\SpiritPal`
+2. 双击 **`install.bat`**
+
+它会先给电脑做个体检（显卡和显存、内存、硬盘、麦克风、网络、游戏和 UE4SS 装没装），按你的显卡挑合适的大模型，然后一步一步帮你装：UE4SS（会打开下载页教你放）、游戏内 mod、Python、陪伴程序、Ollama 和大模型。**每一步都会先问你**，下载几个 GB 的东西前会说清楚多大。国内网络会自动换成国内的下载源。
+
+只想看看电脑够不够、不装任何东西：双击 **`check_pc.bat`**。结果存在 `install-report.txt`，求助时发给别人看就行（里面没有账号密码）。
+
+想自己一步步来，或者一键安装哪一步出了问题，看下面的手动安装。
 
 > **不想自己折腾？** 如果你电脑上有 AI 编程助手（Claude Code、Codex、Cursor 等），在这个文件夹里打开它，说一句“帮我装好灵伴”就行。它会按 [skills/aigamepal-setup/SKILL.md](skills/aigamepal-setup/SKILL.md) 先检查你的电脑，再按你的显卡挑合适的模型、一步步装好。以后想换声音、换性格、精灵不出来，也可以直接问它。
 
@@ -240,14 +250,22 @@ ollama pull qwen3.5:9b    ← 16GB 以上显存再用，约 6.6GB，演人设更
 自带两个角色：`ayin` 阿萤（萤火小妖）和 `maozhu` 猫主子（傲娇橘猫，适合配你家宠物的模型），在 `[persona] name` 里切换。完整的机制说明见 [docs/机制与理念.md](docs/机制与理念.md)。
 紧急时喊的短句写在人设文件的 `[quick_lines]` 里，可以改成你角色的口吻。
 
-### 把一张图 / 自家宠物照片变成游戏里的宠物
+### 把一张图 / 自己画的角色变成游戏里的宠物（不用 Blender、不用虚幻引擎）
 
-1. 用“图片变 3D”网站（混元 3D、Tripo、Meshy 等）把图变成带贴图的 `.glb`。
-2. 用 Blender 自动精修（不用打开界面，一条命令）：`tools/blender_refine.py` 会清理碎片、减面、摆正、缩放，没翅膀就加一对（`--add-wings auto`），并画出三视图。加 `--rig` 还会自动绑骨骼、做悬浮/扇翅/开心三段动作，给 UE 打包用。
-3. 放进游戏：设置页“换模型”直接导入（不用装 UE）。（UE 5.7 打包带贴图和动画的版本暂不支持。）
+1. 用“图片变 3D”网站（比如 [Tripo](https://www.tripo3d.ai/)、[Meshy](https://www.meshy.ai/)、[腾讯混元 3D](https://3d.hunyuan.tencent.com/)）把图变成带贴图的 `.glb`，面数选 1 万～2 万。图最好是正面、全身、A 字站姿、白底。
+2. 用自带的小工具检查、摆正朝向、把头手腿翅膀拆开（拆开后游戏里会单独摆动），每一步都能出四个角度的预览图：
+   ```
+   cd companion
+   .venv\Scripts\python -m spiritpal.model_kit check   模型.glb
+   .venv\Scripts\python -m spiritpal.model_kit split   模型.glb 拆好.glb
+   .venv\Scripts\python -m spiritpal.model_kit preview 拆好.glb 分块.png --parts
+   .venv\Scripts\python -m spiritpal.model_kit import  拆好.glb --name 小橘 --use
+   ```
+3. 游戏里 2 秒内换上。
 
-整套步骤写成了 AI 助手能照着做的说明：[skills/aigamepal-model/SKILL.md](skills/aigamepal-model/SKILL.md)。让你的 AI 助手读它，说一句“把这个模型放进游戏”就行。
-示例：`tools/make_demo_pet.py` 用脚本捏了一只原创灯笼猫“团团”，可以拿它试一遍整条流程。
+整套步骤（怎么整理设定图、怎么看预览图、拆得不对怎么调）写成了 AI 助手能照着做的说明：[skills/aigamepal-pet-from-image/SKILL.md](skills/aigamepal-pet-from-image/SKILL.md)。把图交给你的 AI 助手，说一句“照这张图做个宠物放进游戏”就行。
+
+项目自带的金发女王、yolumo 走的是另一条开发者路线（Blender 绑真骨骼 + 虚幻打包，动作更柔和），见 [docs/宠物模型制作规范.md](docs/宠物模型制作规范.md)。
 
 ---
 

@@ -47,8 +47,9 @@ jobs:
           V=${{ steps.v.outputs.version }}
           D=AIGamePal-v$V
           mkdir -p dist/$D
-          cp -r game-mod companion skills install_mod.bat install_mod.ps1 README.md CHANGELOG.md LICENSE AGENTS.md dist/$D/
-          mkdir -p dist/$D/docs && cp docs/*.png dist/$D/docs/ 2>/dev/null || true
+          cp -r game-mod companion skills install.bat check_pc.bat install_mod.bat install_mod.ps1 README.md CHANGELOG.md LICENSE AGENTS.md dist/$D/
+          mkdir -p dist/$D/tools && cp -r tools/install dist/$D/tools/
+          mkdir -p dist/$D/docs && cp docs/*.png docs/*.md dist/$D/docs/ 2>/dev/null || true
           find dist/$D -name '__pycache__' -prune -exec rm -rf {} +
           rm -f dist/$D/companion/config.local.toml
           # .bat 必须是 CRLF，否则 Windows 下中文和换行会出错
@@ -57,7 +58,7 @@ jobs:
           ls -la dist
           # 发版说明 = CHANGELOG 里这一版的内容
           awk -v v="## $V" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > dist/notes.md
-          printf '\n---\n下载 %s.zip，解压后先看 README.md 的“安装”；也可以让你电脑上的 AI 助手按 skills/aigamepal-setup 帮你装。\n' "$D" >> dist/notes.md
+          printf '\n---\n下载 %s.zip，解压到全英文路径（比如 D:\\SpiritPal），双击 install.bat 一键安装（先体检再一步步装）；也可以让你电脑上的 AI 助手按 skills/aigamepal-setup 帮你装。\n' "$D" >> dist/notes.md
       - name: 创建 Release
         env:
           GH_TOKEN: ${{ github.token }}
