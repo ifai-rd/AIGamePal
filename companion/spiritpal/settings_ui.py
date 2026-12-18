@@ -2194,7 +2194,8 @@ class SettingsWindow(QWidget):
             pl.setdefault("avatar", {})["file"] = self.f_avatar.text()
         _, voice = self._voice_cfg()
         pl.setdefault("voice", {}).update({k: voice[k] for k in ("kokoro_voice", "qwen_speaker", "speed", "pitch",
-                                                                   "clone_audio", "clone_text", "clone_consent")})
+                                                                   "clone_audio", "clone_text", "clone_consent",
+                                                                   "gsv_voice")})
 
     def _collect_app(self):
         st = self.store

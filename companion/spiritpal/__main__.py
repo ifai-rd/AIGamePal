@@ -144,6 +144,7 @@ class App:
             if hasattr(tts, "warmup"):  # GPT-SoVITS 冷启动第一句要二十多秒，后台先念一句
                 threading.Thread(target=tts.warmup, daemon=True, name="tts-warmup").start()
             self.speaker = Speaker(tts, self.player, self.link, ui)
+            self.speaker.who = self.persona.name   # 终端里每句话前面打印“谁｜用的哪个声音”
             if self.bus and getattr(self, "apply_quick", None):
                 self.bus.call_soon(lambda: self.apply_quick(self.cfg))
             llm = LLM(self.cfg["llm"])
@@ -335,6 +336,7 @@ class App:
         self.cfg, self.persona = cfg, persona
         self._watch_sig = self._watch_files()
         self.brain.reload(cfg, persona)
+        self.speaker.who = persona.name
         if getattr(self, "apply_quick", None):
             self.apply_quick(cfg)
         if cfg.get("llm") != old_cfg.get("llm"):
