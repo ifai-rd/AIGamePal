@@ -51,8 +51,9 @@ class SenseVoiceSTT:
 
 
 class SenseVoiceNPU:
-    """SenseVoice 跑在英特尔 NPU 上（OpenVINO GenAI 的 ASRPipeline），不占 CPU。
-    和 CPU 版一样能听出情绪；NPU 按固定 30 秒一段处理，按住说话的一句话足够。"""
+    """SenseVoice 跑在英特尔 NPU 上（OpenVINO GenAI 的 ASRPipeline），不占 CPU。和 CPU 版一样能听出情绪。
+    NPU 只能编译固定长度的输入：模型固定成约 10 秒一段（npu.build_sensevoice_static），
+    每句话补静音到正好一段，超过的切成几段分别识别再接起来。"""
 
     def __init__(self, cfg: dict, extra_hint: str = ""):
         from . import npu
@@ -64,24 +65,38 @@ class SenseVoiceNPU:
         import openvino_genai as og
 
         log.info("加载 SenseVoice Small（NPU）…第一次要编译几十秒，之后秒开")
-        self.pipe = og.ASRPipeline(str(npu.model_path(npu.SENSEVOICE_DIR)), "NPU", **npu.compile_props())
+        path = npu.build_sensevoice_static()
+        self.window = npu.sv_samples_for_frames(npu.sv_static_frames())
+        self.pipe = og.ASRPipeline(str(path), "NPU", **npu.compile_props())
         self.language = cfg.get("language", "zh") or "auto"
         self.last_emotion = None
-        self.pipe.generate(np.zeros(16000, dtype=np.float32).tolist())   # 先跑一下：编译、检查能用
+        self._run(np.zeros(16000, dtype=np.float32))   # 先跑一下：编译、检查能用
+
+    def _run(self, piece: np.ndarray):
+        buf = np.zeros(self.window, dtype=np.float32)
+        buf[:len(piece)] = piece[:self.window]
+        return self.pipe.generate(buf.tolist(), language=self.language, use_itn=True)
 
     def transcribe(self, audio: np.ndarray) -> str:
         self.last_emotion = None
         if len(audio) < 16000 * 0.3:
             return ""
-        res = self.pipe.generate(audio.astype(np.float32).tolist(), language=self.language, use_itn=True)
-        texts = list(getattr(res, "texts", []) or [])
-        if not texts:
-            return ""
-        meta = (getattr(res, "metadata", None) or [{}])[0] or {}
-        emo = str(meta.get("emotion", "") or "").strip("<|>").upper()
-        self.last_emotion = EMOTION_ZH.get(emo)
-        text = re.sub(r"<\|[^|]*\|>", "", texts[0]).strip()
-        return to_simplified(text)
+        audio = audio.astype(np.float32)
+        parts = []
+        for i in range(0, len(audio), self.window):
+            piece = audio[i:i + self.window]
+            if i and len(piece) < 16000 * 0.3:
+                break
+            res = self._run(piece)
+            texts = list(getattr(res, "texts", []) or [])
+            if not texts:
+                continue
+            if not parts:
+                meta = (getattr(res, "metadata", None) or [{}])[0] or {}
+                emo = str(meta.get("emotion", "") or "").strip("<|>").upper()
+                self.last_emotion = EMOTION_ZH.get(emo)
+            parts.append(re.sub(r"<\|[^|]*\|>", "", texts[0]).strip())
+        return to_simplified("".join(parts))
 
 
 def build_stt(cfg: dict, extra_hint: str = ""):

@@ -52,7 +52,9 @@ EMBED_DIR = "qwen3-embedding"
 EMBED_REPO = "OpenVINO/Qwen3-Embedding-0.6B-int8-ov"
 LLM_DIR = "qwen3-4b"
 # NPU 要“按通道”量化的 int4（cw）。官方转好的下不到，就从原版自己转
-LLM_REPOS = ["OpenVINO/Qwen3-4B-int4-cw-ov"]
+# OpenVINO 官方没有 NPU 专用（按通道量化）的 Qwen3-4B，12-18 实机下载 OpenVINO/Qwen3-4B-int4-cw-ov 报 401（不存在）。
+# 直接从原版转换成 NPU 推荐的格式；想用别的现成模型，在 [npu] llm_model 填仓库名
+LLM_REPOS: list[str] = []
 LLM_SOURCE = "Qwen/Qwen3-4B"
 
 _devices: list[str] | None = None
@@ -215,6 +217,59 @@ def prepare_sensevoice(cfg: dict | None = None) -> Path:
     return out
 
 
+# NPU 编译不了动态长度的 SenseVoice（12-18 实机：Unsqueeze cannot compute output bounds），
+# 要把输入固定成一段 10 秒左右。做法照抄 OpenVINO GenAI 新版（还没发布）的 sensevoice/npu/static_model.cpp：
+# 帧数对齐到 16（加上 4 个前缀），按住说话时把声音补静音到正好这么长，更长的切成几段。
+SENSEVOICE_NPU_DIR = "sensevoice-npu"
+SV_WINDOW_S = 10
+
+
+def sv_frames(samples: int) -> int:
+    """FunASR 特征的帧数：25ms 窗、10ms 步长的 fbank，再每 6 帧叠一帧。"""
+    fb = 1 if samples < 400 else 1 + (samples - 400) // 160
+    return (fb + 5) // 6
+
+
+def sv_static_frames(window_s: int = SV_WINDOW_S) -> int:
+    n = sv_frames(window_s * 16000)
+    return (n + 4 + 15) // 16 * 16 - 4
+
+
+def sv_samples_for_frames(frames: int) -> int:
+    """正好得到 frames 帧的最长声音（样本数）。"""
+    return (frames * 6 - 1) * 160 + 400 + 159
+
+
+def build_sensevoice_static(cfg: dict | None = None) -> Path:
+    """从转好的 SenseVoice 做一份固定输入长度的，给 NPU 用（几秒钟；只在第一次或源模型更新后做）。"""
+    import openvino as ov
+
+    src = model_path(SENSEVOICE_DIR, cfg)
+    out = model_path(SENSEVOICE_NPU_DIR, cfg)
+    frames = sv_static_frames()
+    stamp = {"source": str(src), "frames": frames, "src_ok": (src / ".ok").stat().st_mtime if (src / ".ok").exists() else 0}
+    try:
+        if json.loads((out / ".ok").read_text(encoding="utf-8")).get("built") == stamp:
+            return out
+    except (OSError, ValueError, AttributeError):
+        pass
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True, exist_ok=True)
+    model = ov.Core().read_model(str(src / "openvino_model.xml"))
+    names = {i.get_any_name() for i in model.inputs}
+    shapes = {"input_features": ov.PartialShape([1, frames, 560])}
+    for n in ("speech_lengths", "language", "textnorm"):
+        if n in names:
+            shapes[n] = ov.PartialShape([1])
+    model.reshape(shapes)
+    ov.save_model(model, str(out / "openvino_model.xml"), compress_to_fp16=False)
+    for f in src.iterdir():
+        if f.is_file() and f.name not in ("openvino_model.xml", "openvino_model.bin", ".ok"):
+            shutil.copy2(f, out / f.name)
+    _mark_ok(out, {"built": stamp})
+    return out
+
+
 def _download(repo: str, out: Path) -> None:
     from .config import ensure_hf_mirror
 
@@ -234,7 +289,7 @@ def prepare_embed(cfg: dict | None = None) -> Path:
 
 
 def prepare_llm(cfg: dict | None = None) -> Path:
-    """NPU 上的大模型：先下官方转好的；下不到就从原版自己转（要 16GB 以上内存、二三十分钟）。"""
+    """NPU 上的大模型：[npu] llm_model 填了就先下那个；否则（或下不到）从原版自己转（要 16GB 以上内存、二三十分钟）。"""
     out = model_path(LLM_DIR, cfg)
     want = (cfg or {}).get("llm_model", "") or ""
     repos = [want] if want else LLM_REPOS
@@ -249,7 +304,8 @@ def prepare_llm(cfg: dict | None = None) -> Path:
             errs.append(f"{repo}：里面没有 OpenVINO 模型")
         except Exception as e:  # noqa: BLE001
             errs.append(f"{repo}：{e}")
-    log.warning("下载转好的模型没成功（%s），改为从 %s 自己转换", "；".join(errs), LLM_SOURCE)
+    if errs:
+        log.warning("下载转好的模型没成功（%s），改为从 %s 自己转换", "；".join(errs), LLM_SOURCE)
     from .config import ensure_hf_mirror
 
     ensure_hf_mirror()
