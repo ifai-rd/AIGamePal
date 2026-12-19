@@ -1133,7 +1133,7 @@ function M.loadPoses(comp, path)
     -- 也让它们飘；姿势表里没有这两节，转角和迎风扬起跟第 3 节一样（保持和第 3 节的相对位置），再叠自己的摆动
     -- 12-19 v4.0：每条马尾做成几大束 + 细发丝的模型，绑骨时每边分成两组、各挂一根短骨头 hairlock1/2（从第 3 节末端到发梢）。
     -- 有它们时下半截归它们管（第 4、5 节不再有权重，不设）；两组相位、快慢错开一点，几束之间前后错开有层次，不再整条一坨一起动
-    local locks = {}
+    local locks, nlock = {}, 0
     for _, side in ipairs({ "L", "R" }) do
         local up = "twintail3." .. side
         for j = 1, 4 do
@@ -1146,6 +1146,7 @@ function M.loadPoses(comp, path)
                         rest[b], fname[b] = M.rotToQuat(rot), FName(nm)
                         flow[#flow + 1] = { b = b, kind = "tail", k = 5, lock = j, side = side == "L" and 1 or -1, poseOf = up }
                         locks[side] = true
+                        nlock = nlock + 1
                         break
                     end
                 end
@@ -1194,6 +1195,7 @@ function M.loadPoses(comp, path)
     end
     table.sort(mouth, function(a, b) return a.b < b.b end)
     local note = table.concat(names, " ") .. "（" .. #bones .. " 根骨头，飘荡 " .. #flow .. " 根"
+        .. (nlock > 0 and ("（含马尾分束 " .. nlock .. " 根）") or "")
         .. (#bangs > 0 and ("，刘海鬓发 " .. #bangs .. " 根") or "")
         .. (#mouth > 0 and ("，张嘴骨头 " .. #mouth .. " 根") or "")
         .. (#missing > 0 and ("，找不到 " .. table.concat(missing, " ")) or "") .. "）"
