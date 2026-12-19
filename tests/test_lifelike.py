@@ -152,3 +152,37 @@ def test_glance_head_uses_spring():
     src = (SCRIPTS / "follow.lua").read_text(encoding="utf-8")
     assert "self.glanceHead, self.glanceHeadV = x + v * h, v" in src
     assert "* min(1, dt * 4)\n" not in src.split("头慢慢转过去")[1][:600]
+
+
+def test_head_steady_while_talking_with_gestures():
+    """12-19 站长：说话时疯狂摇头、有残影。说话时手势姿势一直在切换，切换中头由姿势表隔帧设（不带注意力），
+    其余帧带注意力，两个角度来回跳。现在头只由每帧那一处设，一帧一根；相邻帧的转动平顺"""
+    L = build_pet()
+    L.execute("RUN(200)")
+    L.execute(r'''
+    HEADS = {}
+    PERFRAME = {}
+    local orig = COMP.SetBoneRotationByName
+    COMP.SetBoneRotationByName = function(self, n, r, sp)
+      if n == "head" then HEADS[#HEADS + 1] = P.rotToQuat(r); PERFRAME[FRAME] = (PERFRAME[FRAME] or 0) + 1 end
+      orig(self, n, r, sp)
+    end
+    for i = 1, 760 do
+      FRAME = i
+      P.pose(PET, { part = function(role) if role == "head" then return { Pitch = 0, Yaw = 20, Roll = 0 } end return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+        frame = 200 + i, t = (200 + i) / 95, dt = 1 / 95, st = { speed = 0 }, talking = true, blend = 0.45, hold = 0,
+        talkGesture = true, gestureEvery = 1.2, gestureRest = 0.3 })
+    end
+    ''')
+    per = dict(L.eval("PERFRAME").items())
+    assert len(per) == 760 and set(per.values()) == {1}, "头每帧只设一次"
+    hs = L.eval("HEADS")
+    qs = [hs[i] for i in range(1, len(hs) + 1)]
+
+    def ang(a, b):
+        d = abs(a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.W * b.W)
+        return 2 * math.degrees(math.acos(min(1, d)))
+    steps = [ang(qs[i], qs[i - 1]) for i in range(1, len(qs))]
+    assert max(steps) < 2.0, max(steps)
+    jerk = max(abs(steps[i] - steps[i - 1]) for i in range(1, len(steps)))
+    assert jerk < 1.0, jerk

@@ -1739,6 +1739,12 @@ function M.poseStep(pet, P, m)
             -- 12-16 站长说双马尾疯狂抖：原来这里设不带飘荡的角度、下一帧飘荡又设带飘荡的，来回跳）
             goto continue
         end
+        -- 12-19 站长：说话时疯狂摇头、有残影。说话时手势一个接一个，姿势一直在切换，这里隔两帧设一次头（不带“注意力”的偏转），
+        -- 其余帧头由下面每帧设（带注意力），两个角度差到十几度，一帧一跳就成了残影。头（人形）和胸（呼吸）
+        -- 这里只更新目标角度，统一由每帧那一处去设
+        if (b == "head" and P.lib and pet.bones and pet.bones.head and m.part) or (b == "chest" and (m.breathDeg or 1) > 0) then
+            goto continue
+        end
         -- 这次切换里不动的骨头不设（省引擎调用）只在 skipSame 打开时做。12-18 实机：说完话切回站姿，一只胳膊停在比划的角度、
         -- 掌心朝前（父骨头动了，没重设的子骨头会跟着歪），所以默认全设，切换只有零点几秒，多几次调用可以接受
         if same and m.skipSame == true and not (pet.bones and pet.bones[b]) then goto continue end
