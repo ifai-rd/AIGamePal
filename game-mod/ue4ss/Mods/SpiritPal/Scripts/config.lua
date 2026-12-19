@@ -212,8 +212,35 @@ return {
     BlinkTalkMul = 0.6,         -- 说话时眨眼间隔乘这个（越小眨得越勤）；开口、转头看人时也会眨一下
     BlinkClosed = 0.1,          -- 闭眼时眼睛压扁到原来的多少（姿势表 pose_<名字>.lua 里写了 blinkClosed 的宠物用它自己的，比如 yolumo 0.02）
     BlinkAxis = "Y",            -- 沿哪根轴压扁（X / Y / Z / all）。骨头朝上，Blender 里是 Y；游戏里要是压错方向就换一个试
-    HumanFlowPerFrame = 2,      -- 人形宠物头发、裙摆飘荡：每帧轮流设几根骨头（多了更顺，但每帧多调引擎）
+    HumanFlowPerFrame = 14,     -- 人形宠物飘荡：马尾每帧都设（6 根）；裙摆、刘海、嘴按“偏了多少”设，这里是它们每帧最多几根（0 = 关飘荡）。
+                                -- 平时平均每帧只设 4～6 根（不动就不设），起步急停那一下才用满；少于 12 时快飞起步会看出卡顿
+    HumanFlowStepDeg = 0.3,
+    -- 12-19 站长：在写实的游戏里像洋娃娃。真人从不完全静止，也不会按正弦慢慢摇头：
+    HumanAttention = 1,         -- 注意力：头看着一处停 1.5～4 秒，再很快（0.2～0.4 秒）转向下一处；约 2 成是往旁边看一眼再转回来（0 = 关）
+    HumanAttnYaw = 6,           -- 平时换注视点时头左右最多偏几度（往旁边看一眼是 10～16°）
+    HumanAttnAway = 0.2,        -- 换注视点时“往旁边看一眼”的机会
+    HumanHeadIdleScale = 0.3,   -- 开了注意力以后，原来那种正弦慢摇头留几成
+    HumanNodDeg = 5,            -- 说话带开心、得意这类情绪时轻轻点一下头（度）；人形宠物不再原地蹦一下（12-19 站长：开口时“噔”一下）
+    HumanBreathDeg = 1,         -- 呼吸：胸口一起一伏的角度（度），约 4 秒一次；0 = 不呼吸
+    HumanBodyBreath = 0,        -- 整个模型一胀一缩的呼吸（大肥鱼用的 HDBreath），人形宠物默认关（像充气娃娃）     -- 裙摆、刘海想要的朝向偏过几度才重设一次（越小越顺、调用越多）
+    HumanBangs = 1,             -- 刘海、鬓发短骨头轻轻飘（0 = 不动；模型绑了 bang 骨头才有；和头发飘荡按根数分名额，不多调引擎）
+    HumanBangAmp = 1,           -- 刘海、鬓发飘动幅度（倍数）
+    HumanBangSign = 1,          -- 往前飘的方向，实机看到往脸上贴就改成 -1
+    HumanMouth = 1,             -- 说话时张嘴（0 = 不张；模型有口腔片、绑了 mouth 骨头才有，v3.7 起的薇莉瑟）
+    HumanMouthAmp = 1,          -- 张嘴幅度（倍数，1 = 全开约 15 毫米；嫌夸张调 0.6）
+    SkirtSwayDeg = 3,           -- 裙子整条像钟摆一样慢慢左右、前后荡的角度（度；0 = 不荡，只有原来的一圈小波浪）
+    HairWaveLag = 0.15,         -- 双马尾每节比上一节慢多少（弧度）。大了整条扭成 S 形像触手（原来 0.9），小了整条一起荡
+    HairWindMax = 0.35,         -- 快飞迎风时双马尾在快飞姿势上最多再往后扬多少（快飞比站着多扬的角度的倍数；原来不封顶，马尾翻到水平像两根角）
+    HairInertia = 1,            -- 双马尾跟着身体动作甩：头转、东张西望时慢半拍跟过去，转身时往后拖，起步/急停时前后甩（倍数，0 = 关）
+    HairInertiaHz = 1.3,        -- 甩动的快慢（赫兹，越大跟得越紧）
+    HairInertiaDamp = 0.3,      -- 甩动的阻尼（越小停下后晃得越久，1 = 不晃）
     HumanTalkPose = 0,          -- 1 = 说话时摆说话姿势（抬右手）。12-16 站长：不要，说话时保持漂浮
+    HumanTalkGesture = 1,       -- 1 = 停着说话时比划几下小手势：先伸右手、再伸左手、再两手，每个做完放下歇一会儿（12-18 站长：两只手一直支棱着像个呆子；又说抬起来做几个动作就行，别一直举着）。0 = 不比划
+    HumanGestureEvery = 1.4,    -- 每个说话手势摆多少秒
+    HumanGestureRest = 1.4,     -- 做完一个手势放下歇多少秒再做下一个
+    HumanGestureMax = 3,        -- 一句话最多比划几下，之后放着不动
+    PoseSkipSame = 0,           -- 1 = 切换姿势时跳过“没变”的骨头（省调用）。12-18 实机：跳过后有一只胳膊没放回站姿（父骨头动了，子骨头跟着歪），默认全设
+    PoseDebug = 0,              -- 1 = 姿势切换完读回手臂骨头的实际朝向写日志（排查左右手不一样用）
     HumanIdleActs = { "look" }, -- 人形宠物站着时做哪些小动作（HumanActPoses=0 时）；{} = 都不做
     HumanActPoses = 0,          -- 1 = 挥手、伸懒腰、挠头时摆抬手姿势。默认不摆，只保留一个待机漂浮姿势
     HumanFloatLayer = 1,        -- 分层漂浮（12-16 晚，参考开源“数字生命”量的数字）：慢层随机飘 + 快层身体起伏，手反着、腿慢半拍；0 = 旧的
@@ -256,15 +283,17 @@ return {
     PetUnlitSatSet = "",        -- 分档贴图的包名前缀（比如 AureliaR53S，包名 AureliaR53S80…）；空 = 不分档，用 PetUnlitTexture
     PetUnlitSatLevels = "",     -- 有哪几档（百分数，比如 "60,70,80,90,100"）
     PetUnlitBrightness = 0.7,       -- 不受光版的亮度（1 = 贴图原色；12-17 站长：1 太亮，实机第四十六轮选 0.7）。换算成 Tex_Color_Pow = 1 + (1 - 亮度) × 1.5
-    -- 每只宠物自己的贴图设置（按 PetAsset 的名字；只管分档贴图和不受光亮度，切宠物时自动换，见 uepet.lookCfg）
+    -- 每只宠物自己的贴图设置（按 PetAsset 的名字；管分档贴图、不受光亮度和受光版各槽颜色，切宠物时自动换，见 uepet.lookCfg）
     -- 12-18 站长：薇莉瑟颜色太突兀，要贴近游戏氛围。实机第二轮选了莫兰迪 80 档（--tex-vivid 0 --tex-morandi 0.8,0.88,0.10）、亮度 0.75
     PetLooks = {
-        Velissea = { PetUnlitSatSet = "VelisseaS", PetUnlitSatLevels = "50,60,70,80,100", PetUnlitBrightness = 0.75 },
+        -- 12-19 实机分槽调色四组里选 B：皮肤变暖不发灰，头发、白衬衫暗一档，靴子红得沉，和竹林最融合（R 饱和度、G 亮度、B 对比度）
+        Velissea = { PetUnlitSatSet = "VelisseaS", PetUnlitSatLevels = "50,60,70,80,100", PetUnlitBrightness = 0.75,
+            PetMatVectors = "Albedo_Controls@Skin=1.45,0.68,1.05,0;Albedo_Controls@SkinBody=1.3,0.7,1.05,0;Albedo_Controls@Hair=0.95,0.8,1.05,0;Albedo_Controls@Cloth=0.85,0.85,1.05,0;Albedo_Controls@Metal=1,0.9,1,0" },
     },
     PetUnlitVectors = "",           -- 额外颜色参数 "名=R,G,B,A;…"（A 是遮罩，要写 1）
     PetMatVectors = "",         -- 运行时改材质颜色参数，比如 "Albedo_Controls=1.2,0.8,1.3,0"（R 饱和度、G 亮度、B 对比度）；空 = 用打包时的
     PetMatProbe = 0,            -- 排查材质发虚：1 = 生成宠物时把材质父链、混合模式、所有参数写进日志（只读，只做一次）
-    HumanFlowDebug = 0,         -- 排查双马尾抖动：1 = 每 5 秒连着 30 帧把左发梢的位置和朝向写进日志（多几次引擎调用，平时别开）
+    HumanFlowDebug = 0,         -- 排查双马尾：1 = 每 0.1 秒把两边发梢的朝向、当前姿势、速度、风写进日志（多几次引擎调用，平时别开）
     HumanBobScale = 0.35,       -- 人形宠物整体上下飘的幅度比例（12-16 站长：停着时晃荡太大）
     HumanLeanScale = 0.35,      -- 人形宠物飞行时整体前倾、侧倾按这个比例收小（快飞姿势本身已经前倾）
     PetAnimate = true,          -- false：只摆模型不放动作（排查用）。这两个也能在 settings.txt 里改

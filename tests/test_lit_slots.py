@@ -73,3 +73,31 @@ return table.concat(CALLS, ",")
 def test_skinbody_defaults():
     src = (ROOT / "tools" / "ue_pet" / "import_pet_ue.py").read_text(encoding="utf-8")
     assert '"skinbody": "1.15,0.9,0.95,0"' in src
+
+
+def test_slot_found_like_ingame():
+    """12-19 实机：GetName 返回 nil，名字要用 GetFName():ToString()；槽名表是 Lua 表，元素 :get():ToString()"""
+    from lupa import lua54
+    import pathlib
+    S = pathlib.Path(__file__).resolve().parents[1] / "game-mod/ue4ss/Mods/SpiritPal/Scripts"
+    L = lua54.LuaRuntime(unpack_returned_tuples=True)
+    L.execute(f'package.path = [[{S.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end')
+    res = L.execute(r'''
+    local function obj(t) t.IsValid = function() return true end; return t end
+    local function fn(s) return { ToString = function() return s end } end
+    local slots = { "Skin", "Hair", "Cloth", "Metal", "SkinBody" }
+    local mats = {}
+    for i = 0, 4 do mats[i] = obj({ GetFName = function() return fn("MI_Velissea_" .. slots[i + 1]) end }) end
+    local comp = obj({ GetNumMaterials = function() return 5 end, GetMaterial = function(_, i) return mats[i] end })
+    local M = require("uepet")
+    local a = { M.slotIndex(comp, "Skin"), M.slotIndex(comp, "SkinBody"), M.slotIndex(comp, "Metal") }
+    -- 材质名读不出来时按槽名
+    local anon = {}
+    for i = 0, 4 do anon[i] = obj({}) end
+    local names = {}
+    for i, s in ipairs(slots) do names[i] = { get = function() return fn(s) end } end
+    local comp2 = obj({ GetNumMaterials = function() return 5 end, GetMaterial = function(_, i) return anon[i] end,
+      GetMaterialSlotNames = function() return names end })
+    return a[1], a[2], a[3], M.slotIndex(comp2, "SkinBody"), M.slotIndex(comp2, "Nope")
+    ''')
+    assert tuple(res) == (0, 4, 3, 4, None)

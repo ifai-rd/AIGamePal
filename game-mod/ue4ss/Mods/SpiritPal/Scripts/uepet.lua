@@ -114,15 +114,19 @@ end
 -- 在精灵身上挂骨骼模型。成功返回 { comp, anims = {名字 = 动作资源}, foot }；失败返回 nil, 原因
 -- 每只宠物自己的贴图设置（config 的 PetLooks，按 PetAsset 的名字）：换宠物时不用手改分档贴图、不受光亮度。
 -- 只管和模型绑定的几项（PetUnlitSatSet、PetUnlitSatLevels、PetUnlitTexture、PetUnlitBrightness），亮度、对比度、饱和度滑条还是全局的
-M.LOOK_KEYS = { PetUnlitSatSet = true, PetUnlitSatLevels = true, PetUnlitTexture = true, PetUnlitBrightness = true }
+-- 12-19 加 PetMatVectors（受光版各材质槽的颜色）：settings.txt 里自己写了非空的 PetMatVectors 时用自己写的，方便实时试
+M.LOOK_KEYS = { PetUnlitSatSet = true, PetUnlitSatLevels = true, PetUnlitTexture = true, PetUnlitBrightness = true, PetMatVectors = true }
+M.LOOK_USER_FIRST = { PetMatVectors = true }
 function M.lookCfg(cfg)
     local nm = tostring(cfg.PetAsset or ""):match("([%w_]+)$") or ""
     nm = nm:gsub("^SK_", "")
     local look = type(cfg.PetLooks) == "table" and cfg.PetLooks[nm] or nil
     if not look then return cfg end
     return setmetatable({}, { __index = function(_, k)
+        local v = cfg[k]
+        if M.LOOK_USER_FIRST[k] and type(v) == "string" and v ~= "" then return v end
         if M.LOOK_KEYS[k] and look[k] ~= nil then return look[k] end
-        return cfg[k]
+        return v
     end })
 end
 
@@ -160,14 +164,44 @@ function M.matchCharRender(comp, player, cfg)
 end
 
 -- 名字里带 _<槽名> 的材质在第几个槽（分材质槽的包：MI_<名字>_Skin …），找不到返回 nil
+-- 虚幻对象名：UE4SS 里 GetName 不是可调的函数（12-19 实机返回 nil），用 GetFName():ToString()，不行再用 GetFullName
+function M.objName(o)
+    if not U.valid(o) then return "" end
+    local ok, s = pcall(function() return o:GetFName():ToString() end)
+    if ok and type(s) == "string" and s ~= "" then return s end
+    s = U.str(U.call(o, "GetFullName")) or U.str(U.call(o, "GetName")) or ""
+    return (s:match("([^%.%s/]+)$")) or s
+end
+
 function M.slotIndex(comp, slot)
     local n = tonumber((U.call(comp, "GetNumMaterials"))) or 1
     local want = "_" .. slot:lower()
+    local function hit(nm)
+        nm = "_" .. (nm or ""):lower()
+        return nm == want or nm:sub(-#want) == want or nm:find(want .. "_", 1, true) ~= nil
+    end
+    -- 12-19 实机：材质名一直读不出来（GetName 返回 nil），@槽名 全部找不到。
+    -- 按材质名（MI_Velissea_Skin……）、父材质名、模型的材质槽名依次找
     for i = 0, n - 1 do
         local m = U.call(comp, "GetMaterial", i)
-        local nm = U.valid(m) and (U.str(U.call(m, "GetName")) or "") or ""
-        nm = nm:lower()
-        if nm:sub(-#want) == want or nm:find(want .. "_", 1, true) then return i end
+        if U.valid(m) then
+            if hit(M.objName(m)) then return i end
+            local par = U.field(m, "Parent")
+            if U.valid(par) and hit(M.objName(par)) then return i end
+        end
+    end
+    -- 槽名：UE4SS 返回 Lua 表，元素要先 :get() 再 :ToString()
+    local okS, names = pcall(function() return comp:GetMaterialSlotNames() end)
+    if okS and type(names) == "table" then
+        for i = 1, #names do
+            local ok, s = pcall(function()
+                local e = names[i]
+                if type(e) == "string" then return e end
+                local v = e.get and e:get() or e
+                return type(v) == "string" and v or v:ToString()
+            end)
+            if ok and hit(s) then return i - 1 end
+        end
     end
     return nil
 end
@@ -515,6 +549,25 @@ function M.quatToRot(q)
         Roll = math.atan(-2 * (W * X + Y * Z), 1 - 2 * (X * X + Y * Y)) * deg }
 end
 
+-- 软上下限（12-19 卡顿检查）：math.min / math.max 在顶到限时，转动速度会一下变成 0（或从 0 一下变快），
+-- 看着是“顿一下”。这两个在离限 k 以内用一段弧线圆过去，速度连续。k 越大圆得越早
+function M.smin(a, b, k)
+    local h = math.max(k - math.abs(a - b), 0) / k
+    return math.min(a, b) - h * h * k / 4
+end
+function M.smax(a, b, k)
+    local h = math.max(k - math.abs(a - b), 0) / k
+    return math.max(a, b) + h * h * k / 4
+end
+-- 不小于 0 的软版本：x ≤ 0 时正好是 0，x ≥ k 时正好是 x，中间一段三次曲线接上（静止时不会多出一点点）
+function M.sramp(x, k)
+    if x <= 0 then return 0 elseif x >= k then return x end
+    return x * x * (2 * k - x) / (k * k)
+end
+function M.sclamp(x, lo, hi, k)
+    return M.smax(M.smin(x, hi, k), lo, k)
+end
+
 function M.qmul(a, b)
     return {
         W = a.W * b.W - a.X * b.X - a.Y * b.Y - a.Z * b.Z,
@@ -538,25 +591,138 @@ function M.pose(pet, m)
         }, false, {}, true)
     end
     local P = pet.poses
+    -- 人形宠物的“注意力”：头时不时快速转向一个新的地方、停一会儿（见 M.attention）。先算，眨眼要用
+    local att
+    if P and pet.bones and pet.bones.head and (m.attention or 1) > 0 then
+        pet.attn = pet.attn or {}
+        att = M.attention(pet.attn, m)
+        m.attnShiftAt = pet.attn.bigAt
+    end
     M.blinkStep(pet, m)
     M.rotorStep(pet, m)
     M.dozeStep(pet, m)
     local done = M.poseStep(pet, P, m)
-    if m.flowDebug and P and P.flowOf and P.flowOf["twintail3.L"] then M.flowDebug(pet, P, m, done) end
-    local flowing = M.flowStep(pet, P, m, done) > 0 or (P and P.flow and #P.flow > 0 and (m.flowPerFrame or 2) > 0)
+    if m.poseDebug and P then M.poseDebug(pet, P, m) end
+    if m.flowDebug and P and P.flowOf and (P.flowOf["twintail3.L"] or P.flowOf["twintail3.R"]) then M.flowDebug(pet, P, m, done) end
+    local flowing = M.flowStep(pet, P, m, done) > 0 or (P and P.flow and #P.flow > 0 and (m.flowPerFrame or 14) > 0)
+    if P then M.breathStep(pet, P, m, done) end
     local roles = pet.roles or {}
     local n = #roles
     for i, role in ipairs(roles) do
         -- 有飘荡骨头时双马尾、裙摆的总根不再设（它们不动了，省下的调用给飘荡）
         local skip = flowing and (role == "hair" or role == "skirt")
-        if not skip and not done[role] and (n <= 2 or ((m.frame or 0) % 2) == (i % 2)) then
+        -- 12-19：头每帧都设（转头看人、扫视动得快，隔帧设会一卡一卡；刘海、嘴、马尾惯性也都跟着头）；其余隔帧轮流
+        local every = n <= 2 or (P and role == "head")
+        if not skip and not done[role] and (every or ((m.frame or 0) % 2) == (i % 2)) then
             local d = M.poseSway(P, role, m.part(role))
+            if att and role == "head" then
+                d = { Pitch = (d.Pitch or 0) + att.Pitch, Yaw = (d.Yaw or 0) + att.Yaw, Roll = (d.Roll or 0) + att.Roll }
+            end
+            if role == "head" and m.nod then
+                -- 点一下头（情绪）：sin² 曲线，起止速度都是 0
+                local s = math.sin(math.pi * math.max(0, math.min(1, m.nod)))
+                d = { Pitch = (d.Pitch or 0) - (m.nodDeg or 5) * s * s, Yaw = d.Yaw or 0, Roll = d.Roll or 0 }
+            end
             local base = pet.bones[role]
             if P and P.cur[role] then base = M.qmul(P.cur[role], base) end
             local q = M.qmul(M.rotToQuat(d), base)
             U.ok(pet.comp, "SetBoneRotationByName", FName(role), M.quatToRot(q), 1)
+            if role == "head" then pet.headQ = q; pet.headD = M.rotToQuat(d) end
         end
     end
+end
+
+-- 刘海、鬓发（12-19 站长：头发非常僵硬，刘海、鬓发一动不动）：绑骨时给每片加了一根挂在头上的短骨头（bang1…）。
+-- 不多占引擎调用：从头发飘荡的名额里按根数比例分一部分给它（快飞迎风时名额全给双马尾）。
+-- 12-19 站长：刘海飘得很卡。原来隔帧才让一根，9 根轮一遍要 18 帧（每根每秒只动约 5 次）；按比例分后和双马尾一样勤。只能按组件空间设，所以先算头现在比静止时转了多少（记下的最后一次设头的角度，
+-- 不多调引擎），再叠这片自己的小摆动：平时发梢只往前、往外轻轻飘（不往脸上贴），快飞时被风吹得多一点。
+-- 虚幻组件空间里 +X 朝前、Y 是左右（导出时转了 90°，见 rig_humanoid.export_pose_lib）
+function M.bangDelta(pet, P)
+    local hr = P.rest.head or (pet.bones and pet.bones.head)
+    if not hr then return nil end
+    local hq = pet.headQ or hr
+    return M.qmul(hq, { X = -hr.X, Y = -hr.Y, Z = -hr.Z, W = hr.W })
+end
+
+-- 一片刘海现在想要的朝向（组件空间）。delta：头比静止时转了多少（bangDelta）
+function M.bangTarget(P, m, b, delta)
+    local H = P.hair or {}
+    local lift = M.sramp(H.lift or 0, 0.1)
+    local amp, sign = m.bangAmp or 1, m.bangSign or 1
+    local t = m.t or 0
+    -- 往前飘（绕左右轴）：0～3°慢慢起伏，各片错开；风大时再往前 8°
+    local fwd = math.rad(1.5 + 1.5 * math.sin(t * 2 * math.pi * 0.35 + b.i * 1.3) + 8 * lift) * amp
+    local side = math.rad(1.0) * amp * math.sin(t * 2 * math.pi * 0.27 + b.i * 2.1)
+    local qa = { X = 0, Y = -sign * math.sin(fwd / 2), Z = 0, W = math.cos(fwd / 2) }
+    local qb = { X = math.sin(side / 2), Y = 0, Z = 0, W = math.cos(side / 2) }
+    return M.qmul(delta, M.qmul(M.qmul(qa, qb), b.rest))
+end
+
+-- 轮流设 k 片刘海（单独调用时用；平时由 flowStep 按“偏了多少”统一挑）
+function M.bangStep(pet, P, m, k)
+    local B = P and P.bangs
+    if not B or #B == 0 or m.bangs == false then return 0 end
+    local delta = M.bangDelta(pet, P)
+    if not delta then return 0 end
+    local n = 0
+    for _ = 1, math.min(k or 1, #B) do
+        P.bangAt = (P.bangAt or 0) % #B + 1
+        local b = B[P.bangAt]
+        U.ok(pet.comp, "SetBoneRotationByName", b.fn, M.quatToRot(M.bangTarget(P, m, b, delta)), 1)
+        n = n + 1
+    end
+    return n
+end
+
+-- 说话张嘴（12-19 站长：嘴有点小，说话时会张嘴吗）。模型 v3.7 起嘴里藏着一片口腔，两根骨头 mouth_lo / mouth_up
+-- 挂在头上，转到姿势表给的“全开”角度时口腔往前盖住唇线、上下展开。没有真的语音音量，按说话标记做一开一合：
+-- 每秒约 4 个音节，开口在三到十成之间变，音节之间偶尔合上。不说话就合上
+function M.mouthLevel(m)
+    if not m.talking or m.mouth == false then return 0 end
+    local t = m.t or 0
+    local s = 0.5 + 0.5 * math.sin(t * 2 * math.pi * 4.1 + 1.6 * math.sin(t * 2 * math.pi * 0.83))
+    if s < 0.2 then return 0 end
+    local env = 0.75 + 0.25 * math.sin(t * 2 * math.pi * 0.31 + 0.7)
+    -- 开口至少三成半：再小口腔还没完全盖住唇线，会看到一条线横在嘴里（开合之间由 mouthNeed 平滑过渡，不会一下跳过去）
+    return math.max(0.35, math.min(1, (0.3 + 0.7 * s) * env)) * math.max(0, m.mouthAmp or 1)
+end
+
+-- 这一帧要设几根张嘴骨头。12-19 站长：嘴一卡一卡的。原来最多每秒 30 次、开口直接跳到目标（开合一次跳三成），
+-- 合上和张开之间也是一下跳过去。现在开口先平滑地追目标（弹簧，约 0.05 秒追上一半），每帧都可以设（每秒最多 100 次），变化 2% 以上就设
+function M.mouthNeed(P, m)
+    local Mo = P and P.mouth
+    if not Mo or #Mo == 0 then return 0 end
+    if P.mouthQ and #P.mouthQ > 0 then return #P.mouthQ end
+    local now = m.t or 0
+    local last = P.mouthT or now
+    P.mouthT = now
+    local goal = M.mouthLevel(m)
+    local dt = math.max(0, math.min(0.1, now - last))
+    -- 12-19 卡顿检查：一阶平滑在音节开头速度是一下跳上去的（嘴角“咔”一下），改成临界阻尼弹簧，速度也是连续的
+    local cur = math.max(0, M.spring(P, "mouthCur", goal, dt, m.mouthHz or 5, 1))
+    if goal == 0 and cur < 0.004 then cur, P.mouthCur, P.mouthCurv = 0, 0, 0 end
+    local shown = P.mouthLv or 0
+    if math.abs(cur - shown) < 0.02 and not (cur == 0 and shown ~= 0) then return 0 end
+    if cur ~= 0 and now - (P.mouthAt or -1) < 1 / 100 then return 0 end
+    P.mouthAt, P.mouthLv, P.mouthQ = now, cur, {}
+    for i = 1, #Mo do P.mouthQ[i] = Mo[i] end
+    return #Mo
+end
+
+function M.mouthStep(pet, P, m, k)
+    local Q = P.mouthQ
+    if not Q or #Q == 0 or k <= 0 then return 0 end
+    local hr = P.rest.head or (pet.bones and pet.bones.head)
+    if not hr then P.mouthQ = nil return 0 end
+    local delta = M.qmul(pet.headQ or hr, { X = -hr.X, Y = -hr.Y, Z = -hr.Z, W = hr.W })
+    local n = 0
+    while n < k and #Q > 0 do
+        local b = table.remove(Q, 1)
+        local q = M.qmul(delta, M.qmul(M.slerp(M.ID, b.open, P.mouthLv or 0), b.rest))
+        U.ok(pet.comp, "SetBoneRotationByName", b.fn, M.quatToRot(q), 1)
+        n = n + 1
+    end
+    return n
 end
 
 -- 材质排查（PetMatProbe=1，默认关）：12-16 站长说她的衣服像半透明、背景从身后透过来。
@@ -576,10 +742,13 @@ function M.probeMaterial(comp)
         end
         return tostring(v)
     end
-    local m = U.call(comp, "GetMaterial", 0)
+    -- 12-19：原来只查 0 号槽（皮肤）。要知道头发槽能不能镂空（透明切出发丝），每个槽都查一遍
+    local ns = tonumber((U.call(comp, "GetNumMaterials"))) or 1
+    for slot = 0, math.max(0, ns - 1) do
+    local m = U.call(comp, "GetMaterial", slot)
     local depth = 0
     while U.valid(m) and depth < 8 do
-        local lines = { "材质排查 第" .. depth .. "层 " .. nm(m) }
+        local lines = { "材质排查 槽" .. slot .. " 第" .. depth .. "层 " .. nm(m) }
         for _, k in ipairs({ "BlendMode", "ShadingModel", "TwoSided", "bUsedWithSkeletalMesh", "DitheredLODTransition",
                              "bScreenSpaceReflections", "OpacityMaskClipValue" }) do
             lines[#lines + 1] = k .. "=" .. prop(m, k)
@@ -606,6 +775,7 @@ function M.probeMaterial(comp)
         if not ok or not U.valid(par) then break end
         m, depth = par, depth + 1
     end
+    end
 end
 
 -- ---------------- 关键姿势（12-16 金发女王）
@@ -616,6 +786,74 @@ end
 -- 引擎调用：只在切换的那一秒里、每帧轮流设表里三分之一的骨头（约 17 根，按父在前的顺序）；切换完就不再调用，
 -- 平时还是原来的“几根骨头轮流轻摆”。
 M.ID = { X = 0, Y = 0, Z = 0, W = 1 }
+
+-- 注意力（12-19 站长：她在写实的游戏里像洋娃娃，有点恐怖谷）。真人的头从不按正弦慢慢摇：
+-- 是“看着一个地方停一会儿 → 很快地转向下一个地方 → 再停”。这里每隔 1.5～4 秒（说话时更勤）换一个注视点：
+-- 头偏几度（左右 ±HumanAttnYaw、上下、歪头一点），0.2～0.4 秒转过去（五次平滑曲线，起止速度和加速度都是 0，不会顿），然后停住。
+-- 约 2 成的时候是“往旁边看一眼”（偏 10～16°），停一会儿再转回来；大幅转移视线时顺势眨一下眼。
+-- 不多调引擎：叠在每帧本来就要设的头上。HumanAttention 是总倍数（0 = 关）
+local function smoother(x)
+    if x <= 0 then return 0 elseif x >= 1 then return 1 end
+    return x * x * x * (x * (x * 6 - 15) + 10)
+end
+
+function M.attentionNow(A, now)
+    local u = smoother((now - A.t0) / A.dur)
+    local f, t = A.from, A.to
+    return f[1] + (t[1] - f[1]) * u, f[2] + (t[2] - f[2]) * u, f[3] + (t[3] - f[3]) * u
+end
+
+function M.attention(A, m)
+    local k = m.attention or 1
+    local now = m.t or 0
+    local rnd = m.rand or math.random
+    if not A.t0 or now < A.t0 - 1 then
+        A.from, A.to, A.t0, A.dur, A.next = { 0, 0, 0 }, { 0, 0, 0 }, now, 0.01, now + 1 + rnd() * 2
+    end
+    if now >= A.next then
+        local cp, cy, cr = M.attentionNow(A, now)
+        A.from = { cp, cy, cr }
+        local Y, Pp, R = m.attnYaw or 6, m.attnPitch or 3, m.attnRoll or 2.5
+        local hold
+        if A.away then
+            -- 看完旁边，转回来
+            A.to = { (rnd() * 2 - 1) * Pp * 0.5, (rnd() * 2 - 1) * Y * 0.4, (rnd() * 2 - 1) * R * 0.5 }
+            A.away = false
+            hold = 1.2 + rnd() * 1.8
+        elseif rnd() < (m.attnAwayChance or 0.2) then
+            local side = rnd() < 0.5 and -1 or 1
+            A.to = { -1 + rnd() * 4, side * (10 + rnd() * 6), side * (1 + rnd() * 2) }
+            A.away = true
+            hold = 0.6 + rnd() * 0.7
+        else
+            A.to = { (rnd() * 2 - 1) * Pp, (rnd() * 2 - 1) * Y, (rnd() * 2 - 1) * R }
+            hold = m.talking and (0.8 + rnd() * 1.4) or (1.5 + rnd() * 2.5)
+        end
+        local dist = math.sqrt((A.to[1] - cp) ^ 2 + (A.to[2] - cy) ^ 2 + (A.to[3] - cr) ^ 2)
+        A.t0, A.dur = now, 0.2 + 0.1 * rnd() + 0.008 * dist
+        A.next = now + A.dur + hold
+        if dist > 6 then A.bigAt = now end
+    end
+    local p, y, r = M.attentionNow(A, now)
+    return { Pitch = p * k, Yaw = y * k, Roll = r * k }
+end
+
+-- 呼吸（12-19）：原来人形宠物也是整个模型 ±3% 一胀一缩（给大肥鱼做的），像充气娃娃。
+-- 改成胸口一起一伏：胸骨轻轻后仰 ±HumanBreathDeg（默认 1°），约 4 秒一次、快慢略有变化，说话时快一点。
+-- 每帧 1 次引擎调用（胸骨）。换姿势那几帧胸骨由姿势表设，这里让开
+function M.breathStep(pet, P, m, done)
+    local amp = m.breathDeg or 1
+    if amp <= 0 or not P.rest or not P.rest.chest or done.chest then return 0 end
+    local dt = math.min(0.1, m.dt or 1 / 60)
+    local t = m.t or 0
+    local hz = (m.talking and 0.32 or 0.25) * (1 + 0.12 * math.sin(t * 0.37))
+    P.breathPh = ((P.breathPh or 0) + dt * 2 * math.pi * hz) % (2 * math.pi)
+    -- 吸气稍快、呼气稍慢（正弦再加一点二次谐波）
+    local b = math.sin(P.breathPh) + 0.25 * math.sin(2 * P.breathPh - 0.6)
+    local q = M.qmul(M.rotToQuat({ Pitch = amp * b, Yaw = 0, Roll = 0 }), M.qmul(P.cur.chest or M.ID, P.rest.chest))
+    U.ok(pet.comp, "SetBoneRotationByName", P.fname.chest or FName("chest"), M.quatToRot(q), 1)
+    return 1
+end
 
 -- 眨眼（12-17 站长：不会眨眼，有点愣）：模型里每只眼睛有一根骨头 eye.L / eye.R（rig_humanoid.py 加的，管眼珠、上睫毛、
 -- 眼角线），骨头朝上。眨眼 = 沿骨头那根轴把眼睛压扁，睫毛合到眼睛下沿成一条线（Blender 里看过）。
@@ -675,6 +913,11 @@ function M.blinkLevel(E, now, m)
     if talkOn ~= (E.wasTalking or false) then
         E.wasTalking = talkOn
         if talkOn then nudge(0.1) end   -- 开口时眨一下
+    end
+    -- 12-19：视线大幅移开、移回时顺势眨一下（人转移视线时常这样）
+    if m.attnShiftAt and m.attnShiftAt ~= E.attnSeen then
+        E.attnSeen = m.attnShiftAt
+        nudge(0.03)
     end
     local turning = math.abs(m.glanceHead or 0) > 8
     if turning ~= (E.wasTurning or false) then
@@ -886,6 +1129,46 @@ function M.loadPoses(comp, path)
             flow[#flow + 1] = { b = b, kind = "tail", k = k, side = b:sub(-1) == "L" and 1 or -1 }
         end
     end
+    -- 12-19 站长：头发非常僵硬。双马尾下半截（第 4、5 节）原来不设，整截跟着第 3 节像一根棍子。
+    -- 也让它们飘；姿势表里没有这两节，转角和迎风扬起跟第 3 节一样（保持和第 3 节的相对位置），再叠自己的摆动
+    -- 12-19 v4.0：每条马尾做成几大束 + 细发丝的模型，绑骨时每边分成两组、各挂一根短骨头 hairlock1/2（从第 3 节末端到发梢）。
+    -- 有它们时下半截归它们管（第 4、5 节不再有权重，不设）；两组相位、快慢错开一点，几束之间前后错开有层次，不再整条一坨一起动
+    local locks, nlock = {}, 0
+    for _, side in ipairs({ "L", "R" }) do
+        local up = "twintail3." .. side
+        for j = 1, 4 do
+            local b = "hairlock" .. j .. "." .. side
+            if rest[up] then
+                for _, nm in ipairs({ b, (b:gsub("%.", "_")) }) do
+                    local idx = tonumber((U.call(comp, "GetBoneIndex", FName(nm))))
+                    local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(nm), 1) or nil
+                    if rot then
+                        rest[b], fname[b] = M.rotToQuat(rot), FName(nm)
+                        flow[#flow + 1] = { b = b, kind = "tail", k = 5, lock = j, side = side == "L" and 1 or -1, poseOf = up }
+                        locks[side] = true
+                        nlock = nlock + 1
+                        break
+                    end
+                end
+            end
+        end
+    end
+    for k = 4, 5 do
+        for _, side in ipairs({ "L", "R" }) do
+            local b, up = "twintail" .. k .. "." .. side, "twintail3." .. side
+            if rest[up] and not locks[side] then
+                for _, nm in ipairs({ b, (b:gsub("%.", "_")) }) do
+                    local idx = tonumber((U.call(comp, "GetBoneIndex", FName(nm))))
+                    local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(nm), 1) or nil
+                    if rot then
+                        rest[b], fname[b] = M.rotToQuat(rot), FName(nm)
+                        flow[#flow + 1] = { b = b, kind = "tail", k = k, side = side == "L" and 1 or -1, poseOf = up }
+                        break
+                    end
+                end
+            end
+        end
+    end
     for i = 0, 7 do
         local b = "skirt" .. i
         local idx = tonumber((U.call(comp, "GetBoneIndex", FName(b))))
@@ -896,7 +1179,25 @@ function M.loadPoses(comp, path)
             flow[#flow + 1] = { b = b, kind = "skirt", a = 2 * math.pi * i / 8, i = i }
         end
     end
+    local bangs = {}
+    for i = 1, 16 do
+        local b = "bang" .. i
+        local idx = tonumber((U.call(comp, "GetBoneIndex", FName(b))))
+        local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(b), 1) or nil
+        if rot then bangs[#bangs + 1] = { b = b, i = i, fn = FName(b), rest = M.rotToQuat(rot) } end
+    end
+    -- 说话张嘴（姿势表里有 mouth：全开时的转角）
+    local mouth = {}
+    for b, q in pairs(type(lib.mouth) == "table" and lib.mouth or {}) do
+        local idx = tonumber((U.call(comp, "GetBoneIndex", FName(b))))
+        local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(b), 1) or nil
+        if rot then mouth[#mouth + 1] = { b = b, fn = FName(b), rest = M.rotToQuat(rot), open = { X = q[1], Y = q[2], Z = q[3], W = q[4] } } end
+    end
+    table.sort(mouth, function(a, b) return a.b < b.b end)
     local note = table.concat(names, " ") .. "（" .. #bones .. " 根骨头，飘荡 " .. #flow .. " 根"
+        .. (nlock > 0 and ("（含马尾分束 " .. nlock .. " 根）") or "")
+        .. (#bangs > 0 and ("，刘海鬓发 " .. #bangs .. " 根") or "")
+        .. (#mouth > 0 and ("，张嘴骨头 " .. #mouth .. " 根") or "")
         .. (#missing > 0 and ("，找不到 " .. table.concat(missing, " ")) or "") .. "）"
     local flowOf, tailFlow, skirtFlow = {}, {}, {}
     for _, f in ipairs(flow) do
@@ -913,12 +1214,22 @@ function M.loadPoses(comp, path)
             if a and b then
                 local qa = { X = a[1], Y = a[2], Z = a[3], W = a[4] }
                 local qb = { X = -b[1], Y = -b[2], Z = -b[3], W = b[4] }   -- 站立姿势取逆
-                wind[f.b] = M.qmul(qa, qb)
+                local w = M.qmul(qa, qb)
+                -- 12-19 实机：快飞时两条马尾被甩到头两侧、几乎水平，像两根粗角。原来这个差里还含着快飞时整个身体的前倾
+                -- （快飞姿势本身已经倾过了，再叠一遍就翻倍），还有往外、往侧面的分量。先扣掉头的转角，
+                -- 再只留绕左右轴（虚幻组件空间 Y）往后扬的部分：风只把马尾往身后吹，不往两边甩
+                local ha, hb = pf.head, ps.head
+                if ha and hb then
+                    local dh = M.qmul({ X = ha[1], Y = ha[2], Z = ha[3], W = ha[4] }, { X = -hb[1], Y = -hb[2], Z = -hb[3], W = hb[4] })
+                    w = M.qmul(w, { X = -dh.X, Y = -dh.Y, Z = -dh.Z, W = dh.W })
+                end
+                local nrm = math.sqrt(w.Y * w.Y + w.W * w.W)
+                if nrm > 1e-6 then wind[f.b] = { X = 0, Y = w.Y / nrm, Z = 0, W = w.W / nrm } end
             end
         end
     end
     return { lib = lib, bones = bones, rest = rest, fname = fname, flow = flow, flowOf = flowOf, tailFlow = tailFlow,
-        skirtFlow = skirtFlow, wind = wind, flowAt = 0, tailAt = 0, skirtAt = 0, cur = {}, from = {}, to = false, t = 1 }, note
+        skirtFlow = skirtFlow, wind = wind, bangs = bangs, mouth = mouth, flowAt = 0, tailAt = 0, skirtAt = 0, cur = {}, from = {}, to = false, t = 1 }, note
 end
 
 -- 现在该摆哪个姿势（纯 Lua）。nil = 静止姿势
@@ -956,8 +1267,21 @@ function M.posePick(P, st, talking, act, force, opts)
     -- 12-16 站长：停下后她一直用像在飞的姿势（两手张开）停在旁边。停着就用一个待机漂浮姿势：
     -- 身子直、腿自然垂下、手放松垂在身侧（姿势表里的 stand），手、头发、裙摆的轻摆另外叠
     if s == "hover" and poses.stand then s = "stand" end
+    -- 12-18 站长：说话时两只手一直支棱着，像个呆子。停着说话时在几个小手势之间轮流慢慢换（opts.gesture 由 poseStep 按时间给）；
+    -- 飞着说话不比划
+    if opts.gesture and talking and s == "stand" and poses[opts.gesture] then return opts.gesture end
     if poses[s] then return s end
     return nil
+end
+
+-- 两个四元数几乎一样（差不到约 0.5 度）
+function M.qnear(a, b)
+    if not a or not b then return false end
+    -- 姿势表里的数只留 4 位小数、没归一化，要除掉长度再比
+    local la = a.X * a.X + a.Y * a.Y + a.Z * a.Z + a.W * a.W
+    local lb = b.X * b.X + b.Y * b.Y + b.Z * b.Z + b.W * b.W
+    local d = a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.W * b.W
+    return d * d > 0.99998 * la * lb
 end
 
 function M.slerp(a, b, k)
@@ -997,19 +1321,27 @@ function M.flowQuat(f, t, amp, bobHz, H)
     -- 12-18 站长：停下后头发还会“顿两下”。原来迎风飘和平时轻摆是两套相位，扬起量 lift 过 0.02 就整个换一套；
     -- 停下时 lift 是弹簧，会冲过 0 再回来，来回过线两次，角度就跳两下。现在平时轻摆一直在（按 1 - 风 的比例），
     -- 迎风拍打按风的比例叠上去，两边连续过渡，不再有门槛
-    local L = (H and (H.lift or 0) > 0) and math.min(1.3, H.lift) or 0
-    local quiet = math.max(0, 1 - L)
+    local L = H and M.sramp(H.lift or 0, 0.1) or 0
+    local quiet = M.sramp(1 - L, 0.2)
     if f.kind == "tail" then
         -- 平时轻摆：越往发梢摆得越大、越慢半拍，左右两束错开（12-16 第十一轮：频率和幅度降过一次）
-        local pc = t * pi2 * 0.2 - f.k * 0.9 + (f.side > 0 and 0 or 2.2)
-        local ax = math.rad(3 + 1.5 * f.k) * math.sin(pc) * quiet                 -- 前后
-        local ay = math.rad(2.5 + 1 * f.k) * math.sin(pc * 0.73 + 1.3) * quiet  -- 左右
+        -- 12-19 站长：两条双马尾像巨大的触手。原来每节比上一节慢 0.9 弧度（5 节差了 260°），整条扭成 S 形像蛇；
+        -- 真头发重，整条一起荡、只有发梢慢一点。每节的相位差改成 HairWaveLag（默认 0.15，发梢比发根慢约 35°）
+        local lag = H and H.waveLag or 0.15
+        -- 分束（hairlock）：第 2 组比第 1 组慢半拍、摆得快一点点（两组的相位差慢慢变，不会看出规律）
+        local lk = (f.lock or 1) - 1
+        local pc = t * pi2 * 0.2 * (1 + 0.13 * lk) - f.k * lag + (f.side > 0 and 0 or 2.2) - 0.9 * lk
+        -- 12-19 实机排查：悬停时她的右马尾每隔几秒往外上方翘一次。虚幻组件空间里 X 朝前，绕 X 转是往左右甩，绕 Y 转才是前后摆；
+        -- 原来注释写反了，大的那份幅度给了左右（发梢 ±10°，两条同向甩，总有一条往外翘）。现在左右只留小幅度，前后摆为主
+        -- 12-19 晚：两边马尾拉平以后，站长又觉得站着时头发一动不动。左右幅度加回一些（发梢约 ±7°，仍比前后小）
+        local ax = math.rad(2 + 1 * f.k) * math.sin(pc) * quiet                   -- 左右（绕朝前的轴）
+        local ay = math.rad(3 + 1.5 * f.k) * math.sin(pc * 0.73 + 1.3) * quiet  -- 前后（绕左右的轴）
         if L > 0 then
             -- 迎风飘（12-17 站长：往前飞时长发要扬起来、快速摆）。像旗子：频率随风速升高（相位累加，变速不跳）；
-            -- 一道波从发根传到发梢，越往发梢摆得越大；左右两束错开
-            local ph = (H.ph or 0) - f.k * 1.1 + (f.side > 0 and 0 or 1.9)
-            ax = ax + math.rad(H.flapDeg or 6) * (0.4 + 0.35 * f.k) * L * math.sin(ph)
-            ay = ay + math.rad((H.flapDeg or 6) * 0.6) * (0.4 + 0.3 * f.k) * L * math.sin(ph * 0.83 + 1.3)
+            -- 一道波从发根传到发梢，越往发梢摆得越大；左右两束错开。上下拍为主，左右只拍一半
+            local ph = (H.ph or 0) - f.k * lag * 1.2 + (f.side > 0 and 0 or 1.9) - 0.5 * lk
+            ay = ay + math.rad(H.flapDeg or 6) * (0.4 + 0.35 * f.k) * L * math.sin(ph)
+            ax = ax + math.rad((H.flapDeg or 6) * 0.5) * (0.4 + 0.3 * f.k) * L * math.sin(ph * 0.83 + 1.3)
         end
         ax, ay = ax * amp, ay * amp
         local sx, sy = math.sin(ax / 2), math.sin(ay / 2)
@@ -1023,6 +1355,10 @@ function M.flowQuat(f, t, amp, bobHz, H)
     else
         th = -math.rad(3.5) * amp * math.sin(t * pi2 * 0.45 - f.i * pi2 / 8 * 2)
     end
+    -- 12-19 实机复盘：裙子像个固定的钟，基本不动。再叠一层整条裙子的慢摆：左右、前后像钟摆一样轻轻荡
+    -- （左边的片往外时右边的往里），两个方向频率错开，不会看出规律。不多调引擎，只是角度变了
+    local sw = math.rad((H and H.skirtSway) or 3) * amp
+    th = th + sw * (math.sin(f.a) * math.sin(t * pi2 * 0.29 + 0.4) + 0.7 * math.cos(f.a) * math.sin(t * pi2 * 0.21 + 1.9))
     if L > 0 and H and (H.skirt or 0) > 0 then
         -- 迎风裙摆（12-17 站长：飞的时候裙摆也要快速摆）。风从前面来：前片被压向腿，后片被兜起来往外掀，两侧居中；
         -- 再叠一层拍打，波从前片往后片传，后缘摆得最大。掀起角度有上限（SkirtWindMaxDeg），不会翻上去穿模
@@ -1032,35 +1368,122 @@ function M.flowQuat(f, t, amp, bobHz, H)
         local flare = math.rad(H.skirtDeg or 16) * L * (back * 1.0 - (1 - back) * 0.35)
         local ph = (H.ph or 0) * 0.62 - back * 2.2 + side
         local flap = math.rad(H.skirtFlapDeg or 5) * L * (0.35 + 0.65 * back) * math.sin(ph)
-        th = math.max(-mx, math.min(mx, (flare + flap) * amp)) + th * quiet
+        th = M.sclamp((flare + flap) * amp, -mx, mx, 0.25 * mx) + th * quiet
     end
     local sn = math.sin(th / 2)
     return { X = math.sin(f.a) * sn, Y = math.cos(f.a) * sn, Z = 0, W = math.cos(th / 2) }
 end
 
--- 排查双马尾抖动（HumanFlowDebug=1）：每 5 秒连着 30 帧，在设骨头之前读左发梢（twintail3.L）现在的位置、朝向，
--- 和“想要的朝向”一起写进日志。能看出：位置有没有一帧一帧跳、朝向是不是被别处改掉
+-- 排查双马尾（HumanFlowDebug=1）：在设骨头之前读两边第 3 节现在的朝向，和“想要的朝向”一起写进日志。
+-- 能看出：朝向有没有一帧一帧跳、是不是被别处改掉、和姿势/风有没有关系
 function M.flowDebug(pet, P, m, done)
+    -- 12-19：悬停时她的右马尾一阵一阵往外翘，只记左边看不出来。改成每 0.1 秒一行，两边的发梢都记，
+    -- 再带上当前姿势、速度、风（lift）、拍打相位，方便对时间
     local t = m.t or 0
-    if t % 5 > 0.5 then return end
-    local b = "twintail3.L"
-    local fn = P.fname[b] or FName(b)
-    local loc = U.call(pet.comp, "GetBoneLocationByName", fn, 1)
-    local rot = U.call(pet.comp, "GetBoneRotationByName", fn, 1)
-    local want = M.qmul(M.flowQuat(P.flowOf[b], t, m.flowAmp), M.qmul(P.cur[b] or M.ID, P.rest[b]))
-    local w = M.quatToRot(want)
-    local function f(v) return v and string.format("%.2f", tonumber(v) or 0) or "?" end
-    U.log(string.format("飘荡排查 帧%d t=%.2f 位置(%s,%s,%s) 朝向(%s,%s,%s) 想要(%.2f,%.2f,%.2f)%s",
-        m.frame or 0, t, f(loc and loc.X), f(loc and loc.Y), f(loc and loc.Z),
-        f(rot and rot.Pitch), f(rot and rot.Yaw), f(rot and rot.Roll), w.Pitch, w.Yaw, w.Roll, done[b] and " 本帧姿势表设过" or ""))
+    P.dbgAt = P.dbgAt or 0
+    if t - P.dbgAt < 0.1 then return end
+    P.dbgAt = t
+    local H = P.hair or {}
+    local function f(v) return v and string.format("%.1f", tonumber(v) or 0) or "?" end
+    local parts = {}
+    for _, b in ipairs({ "twintail3.L", "twintail3.R" }) do
+        local fo = P.flowOf[b]
+        if fo then
+            local rot = U.call(pet.comp, "GetBoneRotationByName", P.fname[b] or FName(b), 1)
+            local want = M.qmul(M.flowQuat(fo, t, m.flowAmp, nil, H), M.qmul(P.cur[b] or M.ID, P.rest[b]))
+            local w = M.quatToRot(want)
+            parts[#parts + 1] = string.format("%s 朝向(%s,%s,%s) 想要(%.1f,%.1f,%.1f)%s%s", b:sub(-1),
+                f(rot and rot.Pitch), f(rot and rot.Yaw), f(rot and rot.Roll), w.Pitch, w.Yaw, w.Roll,
+                P.cur[b] and "" or " 无姿势", done[b] and " 姿势表设过" or "")
+        end
+    end
+    U.log(string.format("飘荡排查 帧%d t=%.2f 姿势%s 速度%s 风%.2f 相位%.2f | %s", m.frame or 0, t, tostring(P.to or "无"),
+        f(m.st and m.st.speed), H.lift or 0, (H.ph or 0) % (2 * math.pi), table.concat(parts, " | ")))
 end
 
 -- 迎风扬起（纯 Lua，每帧一次）：H.lift 0～1 跟着她自己的速度走，用欠阻尼弹簧（头发有惯性）：
 -- 起飞时头发慢半拍才扬起，停下时落下来还会往下多甩一点再回来（后摇）。H.ph 是摆动相位，频率随风速升高
-function M.hairWind(P, m)
+-- 弹簧：x 追 target，hz 快慢，z 阻尼（小于 1 会冲过头再晃回来）。state 里存 x、v
+function M.spring(st, k, target, dt, hz, z)
+    local x, v = st[k] or 0, st[k .. "v"] or 0
+    local w = 2 * math.pi * hz
+    v = v + ((target - x) * w * w - 2 * z * w * v) * dt
+    x = x + v * dt
+    st[k], st[k .. "v"] = x, v
+    return x
+end
+
+-- 四元数 ↔ 转动向量（弧度，小角度时就是绕 X/Y/Z 各转多少）
+function M.quatToVec(q)
+    local w = math.max(-1, math.min(1, q.W))
+    local s = math.sqrt(math.max(0, 1 - w * w))
+    local a = 2 * math.acos(w)
+    if a > math.pi then a = a - 2 * math.pi end
+    if s < 1e-6 then return 0, 0, 0 end
+    return q.X / s * a, q.Y / s * a, q.Z / s * a
+end
+function M.vecToQuat(x, y, z)
+    local a = math.sqrt(x * x + y * y + z * z)
+    if a < 1e-9 then return M.ID end
+    local s = math.sin(a / 2) / a
+    return { X = x * s, Y = y * s, Z = z * s, W = math.cos(a / 2) }
+end
+
+-- 头发跟着身体动作甩（12-19 站长：站着不动时头发一动不动，有点奇怪；建议跟着人物的动作摆来摆去）。
+-- 三样都只用 Lua 里已有的数，不多调引擎：
+--   1. 头的小动作（东张西望、说话点头、待机轻晃）：马尾原来按组件空间设、不跟头转；现在跟着头转，但慢半拍、
+--      用弹簧追（阻尼小于 1），头停了马尾还会冲过去一点再晃回来
+--   2. 她自己转身：身体转得快时马尾往后拖，转完晃回来
+--   3. 起步、停下：往前加速时马尾往后甩，急停时往前甩（借迎风那根往后扬的轴，正负号都从姿势里来）
+-- HairInertia 是总倍数（0 = 关）
+function M.hairInertia(P, m, pet, H, dt)
+    local k = m.hairInertia or 1
+    if k <= 0 then
+        H.inQ, H.inF = nil, 0
+        return
+    end
+    local hz, z = m.hairInertiaHz or 1.3, m.hairInertiaDamp or 0.3
+    -- 1. 头的小动作
+    local hx, hy, hz_ = 0, 0, 0
+    if pet and pet.headD then hx, hy, hz_ = M.quatToVec(pet.headD) end
+    local lx = M.spring(H, "hx", hx, dt, hz, z)
+    local ly = M.spring(H, "hy", hy, dt, hz, z)
+    local lz = M.spring(H, "hz", hz_, dt, hz, z)
+    -- 2. 转身：身体朝向变化率（度/秒）→ 马尾绕竖轴往反方向拖，最多 20°
+    local st = m.st or {}
+    local yaw = tonumber(st.yaw)
+    local yawRate = 0
+    if yaw and H.lastYaw and not st.teleported then
+        local d = (yaw - H.lastYaw + 540) % 360 - 180
+        yawRate = d / math.max(1e-3, dt)
+    end
+    H.lastYaw = yaw
+    H.yr = (H.yr or 0) + (yawRate - (H.yr or 0)) * math.min(1, dt / 0.08)
+    local yawLag = M.sclamp(M.spring(H, "yl", M.sclamp(-H.yr * 0.12, -20, 20, 5) * k, dt, hz, z), -25, 25, 5)
+    H.inQ = M.qmul(M.rotToQuat({ Pitch = 0, Yaw = yawLag, Roll = 0 }), M.vecToQuat(lx * k, ly * k, lz * k))
+    -- 3. 起步、停下：沿朝向的加速度（厘米/秒²）。先平滑速度再求导，防一帧一帧的抖
+    local pos = st.pos
+    local af = 0
+    if pos and pos.X and yaw and H.lastPos and not st.teleported then
+        local vx, vy = (pos.X - H.lastPos.X) / dt, (pos.Y - H.lastPos.Y) / dt
+        local a = math.min(1, dt / 0.1)
+        H.vx, H.vy = (H.vx or vx) + (vx - (H.vx or vx)) * a, (H.vy or vy) + (vy - (H.vy or vy)) * a
+        local fx, fy = math.cos(math.rad(yaw)), math.sin(math.rad(yaw))
+        local vf = H.vx * fx + H.vy * fy
+        af = H.vfLast and (vf - H.vfLast) / dt or 0
+        H.vfLast = vf
+    end
+    H.lastPos = pos and { X = pos.X, Y = pos.Y } or nil
+    H.af = (H.af or 0) + (af - (H.af or 0)) * math.min(1, dt / 0.1)
+    -- 每 100 厘米/秒² 往后扬迎风轴的 0.12（快飞时的迎风最多才 0.35）；最多 ±0.5
+    H.inF = M.sclamp(M.spring(H, "fw", M.sclamp(H.af * 0.0012 * k, -0.5, 0.5, 0.15), dt, hz, z), -0.6, 0.6, 0.15)
+end
+
+function M.hairWind(P, m, pet)
     local H = P.hair or { lift = 0, v = 0, ph = 0 }
     P.hair = H
     local dt = math.min(0.1, m.dt or 1 / 60)
+    M.hairInertia(P, m, pet, H, dt)
     local sp = (m.st and m.st.speed) or 0
     local want = 0
     if (m.hairWind or 1) > 0 then
@@ -1072,54 +1495,154 @@ function M.hairWind(P, m)
     want = H.wind
     local w = 2 * math.pi * (m.hairHz or 1.1)
     local z = m.hairDamp or 0.3
-    H.v = H.v + ((want - H.lift) * w * w - 2 * z * w * H.v) * dt
-    H.lift = math.max(-0.35, math.min(1.3, H.lift + H.v * dt))
+    -- 弹簧本身不夹（夹住会一下停住），用的时候再软夹到 -0.35～1.3
+    H.lr = H.lr or H.lift or 0
+    H.v = H.v + ((want - H.lr) * w * w - 2 * z * w * H.v) * dt
+    H.lr = H.lr + H.v * dt
+    H.lift = M.sclamp(H.lr, -0.35, 1.3, 0.15)
     -- 摆动频率：静风时 0.2 赫兹（原来的轻飘），满风速约 2.6 赫兹
-    local hz = 0.2 + (m.hairFlapHz or 2.4) * math.max(0, H.lift)
+    local hz = 0.2 + (m.hairFlapHz or 2.4) * M.sramp(H.lift, 0.1)
     H.ph = (H.ph + dt * 2 * math.pi * hz) % (2 * math.pi * 1000)
     H.flapDeg = m.hairFlapDeg or 6
     H.skirt = m.skirtWind or 1
     H.skirtDeg, H.skirtFlapDeg, H.skirtMax = m.skirtWindDeg or 16, m.skirtFlapDeg or 5, m.skirtWindMax or 22
+    H.skirtSway = m.skirtSway or 3
+    H.waveLag = m.hairWaveLag or 0.15
     return H
 end
 
--- 每帧轮流设 n 根飘荡骨头（切换姿势中设过的跳过）。返回设了几根
+-- 飘荡骨头怎么设（12-19 站长：马尾尾部动起来很卡；刘海、嘴之前也一样卡，都是同一个原因）。
+-- 原来所有飘荡骨头（马尾、裙摆、刘海）轮流分每帧几个名额，一根要隔好几帧才设一次，动得越快、隔得越久，每次跳得越大，
+-- 看着就是“一卡一卡”。而且没轮到的帧，它跟着父骨头走、偏离想要的朝向，轮到时又跳回去。现在：
+--   快的（马尾）每帧都设，但只设奇数节（第 1、3、5 节，两边 6 根），偶数节不设，就跟着上一节走（形状仍有弯度）；
+--     按发根到发梢的顺序设，不会出现“跟着父骨头走了一下又跳回来”
+--   慢的（裙摆、刘海）按“偏了多少”设：每帧把它们想要的朝向都算一遍（纯 Lua，不调引擎），
+--     和上次设的比，偏过 HumanFlowStepDeg（默认 0.3°）的才设，偏得多的先设，每帧最多 HumanFlowPerFrame 根。
+--     不动的时候几乎不设，动起来每次也只挪零点几度
+-- 检查：tests/test_motion_smooth.py 模拟悬停说话、转头、快飞、急停，量每根会动的骨头每帧的转动是不是平顺（不许突然一跳）
+function M.flowLists(P)
+    if P.everyFlow then return P.everyFlow, P.slowFlow, P.relFlow end
+    local every, slow, rel = {}, {}, {}
+    for _, f in ipairs(P.flow) do
+        if f.kind == "tail" and f.lock then
+            rel[#rel + 1] = f
+        elseif f.kind == "tail" then
+            if (f.k or 1) % 2 == 1 then every[#every + 1] = f end
+        else
+            slow[#slow + 1] = f
+        end
+    end
+    table.sort(every, function(a, b) if a.side ~= b.side then return a.side > b.side end if a.k ~= b.k then return a.k < b.k end return (a.lock or 0) < (b.lock or 0) end)
+    P.everyFlow, P.slowFlow, P.relFlow = every, slow, rel
+    return every, slow, rel
+end
+
+-- 一根飘荡骨头（马尾、裙摆）现在想要的朝向（组件空间）
+function M.flowTarget(P, m, H, f)
+    local base = P.rest[f.b]
+    local cq = P.cur[f.b] or (f.poseOf and P.cur[f.poseOf])
+    if cq then base = M.qmul(cq, base) end
+    -- 跟着头慢半拍、转身时往后拖（hairInertia 算好的）
+    if f.kind == "tail" and H.inQ then base = M.qmul(H.inQ, base) end
+    local wq = P.wind and (P.wind[f.b] or (f.poseOf and P.wind[f.poseOf]))
+    local inF = f.kind == "tail" and (H.inF or 0) or 0
+    if wq and (H.lift ~= 0 or inF ~= 0) then
+        -- 往后扬：这个差是“快飞比站着多扬了多少”（下段约 45°），快飞时本来就摆着快飞姿势，已经扬过了。
+        -- 原来再乘到两倍多叠上去，马尾翻到水平。现在最多再叠 HairWindMax（默认 0.35，约 15°）；弹簧回弹到负值时最多往前一点点。
+        -- 起步往后甩、急停往前甩（inF）叠在迎风上
+        local mx = m.hairWindMax or 0.35
+        base = M.qmul(M.slerp(M.ID, wq, M.sclamp(H.lift * (m.hairWindMul or 1.8), -0.2 * mx, mx, 0.3 * mx) + inF), base)
+    end
+    return M.qmul(M.flowQuat(f, m.t or 0, m.flowAmp, m.bobHz, H), base)
+end
+
+function M.flowPut(pet, P, m, name, fn, q)
+    U.ok(pet.comp, "SetBoneRotationByName", fn, M.quatToRot(q), 1)
+    P.flowLast[name] = q
+    if m.onFlowSet then m.onFlowSet(name, q) end
+end
+
+function M.flowSet(pet, P, m, H, f)
+    P.flowLast = P.flowLast or {}
+    M.flowPut(pet, P, m, f.b, P.fname[f.b] or FName(f.b), M.flowTarget(P, m, H, f))
+end
+
 function M.flowStep(pet, P, m, done)
     if not P or not P.flow or #P.flow == 0 then return 0 end
-    local H = M.hairWind(P, m)
-    local n = math.min(#P.flow, m.flowPerFrame or 2)
+    if (m.flowPerFrame or 14) <= 0 then   -- 关了飘荡：只留说话张嘴（一帧一根）
+        local mk = m.mouth ~= false and M.mouthNeed(P, m) or 0
+        return mk > 0 and M.mouthStep(pet, P, m, 1) or 0
+    end
+    local H = M.hairWind(P, m, pet)
+    M.flowLists(P)
+    local every, slow, rel = P.everyFlow, P.slowFlow, P.relFlow
+    P.flowLast = P.flowLast or {}
+    local last = P.flowLast
     local cnt = 0
-    -- 迎风时摆得快：只轮流设双马尾（6 根，每 3 帧轮一遍，约 20 次/秒，跟得上 2～3 赫兹的摆动），裙摆在飞行姿势里本来就往后飘
-    -- 真快飞时（扬起过半，约 330 以上）裙摆也迎风（SkirtWind=1），每帧再多设一片裙摆；平常跟飞不多调：2 根头发 + 1 片裙摆，裙片每 8 帧轮一遍（约 7 次/秒，跟得上 1.5 赫兹的拍打）
-    local list, fast = P.flow, (H.lift > 0.2) and P.tailFlow and #P.tailFlow > 0
-    if fast then list = P.tailFlow end
-    local sk = fast and H.lift > 0.5 and (m.skirtWind or 1) > 0 and P.skirtFlow and #P.skirtFlow > 0
-    if sk then n = n + 1 end
-    for j = 1, n do
-        local f
-        if sk and j == n then
-            P.skirtAt = (P.skirtAt or 0) % #P.skirtFlow + 1
-            f = P.skirtFlow[P.skirtAt]
-        elseif fast then
-            P.tailAt = P.tailAt % #list + 1
-            f = list[P.tailAt]
-        else
-            P.flowAt = P.flowAt % #list + 1
-            f = list[P.flowAt]
-        end
-        if not done[f.b] then
-            local base = P.rest[f.b]
-            if P.cur[f.b] then base = M.qmul(P.cur[f.b], base) end
-            local wq = P.wind and P.wind[f.b]
-            if wq and H.lift ~= 0 then
-                -- 往后扬：快飞姿势里的扬起角度（约 20°）乘 hairWindMul（默认 1.8，满风速再扬约 35°）
-                base = M.qmul(M.slerp(M.ID, wq, H.lift * (m.hairWindMul or 1.8)), base)
-            end
-            base = M.qmul(M.flowQuat(f, m.t or 0, m.flowAmp, m.bobHz, H), base)
-            U.ok(pet.comp, "SetBoneRotationByName", P.fname[f.b] or FName(f.b), M.quatToRot(base), 1)
+    local cosT = math.cos(math.rad(m.flowStepDeg or 0.3) / 2)
+    -- 1. 马尾每帧都设（第 1、3、5 节，发根到发梢）
+    for _, f in ipairs(every) do
+        if done[f.b] then last[f.b] = nil else
+            M.flowSet(pet, P, m, H, f)
             cnt = cnt + 1
         end
     end
+    -- 1b. 分束短骨头（hairlock）：挂在第 3 节上，没设的帧跟着第 3 节走（相对第 3 节的朝向不变），所以按“相对第 3 节偏了多少”设：
+    --     现在实际朝向 = 第 3 节这帧的朝向 × 上次设它时第 3 节朝向的逆 × 上次设的朝向，和想要的差过门槛才设（不占裙摆刘海的名额）。
+    --     悬停时两三帧设一次，迎风快拍时几乎每帧都设
+    P.flowPar = P.flowPar or {}
+    for _, f in ipairs(rel) do
+        if done[f.b] then last[f.b] = nil else
+            local q = M.flowTarget(P, m, H, f)
+            local pq, p, pthen = last[f.poseOf], last[f.b], P.flowPar[f.b]
+            local need = true
+            if pq and p and pthen then
+                local cur = M.qmul(M.qmul(pq, { X = -pthen.X, Y = -pthen.Y, Z = -pthen.Z, W = pthen.W }), p)
+                need = math.abs(q.X * cur.X + q.Y * cur.Y + q.Z * cur.Z + q.W * cur.W) < cosT
+            end
+            if need then
+                M.flowPut(pet, P, m, f.b, P.fname[f.b] or FName(f.b), q)
+                P.flowPar[f.b] = pq
+                cnt = cnt + 1
+            end
+        end
+    end
+    -- 2. 裙摆、刘海：偏了多少就补多少，偏得多的先补
+    local want = P.flowWant or {}
+    P.flowWant = want
+    local nw = 0
+    local function consider(name, fn, q)
+        local p = last[name]
+        local d = p and math.abs(q.X * p.X + q.Y * p.Y + q.Z * p.Z + q.W * p.W) or -1
+        if d < cosT then
+            nw = nw + 1
+            local w = want[nw] or {}
+            want[nw] = w
+            w.d, w.name, w.fn, w.q = d, name, fn, q
+        end
+    end
+    for _, f in ipairs(slow) do
+        if done[f.b] then last[f.b] = nil else consider(f.b, P.fname[f.b] or FName(f.b), M.flowTarget(P, m, H, f)) end
+    end
+    if P.bangs and #P.bangs > 0 and m.bangs ~= false then
+        local delta = M.bangDelta(pet, P)
+        if delta then
+            for _, b in ipairs(P.bangs) do consider(b.b, b.fn, M.bangTarget(P, m, b, delta)) end
+        end
+    end
+    -- 说话张嘴也算在每帧上限里（两根），剩下的给裙摆、刘海
+    local mk = m.mouth ~= false and M.mouthNeed(P, m) or 0
+    local cap = math.max(1, (m.flowPerFrame or 14) - mk)
+    if nw > cap then
+        for i = nw + 1, #want do want[i] = nil end
+        table.sort(want, function(a, b) return a.d < b.d end)
+    end
+    for i = 1, math.min(nw, cap) do
+        local w = want[i]
+        M.flowPut(pet, P, m, w.name, w.fn, w.q)
+        cnt = cnt + 1
+    end
+    if mk > 0 then cnt = cnt + M.mouthStep(pet, P, m, mk) end
     return cnt
 end
 
@@ -1129,12 +1652,85 @@ function M.isLegBone(b)
 end
 
 -- 每帧调用：选姿势、切换中就把表里的骨头设一遍。返回这一帧已经设过的骨头 { 名字 = true }
+-- 12-18 站长：说话时抬起来做几个动作就行，不要一直举着；又说每次都一样、手心一直朝上很机械。
+-- 所以每句话随机挑几个不同的手势（不同的手、掌心朝上 / 相对 / 朝下 / 摊开），每个摆的时间、歇的时间也随机，
+-- 做一个、放下歇一会儿、再做下一个，一句话最多 gestureMax 个
+M.GESTURES = { "talka", "talkb", "talkc", "talkd", "talke" }
+
+-- 开口时排好这句话的手势：先伸一只手（a 或 c），再从剩下的里随机挑，不连着重复
+function M.gesturePlan(P, m)
+    local rnd = m.rand or math.random
+    local have = {}
+    for _, g in ipairs(M.GESTURES) do if P.lib.poses[g] then have[#have + 1] = g end end
+    local plan, t = {}, 0
+    local on, off = m.gestureEvery or 1.4, m.gestureRest or 1.4
+    local first = {}
+    for _, g in ipairs(have) do if g == "talka" or g == "talkc" then first[#first + 1] = g end end
+    local prev
+    for i = 1, math.min(m.gestureMax or 3, 9) do
+        local pool = (i == 1 and #first > 0) and first or have
+        local g
+        for _ = 1, 6 do
+            g = pool[math.floor(rnd() * #pool) + 1]
+            if g ~= prev then break end
+        end
+        if not g then break end
+        local dOn = on * (0.75 + 0.5 * rnd())
+        local dOff = off * (0.6 + 0.8 * rnd())
+        plan[#plan + 1] = { g = g, t0 = t, t1 = t + dOn }
+        t, prev = t + dOn + dOff, g
+    end
+    return plan
+end
+
+-- 说话手势：现在该摆哪个（nil = 放下歇着）；不说话就清掉，下次开口重新排
+function M.gestureStep(P, m)
+    if not m.talkGesture or not m.talking then
+        P.gPlan, P.gT = nil, 0
+        return nil
+    end
+    if not P.gPlan then P.gPlan, P.gT = M.gesturePlan(P, m), 0 end
+    P.gT = (P.gT or 0) + (m.dt or 1 / 60)
+    for _, e in ipairs(P.gPlan) do
+        if P.gT >= e.t0 and P.gT < e.t1 then return e.g end
+    end
+    return nil
+end
+
+-- 排查（PoseDebug=1，默认关）：12-18 实机站姿两只手掌心朝向不一样，Blender 里是对称的。
+-- 每次姿势切换完、以及之后 1 秒，读回手臂各骨头在游戏里的实际朝向（组件空间），和该设的比，差多少度写进日志
+M.DEBUG_BONES = { "arm_l", "arm_r", "forearm.L", "forearm.R", "hand.L", "hand.R" }
+function M.poseDebug(pet, P, m)
+    if P.t < 1 then P.dbgN = nil return end
+    P.dbgN = (P.dbgN or 0) + 1
+    if P.dbgN ~= 1 and P.dbgN ~= 60 then return end
+    local target = (P.to and P.lib.poses[P.to]) or {}
+    local parts = {}
+    for _, b in ipairs(M.DEBUG_BONES) do
+        if P.rest[b] then
+            local tq = target[b]
+            tq = tq and { X = tq[1], Y = tq[2], Z = tq[3], W = tq[4] } or M.ID
+            local want = M.qmul(tq, P.rest[b])
+            local rot = U.call(pet.comp, "GetBoneRotationByName", P.fname[b] or FName(b), 1)
+            if rot then
+                local got = M.rotToQuat(rot)
+                local d = math.abs(want.X * got.X + want.Y * got.Y + want.Z * got.Z + want.W * got.W)
+                parts[#parts + 1] = string.format("%s 差 %.1f° 实际(%.3f,%.3f,%.3f,%.3f) 应为(%.3f,%.3f,%.3f,%.3f)", b,
+                    2 * math.deg(math.acos(math.min(1, d))), got.X, got.Y, got.Z, got.W, want.X, want.Y, want.Z, want.W)
+            end
+        end
+    end
+    U.log(string.format("姿势排查 %s 第%d帧：%s", tostring(P.to or "飞行"), P.dbgN, table.concat(parts, "；")))
+end
+
+local function isTalk(x) return type(x) == "string" and x:sub(1, 4) == "talk" end
+
 function M.poseStep(pet, P, m)
     local done = {}
     if not P then return done end
     local want = M.posePick(P, m.st, m.talking, m.act, m.force,
         { talkPose = m.talkPose, actPoses = m.actPoses, flyEnter = m.flyEnter, flyExit = m.flyExit,
-          landStill = m.landStill, landLag = m.landLag }) or false
+          landStill = m.landStill, landLag = m.landLag, gesture = M.gestureStep(P, m) }) or false
     if want ~= P.to then
         -- 12-16 实机：飘着时自己的速度一会儿过 60 一会儿不过，悬停和飞行姿势来回切，双马尾一甩一甩、腿一会儿弯一会儿直。
         -- 按状态选出来的姿势要稳定 PoseHold 秒才换；小动作、说话、排查开关马上换
@@ -1145,7 +1741,8 @@ function M.poseStep(pet, P, m)
         local now = (m.force and m.force ~= "") or (m.act and want == m.act)
         local hold = m.hold or 0.6
         -- 落地（从飞行回漂浮）多稳一会儿：刚停又走，不用腿收了又踢
-        if want == "talk" then hold = math.min(hold, 0.25) elseif P.to == "talk" then hold = math.max(hold, m.talkHold or 1.5) end
+        -- 说话手势之间换也只稳一小会儿；说完了要稳 1.5 秒才放下手
+        if isTalk(want) then hold = math.min(hold, 0.25) elseif isTalk(P.to) then hold = math.max(hold, m.talkHold or 1.5) end
         -- 第四十八轮实机：停下后要等速度降到门槛以下、再稳 0.6 秒才开始收腿，身子早就转正了，看着腿慢半拍。落停只稳一小会儿
         if (P.to == false or P.to == "flyfast") and want and want ~= "flyfast" then hold = math.min(hold, m.landHold or 0.2) end
         if now or P.pendT >= hold then
@@ -1163,8 +1760,10 @@ function M.poseStep(pet, P, m)
     end
     if P.t >= 1 then return done end
     P.t = math.min(1, P.t + (m.dt or 1 / 60) / math.max(0.05, P.blendNow or m.blend or 0.45))
-    -- 姿势表约 17 根骨头（含双马尾三节）：切换中每帧轮流设三分之一，最后一下全设
-    local grp = P.t < 1 and ((m.frame or 0) % 3) or nil
+    -- 姿势表约 17 根骨头（含双马尾三节）。原来切换中每帧轮流设三分之一（每根隔两帧动一下）。
+    -- 12-19 站长：刚开始说话时“噔”一下——说话的手势一抬手就是切换，手臂、手指隔帧一跳。按卡顿规则改成切换中每帧全设
+    -- （只在切换的零点几秒里，每帧多十来次引擎调用）
+    local grp = nil
     local k = P.t * P.t * (3 - 2 * P.t)
     -- 前摇后摇（12-17 站长：脚嗖一下抬上去就飞走了）：起飞时身子先倾、腿晚一点跟上；落停时腿先垂下、身子后回正。
     -- legLag 是晚的那部分晚多少（比例），不像一下子整个人折过去
@@ -1187,16 +1786,27 @@ function M.poseStep(pet, P, m)
         -- 12-17 站长：落停时膝盖像反折。大腿在游戏里叫 leg_l / leg_r，原来只认 thigh，大腿被当成身子晚动，
         -- 小腿先伸直、大腿还往后抬着，膝盖就反着弯了。大腿、小腿、脚必须同一个进度
         local q = M.slerp(P.from[b], tq, M.isLegBone(b) and kLeg or kBody)
+        local same = M.qnear(P.from[b], tq)
         P.cur[b] = q
         local fl0 = P.flowOf and P.flowOf[b]
-        if fl0 and (m.flowPerFrame or 2) > 0 then
+        if fl0 and (m.flowPerFrame or 14) > 0 then
             -- 飘荡骨头（双马尾、裙摆）这里只更新目标角度，由飘荡轮流去设（省引擎调用；
             -- 12-16 站长说双马尾疯狂抖：原来这里设不带飘荡的角度、下一帧飘荡又设带飘荡的，来回跳）
             goto continue
         end
+        -- 12-19 站长：说话时疯狂摇头、有残影。说话时手势一个接一个，姿势一直在切换，这里隔两帧设一次头（不带“注意力”的偏转），
+        -- 其余帧头由下面每帧设（带注意力），两个角度差到十几度，一帧一跳就成了残影。头（人形）和胸（呼吸）
+        -- 这里只更新目标角度，统一由每帧那一处去设
+        if (b == "head" and P.lib and pet.bones and pet.bones.head and m.part) or (b == "chest" and (m.breathDeg or 1) > 0) then
+            goto continue
+        end
+        -- 这次切换里不动的骨头不设（省引擎调用）只在 skipSame 打开时做。12-18 实机：说完话切回站姿，一只胳膊停在比划的角度、
+        -- 掌心朝前（父骨头动了，没重设的子骨头会跟着歪），所以默认全设，切换只有零点几秒，多几次调用可以接受
+        if same and m.skipSame == true and not (pet.bones and pet.bones[b]) then goto continue end
         local base = M.qmul(q, P.rest[b])
         if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(M.poseSway(P, b, m.part(b))), base) end
         U.ok(pet.comp, "SetBoneRotationByName", P.fname[b] or FName(b), M.quatToRot(base), 1)
+        if b == "head" then pet.headQ = base end
         done[b] = true
         ::continue::
       end

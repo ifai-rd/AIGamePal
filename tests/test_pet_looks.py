@@ -26,3 +26,15 @@ def test_look_applies_only_to_its_pet():
 if __name__ == "__main__":
     test_look_applies_only_to_its_pet()
     print("ok")
+
+
+def test_velissea_lit_colors_default_and_user_override():
+    """12-19：薇莉瑟受光版各槽颜色默认用实机选的 B 组；settings.txt 里自己写了就用自己的；别的宠物不受影响"""
+    L = new_lua()
+    L.execute('P = require("uepet"); C = require("config")')
+    v = L.eval('P.lookCfg({ PetAsset = "/Game/Pets/SK_Velissea", PetMatVectors = "", PetLooks = C.PetLooks }).PetMatVectors')
+    assert v and "Albedo_Controls@Skin=1.45,0.68,1.05,0" in v and "@SkinBody=" in v
+    u = L.eval('P.lookCfg({ PetAsset = "/Game/Pets/SK_Velissea", PetMatVectors = "Albedo_Controls@Hair=1,1,1,0", PetLooks = C.PetLooks }).PetMatVectors')
+    assert u == "Albedo_Controls@Hair=1,1,1,0"
+    o = L.eval('P.lookCfg({ PetAsset = "/Game/Pets/SK_Aurelia", PetMatVectors = "", PetLooks = C.PetLooks }).PetMatVectors')
+    assert o == ""
