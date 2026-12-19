@@ -737,10 +737,13 @@ function M.probeMaterial(comp)
         end
         return tostring(v)
     end
-    local m = U.call(comp, "GetMaterial", 0)
+    -- 12-19：原来只查 0 号槽（皮肤）。要知道头发槽能不能镂空（透明切出发丝），每个槽都查一遍
+    local ns = tonumber((U.call(comp, "GetNumMaterials"))) or 1
+    for slot = 0, math.max(0, ns - 1) do
+    local m = U.call(comp, "GetMaterial", slot)
     local depth = 0
     while U.valid(m) and depth < 8 do
-        local lines = { "材质排查 第" .. depth .. "层 " .. nm(m) }
+        local lines = { "材质排查 槽" .. slot .. " 第" .. depth .. "层 " .. nm(m) }
         for _, k in ipairs({ "BlendMode", "ShadingModel", "TwoSided", "bUsedWithSkeletalMesh", "DitheredLODTransition",
                              "bScreenSpaceReflections", "OpacityMaskClipValue" }) do
             lines[#lines + 1] = k .. "=" .. prop(m, k)
@@ -767,6 +770,7 @@ function M.probeMaterial(comp)
         if not ok or not U.valid(par) then break end
         m, depth = par, depth + 1
     end
+    end
 end
 
 -- ---------------- 关键姿势（12-16 金发女王）
@@ -778,8 +782,6 @@ end
 -- 平时还是原来的“几根骨头轮流轻摆”。
 M.ID = { X = 0, Y = 0, Z = 0, W = 1 }
 
--- 眨眼（12-17 站长：不会眨眼，有点愣）：模型里每只眼睛有一根骨头 eye.L / eye.R（rig_humanoid.py 加的，管眼珠、上睫毛、
--- 眼角线），骨头朝上。眨眼 = 沿骨头那根轴把眼睛压扁，睫毛合到眼睛下沿成一条线（Blender 里看过）。
 -- 注意力（12-19 站长：她在写实的游戏里像洋娃娃，有点恐怖谷）。真人的头从不按正弦慢慢摇：
 -- 是“看着一个地方停一会儿 → 很快地转向下一个地方 → 再停”。这里每隔 1.5～4 秒（说话时更勤）换一个注视点：
 -- 头偏几度（左右 ±HumanAttnYaw、上下、歪头一点），0.2～0.4 秒转过去（五次平滑曲线，起止速度和加速度都是 0，不会顿），然后停住。
@@ -848,6 +850,8 @@ function M.breathStep(pet, P, m, done)
     return 1
 end
 
+-- 眨眼（12-17 站长：不会眨眼，有点愣）：模型里每只眼睛有一根骨头 eye.L / eye.R（rig_humanoid.py 加的，管眼珠、上睫毛、
+-- 眼角线），骨头朝上。眨眼 = 沿骨头那根轴把眼睛压扁，睫毛合到眼睛下沿成一条线（Blender 里看过）。
 -- 一次眨眼：半闭 → 闭 → 半闭 → 睁，只在变化的那一帧设（每步两只眼 2 次引擎调用，几秒一次）
 -- 不受光版用哪张贴图（包名）。设置页“饱和度”（PetSaturation）：材质没有饱和度参数，打包时按几档饱和度各烘一张贴图
 -- （PetUnlitSatSet = 包名前缀，PetUnlitSatLevels = "70,80,90,100"，包名 = 前缀 .. 档位），滑块取最近的一档；没配就用 PetUnlitTexture
