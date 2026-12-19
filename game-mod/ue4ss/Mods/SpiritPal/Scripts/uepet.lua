@@ -1169,13 +1169,16 @@ function M.flowQuat(f, t, amp, bobHz, H)
     local quiet = math.max(0, 1 - L)
     if f.kind == "tail" then
         -- 平时轻摆：越往发梢摆得越大、越慢半拍，左右两束错开（12-16 第十一轮：频率和幅度降过一次）
-        local pc = t * pi2 * 0.2 - f.k * 0.9 + (f.side > 0 and 0 or 2.2)
+        -- 12-19 站长：两条双马尾像巨大的触手。原来每节比上一节慢 0.9 弧度（5 节差了 260°），整条扭成 S 形像蛇；
+        -- 真头发重，整条一起荡、只有发梢慢一点。每节的相位差改成 HairWaveLag（默认 0.15，发梢比发根慢约 35°）
+        local lag = H and H.waveLag or 0.15
+        local pc = t * pi2 * 0.2 - f.k * lag + (f.side > 0 and 0 or 2.2)
         local ax = math.rad(3 + 1.5 * f.k) * math.sin(pc) * quiet                 -- 前后
         local ay = math.rad(2.5 + 1 * f.k) * math.sin(pc * 0.73 + 1.3) * quiet  -- 左右
         if L > 0 then
             -- 迎风飘（12-17 站长：往前飞时长发要扬起来、快速摆）。像旗子：频率随风速升高（相位累加，变速不跳）；
             -- 一道波从发根传到发梢，越往发梢摆得越大；左右两束错开
-            local ph = (H.ph or 0) - f.k * 1.1 + (f.side > 0 and 0 or 1.9)
+            local ph = (H.ph or 0) - f.k * lag * 1.2 + (f.side > 0 and 0 or 1.9)
             ax = ax + math.rad(H.flapDeg or 6) * (0.4 + 0.35 * f.k) * L * math.sin(ph)
             ay = ay + math.rad((H.flapDeg or 6) * 0.6) * (0.4 + 0.3 * f.k) * L * math.sin(ph * 0.83 + 1.3)
         end
@@ -1253,6 +1256,7 @@ function M.hairWind(P, m)
     H.skirt = m.skirtWind or 1
     H.skirtDeg, H.skirtFlapDeg, H.skirtMax = m.skirtWindDeg or 16, m.skirtFlapDeg or 5, m.skirtWindMax or 22
     H.skirtSway = m.skirtSway or 3
+    H.waveLag = m.hairWaveLag or 0.15
     return H
 end
 
