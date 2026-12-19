@@ -73,3 +73,24 @@ return table.concat(CALLS, ",")
 def test_skinbody_defaults():
     src = (ROOT / "tools" / "ue_pet" / "import_pet_ue.py").read_text(encoding="utf-8")
     assert '"skinbody": "1.15,0.9,0.95,0"' in src
+
+
+def test_slot_found_by_slot_name_after_dynamic_instance():
+    """12-19 实机：材质换成动态实例后名字没有 _Skin 后缀，要按模型槽名找"""
+    from lupa import lua54
+    import pathlib
+    S = pathlib.Path(__file__).resolve().parents[1] / "game-mod/ue4ss/Mods/SpiritPal/Scripts"
+    L = lua54.LuaRuntime(unpack_returned_tuples=True)
+    L.execute(f'package.path = [[{S.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end')
+    res = L.execute(r'''
+    local function obj(t) t.IsValid = function() return true end; return t end
+    local mats = {}
+    for i = 0, 4 do mats[i] = obj({ GetName = function() return "MaterialInstanceDynamic_" .. i end }) end
+    local slots = { "Skin", "Hair", "Cloth", "Metal", "SkinBody" }
+    local arr = { ForEach = function(self, f) for i, s in ipairs(slots) do f(i, { get = function() return s end }) end end }
+    local comp = obj({ GetNumMaterials = function() return 5 end, GetMaterial = function(_, i) return mats[i] end,
+      GetMaterialSlotNames = function() return arr end })
+    local M = require("uepet")
+    return M.slotIndex(comp, "Skin"), M.slotIndex(comp, "SkinBody"), M.slotIndex(comp, "Metal"), M.slotIndex(comp, "Nope")
+    ''')
+    assert tuple(res) == (0, 4, 3, None)

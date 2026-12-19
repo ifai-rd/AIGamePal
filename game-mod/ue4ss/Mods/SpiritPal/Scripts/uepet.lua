@@ -163,11 +163,41 @@ end
 function M.slotIndex(comp, slot)
     local n = tonumber((U.call(comp, "GetNumMaterials"))) or 1
     local want = "_" .. slot:lower()
+    local function hit(nm)
+        nm = "_" .. (nm or ""):lower()
+        return nm == want or nm:sub(-#want) == want or nm:find(want .. "_", 1, true) ~= nil
+    end
+    -- 12-19 实机：材质换成动态材质实例以后名字里没有 _Skin 这样的后缀了，@槽名 全部找不到。
+    -- 先按模型的材质槽名找（打包时槽名就是 Skin / SkinBody / Hair……），再看材质名、父材质名
+    local okS, names = pcall(function() return comp:GetMaterialSlotNames() end)
+    if okS and names then
+        local found
+        local function str(s)
+            if type(s) == "string" then return s end
+            local ok, r = pcall(function() return s:ToString() end)
+            return ok and r or tostring(s)
+        end
+        local okE = pcall(function()   -- 虚幻的 TArray：ForEach(下标从 1, 元素:get())
+            names:ForEach(function(i, e)
+                if not found and hit(str(e:get())) then found = i - 1 end
+            end)
+        end)
+        if not okE then
+            pcall(function()
+                for i = 1, #names do
+                    if not found and hit(str(names[i])) then found = i - 1 end
+                end
+            end)
+        end
+        if found then return found end
+    end
     for i = 0, n - 1 do
         local m = U.call(comp, "GetMaterial", i)
-        local nm = U.valid(m) and (U.str(U.call(m, "GetName")) or "") or ""
-        nm = nm:lower()
-        if nm:sub(-#want) == want or nm:find(want .. "_", 1, true) then return i end
+        if U.valid(m) then
+            if hit(U.str(U.call(m, "GetName"))) then return i end
+            local par = U.field(m, "Parent")
+            if U.valid(par) and hit(U.str(U.call(par, "GetName"))) then return i end
+        end
     end
     return nil
 end
