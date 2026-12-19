@@ -46,7 +46,7 @@ def test_fast_flight_wind_only_blows_backward():
         assert 0.35 * 2 * math.degrees(math.acos(min(1, abs(w.W)))) < 20, "默认最多再扬约 15°"
     assert n >= 2
     src = (SCRIPTS / "uepet.lua").read_text(encoding="utf-8")
-    assert "math.min(mx, H.lift * (m.hairWindMul or 1.8))" in src and "m.hairWindMax or 0.35" in src
+    assert "M.sclamp(H.lift * (m.hairWindMul or 1.8), -0.2 * mx, mx" in src and "m.hairWindMax or 0.35" in src
 
 
 def test_flow_debug_logs_both_tails():

@@ -98,8 +98,10 @@ def test_engine_calls_only_while_switching():
     nroles = int(L.eval("#PET.roles"))
     assert 6 <= nb <= 20, nb
     # 跟飞（静止姿势）：一开始就是它，不用切换，每帧只有原来的骨头轮流摆
+    # 12-19：马尾（第 1、3、5 节）每帧都设，不再轮流（轮流会卡）；裙摆、刘海按“偏了多少”设，平时每帧约 4～6 根
+    nevery = int(L.eval("#P.flowLists(PET.poses)")) + 6
     steady = L.eval("RUN(PET, 60, { speed = 200 }, false, nil, 0)")
-    assert steady <= 60 * (nroles // 2 + 1), steady
+    assert steady <= 60 * (nroles // 2 + 1 + nevery), steady
     # 停下来悬停：0.45 秒内切过去，隔一帧设一遍姿势表的骨头
     switch = L.eval("RUN(PET, 30, { speed = 0 }, false, nil, 60)")
     # 12-17：落停用 PoseFlyBlend（默认 1.4 秒）慢慢过去，再跑完
@@ -109,9 +111,9 @@ def test_engine_calls_only_while_switching():
     assert L.eval("PET.poses.legFirst") is True and L.eval("PET.poses.blendNow") >= 1.4, "落停：腿先垂、慢慢过去"
     # 切完以后又回到平时的调用量
     after = L.eval("RUN(PET, 60, { speed = 0 }, false, nil, 180)")
-    assert after <= 60 * (nroles // 2 + 1), after
+    assert after <= 60 * (nroles // 2 + 1 + nevery), after
     per_frame_switch = switch / 120
-    assert per_frame_switch <= nroles // 2 + 1 + nb / 3 + 1, per_frame_switch
+    assert per_frame_switch <= nroles // 2 + 1 + nevery + nb / 3 + 1, per_frame_switch
     print(f"平时每帧 {after / 60:.1f} 次，切换时每帧 {per_frame_switch:.1f} 次（{nb} 根骨头隔帧设）")
 
 
@@ -173,7 +175,8 @@ def test_talk_pose_does_not_pop_in_and_out():
 
 
 def test_flow_hair_and_skirt():
-    """头发、裙摆一直小幅度飘：每根角度小、发梢比发根摆得大、各片相位错开；每帧只设两根。"""
+    """头发、裙摆一直小幅度飘：每根角度小、发梢比发根摆得大、各片相位错开。
+    马尾第 1、3、5 节每帧都设（12-19：轮流设会卡），其余每帧轮流设两根。"""
     import math
     L = new_lua()
     L.execute("PET = P.build(BODY, CFG)")
@@ -185,7 +188,7 @@ def test_flow_hair_and_skirt():
     assert mx[9] > mx[5], "第 5 节（发梢）比第 3 节摆得大"
     assert abs(ang(11, 1.0) - ang(12, 1.0)) > 0.1, "裙摆每片相位不同"
     n = L.eval("P.flowStep(PET, PET.poses, { t = 1, flowPerFrame = 2 }, {})")
-    assert n == 2
+    assert n == 6 + 2
 
 
 def test_tails_do_not_jitter_while_switching():
@@ -220,7 +223,8 @@ def test_tails_do_not_jitter_while_switching():
             worst = max(worst, 2 * math.degrees(math.acos(min(1, d))) / gap)
         prev, pf = q, e.f
     assert len(rots) > 50
-    assert worst < 4, ("发梢相邻两次设的角度差太大（会抖）", worst)
+    # 12-19 起发梢每帧都设，量到的是每帧真实转速（切姿势那零点几秒最快），不再被“隔几帧设一次”平均掉
+    assert worst < 5, ("发梢相邻两次设的角度差太大（会抖）", worst)
     print(f"发梢每帧最多变 {worst:.1f} 度")
 
 

@@ -36,5 +36,6 @@ def test_tail_tips_flow_and_follow_tail3():
     ''')
     up4, up5, n4, n5, ntail = res
     assert up4 == "twintail3.L" and up5 == "twintail3.R"
-    assert n4 > 0 and n5 > 0, "第 4、5 节要被设"
+    # 12-19：马尾只设第 1、3、5 节（每帧都设），第 4 节跟着第 3 节走
+    assert n5 >= 119 and n4 == 0, (n4, n5)
     assert ntail == 10

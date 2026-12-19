@@ -60,40 +60,48 @@ def test_rig_finds_bangs_by_tip():
     assert "def find_bangs" in rig and "def skin_bangs" in rig and "BANG_TIPS" in rig
 
 
-def test_bangs_share_flow_budget():
-    """刘海按根数和头发分名额：每帧总调用数不变，刘海每根刷新得和头发一样勤（12-19 站长：刘海飘得卡）"""
+def test_bangs_and_skirt_set_when_they_drift():
+    """刘海、裙摆按“偏了多少”设（12-19 站长：刘海飘得卡、马尾尾部卡）：每根都会被设到；偏得不够就不设；
+    马尾每帧都设（第 1、3、5 节）"""
     L = new_lua()
-    res = L.execute(r'''
-    local M = require("uepet")
-    local SETS = {}
+    L.execute(r'''
+    M = require("uepet")
+    SETS = {}
     local COMP = {}
     function COMP:IsValid() return true end
     function COMP:GetBoneIndex(n) return 1 end
     function COMP:GetBoneRotationByName(n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end
     function COMP:SetBoneRotationByName(n, r, sp) SETS[#SETS + 1] = n end
-    local P = M.loadPoses(COMP, "/Game/Pets/SK_Velissea.SK_Velissea")
-    local pet = { comp = COMP, poses = P }
-    local per, bangs, last, gap, hair = {}, 0, {}, 0, 0
-    for i = 1, 120 do
-      SETS = {}
-      M.flowStep(pet, P, { t = i / 60, dt = 1 / 60, frame = i, flowPerFrame = 6, st = { speed = 0 } }, {})
-      per[#per + 1] = #SETS
-      for _, n in ipairs(SETS) do
-        if n:match("^bang") then bangs = bangs + 1 else hair = hair + 1 end
-        if i > 20 and last[n] then gap = math.max(gap, i - last[n]) end
-        last[n] = i
+    function RUN(stepDeg)
+      local P = M.loadPoses(COMP, "/Game/Pets/SK_Velissea.SK_Velissea")
+      local pet = { comp = COMP, poses = P }
+      local per, cnt = {}, {}
+      for i = 1, 190 do
+        SETS = {}
+        M.flowStep(pet, P, { t = i / 95, dt = 1 / 95, frame = i, flowStepDeg = stepDeg, st = { speed = 0 } }, {})
+        per[#per + 1] = #SETS
+        for _, n in ipairs(SETS) do cnt[n] = (cnt[n] or 0) + 1 end
       end
+      local mx, sum = 0, 0
+      for _, v in ipairs(per) do mx = math.max(mx, v); sum = sum + v end
+      local every = M.flowLists(P)
+      return mx, sum / #per, cnt, #P.bangs, #every
     end
-    local mx = 0
-    for _, v in ipairs(per) do mx = math.max(mx, v) end
-    return mx, bangs, gap, #P.bangs, #P.flow, hair
     ''')
-    mx, bangs, gap, nb, nf, hair = res
-    assert mx == 6, mx
+    mx, avg, cnt, nb, ne = L.eval("RUN(nil)")
+    cnt = dict(cnt.items())
+    assert ne == 6 and mx <= 6 + 14, (ne, mx)
     assert nb > 0
-    # 每根骨头（刘海或头发）大约每 (nb+nf)/6 帧刷新一次
-    assert abs(bangs / nb - hair / nf) <= 1.5, (bangs, nb, hair, nf)
-    assert gap <= -(-(nb + nf) // 6) + 1, gap
+    for i in range(1, nb + 1):
+        assert cnt.get(f"bang{i}", 0) >= 3, (i, cnt.get(f"bang{i}"))
+    for i in range(8):
+        assert cnt.get(f"skirt{i}", 0) >= 3, (i, cnt.get(f"skirt{i}"))
+    assert cnt["twintail3.L"] == 190
+    # 门槛调大（30°）：静止悬停时刘海、裙摆只在开头设一次
+    mx, avg2, cnt, nb, ne = L.eval("RUN(30)")
+    cnt = dict(cnt.items())
+    assert cnt.get("bang1") == 1 and cnt.get("skirt3") == 1, cnt
+    assert avg2 < avg
 
 
 def test_bang_and_neck_weights_applied_in_girl_rig():

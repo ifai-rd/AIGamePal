@@ -44,7 +44,7 @@ def test_talking_opens_and_closes_mouth_within_budget():
     L = new_lua()
     assert L.eval("#P.mouth") == 2
     mx, mouth = L.eval("run(190, true, 6)")   # 2 秒，95 帧/秒
-    assert mx <= 6, mx
+    assert mx <= 6 + 6, mx   # 马尾 6 根每帧都设 + 慢名额 6（张嘴从慢名额里让）
     assert 40 <= mouth <= 2 * 95 * 2 + 2, mouth   # 每帧最多一次、每次两根
     mx, mouth = L.eval("run(95, false, 6, 10)")
     assert 2 <= mouth <= 2 * 12, "不说话：几帧内平滑合上，之后不再设"
@@ -73,7 +73,9 @@ def test_mouth_moves_smoothly():
 def test_mouth_needs_a_slot_even_when_flow_is_off():
     L = new_lua()
     mx, mouth = L.eval("run(95, true, 1)")
-    assert mx <= 1 and mouth > 20
+    assert mx <= 6 + 1 + 2 and mouth > 20, "名额只剩 1 根时：马尾 6 + 裙摆刘海至少 1 + 嘴 2"
+    mx, mouth = L.eval("run(95, true, 0, 5)")
+    assert mx <= 1 and mouth > 20, "关了飘荡也能张嘴"
 
 
 def test_level_range_and_closed_when_silent():
@@ -112,7 +114,7 @@ def test_hair_keeps_moving_while_talking_with_default_budget():
     for i = 1, 95 do
       SETS = {}
       require("uepet").flowStep(pet, P, { t = i / 95, dt = 1 / 95, frame = i, flowPerFrame = 2, st = { speed = 0 }, talking = true }, {})
-      assert(#SETS <= 2)
+      assert(#SETS <= 6 + 1 + 2)
       for _, n in ipairs(SETS) do if not n:match("^mouth") then HAIR = HAIR + 1 end end
     end
     ''')

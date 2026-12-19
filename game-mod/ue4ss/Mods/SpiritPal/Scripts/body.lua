@@ -587,7 +587,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             -- 每帧重算（settings.txt 实时改了也跟得上）
             cfgM.HDSwayDeg = (self.cfg.HDSwayDeg or 8) * (self.cfg.HumanSwayScale or 0.5)
             -- 有飘荡骨头（双马尾每节、裙摆每片单独摆）时，总根就不再摆：子骨头是按绝对朝向设的，总根再转会一跳一跳
-            local flowing = P.flow and #P.flow > 0 and (self.cfg.HumanFlowPerFrame or 2) > 0
+            local flowing = P.flow and #P.flow > 0 and (self.cfg.HumanFlowPerFrame or 14) > 0
             cfgM.HumanFlow = flowing
             cfgM.HDHairSway = flowing and 0 or (self.cfg.HumanHairSway or 8)
             cfgM.HumanLimbs = true
@@ -626,7 +626,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             rotor = self.cfg.Rotor, rotorHz = self.cfg.RotorHz, rotorFastHz = self.cfg.RotorFastHz, rotorDozeHz = self.cfg.RotorDozeHz, rotorTau = self.cfg.RotorTau, rotorAxis = self.cfg.RotorAxis,
             bangs = (self.cfg.HumanBangs or 1) > 0, bangAmp = self.cfg.HumanBangAmp, bangSign = self.cfg.HumanBangSign,
             mouth = (self.cfg.HumanMouth or 1) > 0, mouthAmp = self.cfg.HumanMouthAmp, skirtSway = self.cfg.SkirtSwayDeg, hairWaveLag = self.cfg.HairWaveLag, hairWindMax = self.cfg.HairWindMax, hairInertia = self.cfg.HairInertia, hairInertiaHz = self.cfg.HairInertiaHz, hairInertiaDamp = self.cfg.HairInertiaDamp,
-            eyesClosed = (actKey == "doze") or (self.cfg.PoseForce == "doze"), flowPerFrame = self.cfg.HumanFlowPerFrame, flowAmp = self.cfg.HumanFlowAmp, bobHz = cfgM.HumanLayer and cfgM.HDBobHz or nil, talkPose = (self.cfg.HumanTalkPose or 0) > 0, talkGesture = (self.cfg.HumanTalkGesture or 0) > 0, gestureEvery = self.cfg.HumanGestureEvery, gestureRest = self.cfg.HumanGestureRest, skipSame = (self.cfg.PoseSkipSame or 0) > 0, gestureMax = self.cfg.HumanGestureMax, actPoses = (self.cfg.HumanActPoses or 0) > 0, flowDebug = (self.cfg.HumanFlowDebug or 0) > 0, poseDebug = (self.cfg.PoseDebug or 0) > 0,
+            eyesClosed = (actKey == "doze") or (self.cfg.PoseForce == "doze"), flowPerFrame = self.cfg.HumanFlowPerFrame, flowStepDeg = self.cfg.HumanFlowStepDeg, flowAmp = self.cfg.HumanFlowAmp, bobHz = cfgM.HumanLayer and cfgM.HDBobHz or nil, talkPose = (self.cfg.HumanTalkPose or 0) > 0, talkGesture = (self.cfg.HumanTalkGesture or 0) > 0, gestureEvery = self.cfg.HumanGestureEvery, gestureRest = self.cfg.HumanGestureRest, skipSame = (self.cfg.PoseSkipSame or 0) > 0, gestureMax = self.cfg.HumanGestureMax, actPoses = (self.cfg.HumanActPoses or 0) > 0, flowDebug = (self.cfg.HumanFlowDebug or 0) > 0, poseDebug = (self.cfg.PoseDebug or 0) > 0,
         })
     end
     for pi_, p in ipairs(self.parts) do
