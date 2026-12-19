@@ -636,20 +636,29 @@ function M.mouthLevel(m)
     local s = 0.5 + 0.5 * math.sin(t * 2 * math.pi * 4.1 + 1.6 * math.sin(t * 2 * math.pi * 0.83))
     if s < 0.2 then return 0 end
     local env = 0.75 + 0.25 * math.sin(t * 2 * math.pi * 0.31 + 0.7)
-    -- 开口至少三成半：再小口腔还没完全盖住唇线，会看到一条线横在嘴里
+    -- 开口至少三成半：再小口腔还没完全盖住唇线，会看到一条线横在嘴里（开合之间由 mouthNeed 平滑过渡，不会一下跳过去）
     return math.max(0.35, math.min(1, (0.3 + 0.7 * s) * env)) * math.max(0, m.mouthAmp or 1)
 end
 
--- 这一帧要设几根张嘴骨头（最多每秒 30 次；开口变化不到 4% 不设）。flowStep 从名额里先让给它
+-- 这一帧要设几根张嘴骨头。12-19 站长：嘴一卡一卡的。原来最多每秒 30 次、开口直接跳到目标（开合一次跳三成），
+-- 合上和张开之间也是一下跳过去。现在开口先平滑地追目标（约 0.05 秒追上六成多），每帧都可以设（每秒最多 100 次），变化 2% 以上就设
 function M.mouthNeed(P, m)
     local Mo = P and P.mouth
     if not Mo or #Mo == 0 then return 0 end
     if P.mouthQ and #P.mouthQ > 0 then return #P.mouthQ end
-    local lv = M.mouthLevel(m)
-    local shown, now = P.mouthLv or 0, m.t or 0
-    if math.abs(lv - shown) < 0.04 and not (lv == 0 and shown ~= 0) then return 0 end
-    if lv ~= 0 and now - (P.mouthAt or -1) < 1 / 30 then return 0 end
-    P.mouthAt, P.mouthLv, P.mouthQ = now, lv, {}
+    local now = m.t or 0
+    local last = P.mouthT or now
+    P.mouthT = now
+    local goal = M.mouthLevel(m)
+    local cur = P.mouthCur or 0
+    local dt = math.max(0, math.min(0.1, now - last))
+    cur = cur + (goal - cur) * (1 - math.exp(-dt / (m.mouthTau or 0.05)))
+    if goal == 0 and cur < 0.03 then cur = 0 end
+    P.mouthCur = cur
+    local shown = P.mouthLv or 0
+    if math.abs(cur - shown) < 0.02 and not (cur == 0 and shown ~= 0) then return 0 end
+    if cur ~= 0 and now - (P.mouthAt or -1) < 1 / 100 then return 0 end
+    P.mouthAt, P.mouthLv, P.mouthQ = now, cur, {}
     for i = 1, #Mo do P.mouthQ[i] = Mo[i] end
     return #Mo
 end
@@ -1255,10 +1264,11 @@ function M.flowStep(pet, P, m, done)
     local cnt = 0
     -- 迎风时摆得快：只轮流设双马尾（6 根，每 3 帧轮一遍，约 20 次/秒，跟得上 2～3 赫兹的摆动），裙摆在飞行姿势里本来就往后飘
     -- 真快飞时（扬起过半，约 330 以上）裙摆也迎风（SkirtWind=1），每帧再多设一片裙摆；平常跟飞不多调：2 根头发 + 1 片裙摆，裙片每 8 帧轮一遍（约 7 次/秒，跟得上 1.5 赫兹的拍打）
-    -- 说话张嘴先占名额（最多每秒 30 次、每次两根），名额是 0 时也给它一根，不然永远张不了嘴
+    -- 说话张嘴先占名额：最多占三分之一（名额 6 时两根嘴骨头每帧都设，名额 2 时轮流设一根，头发不会停），
+    -- 名额是 0 时也给它一根，不然永远张不了嘴
     local mk = m.mouth ~= false and M.mouthNeed(P, m) or 0
     if mk > 0 then
-        mk = math.min(mk, math.max(n, 1))
+        mk = math.min(mk, math.max(1, math.ceil(n / 3)))
         n = math.max(0, n - mk)
     end
     local list, fast = P.flow, (H.lift > 0.2) and P.tailFlow and #P.tailFlow > 0

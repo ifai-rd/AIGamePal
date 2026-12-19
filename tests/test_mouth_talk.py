@@ -1,5 +1,5 @@
 """12-19 站长：嘴有点小，说话时会张嘴吗？v3.7 模型嘴里藏了一片口腔，绑骨加了 mouth_up / mouth_lo 两根挂在头上的骨头。
-游戏里说话时按音节一开一合（最多每秒 30 次），不说话合上；张嘴从头发飘荡的名额里让，每帧引擎调用数不变。"""
+游戏里说话时按音节一开一合（开口平滑追目标，最多每秒 100 次），不说话合上；张嘴从头发飘荡的名额里让，每帧引擎调用数不变。"""
 import math
 import pathlib
 from lupa import lua54
@@ -45,10 +45,29 @@ def test_talking_opens_and_closes_mouth_within_budget():
     assert L.eval("#P.mouth") == 2
     mx, mouth = L.eval("run(190, true, 6)")   # 2 秒，95 帧/秒
     assert mx <= 6, mx
-    assert 40 <= mouth <= 2 * 30 * 2 + 2, mouth   # 每秒最多 30 次、每次两根
+    assert 40 <= mouth <= 2 * 95 * 2 + 2, mouth   # 每帧最多一次、每次两根
     mx, mouth = L.eval("run(95, false, 6, 10)")
-    assert mouth == 2, "不说话：合上一次（两根），之后不再设"
+    assert 2 <= mouth <= 2 * 12, "不说话：几帧内平滑合上，之后不再设"
     assert L.eval("P.mouthLv") == 0
+    mx, mouth = L.eval("run(95, false, 6, 12)")
+    assert mouth == 0
+
+
+def test_mouth_moves_smoothly():
+    """12-19 站长：嘴一卡一卡的。相邻两次设的开口差不能太大（原来一下跳三成多）"""
+    L = new_lua()
+    L.execute('''
+    JUMP, PREV = 0, 0
+    local M = require("uepet")
+    for i = 1, 950 do
+      local m = { t = i / 95, talking = (i % 400) < 300 }
+      if M.mouthNeed(P, m) > 0 then
+        JUMP = math.max(JUMP, math.abs(P.mouthLv - PREV)); PREV = P.mouthLv
+        P.mouthQ = nil
+      end
+    end
+    ''')
+    assert L.eval("JUMP") < 0.2, L.eval("JUMP")
 
 
 def test_mouth_needs_a_slot_even_when_flow_is_off():
@@ -84,3 +103,17 @@ def test_rig_adds_mouth_bones_and_exports_open_angles():
     girl = girl[:girl.index("\ndef ", 10)]
     assert "find_mouth(obj)" in girl and "skin_mouth(obj)" in girl
     assert "mouth_open_quats(rig)" in rig and "MOUTH_UV" in rig and '"    mouth = {"' in rig
+
+
+def test_hair_keeps_moving_while_talking_with_default_budget():
+    L = new_lua()
+    L.execute('''
+    HAIR = 0
+    for i = 1, 95 do
+      SETS = {}
+      require("uepet").flowStep(pet, P, { t = i / 95, dt = 1 / 95, frame = i, flowPerFrame = 2, st = { speed = 0 }, talking = true }, {})
+      assert(#SETS <= 2)
+      for _, n in ipairs(SETS) do if not n:match("^mouth") then HAIR = HAIR + 1 end end
+    end
+    ''')
+    assert L.eval("HAIR") >= 80
