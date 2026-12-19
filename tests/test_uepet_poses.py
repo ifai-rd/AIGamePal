@@ -177,12 +177,13 @@ def test_flow_hair_and_skirt():
     import math
     L = new_lua()
     L.execute("PET = P.build(BODY, CFG)")
-    assert int(L.eval("#PET.poses.flow")) == 14
+    assert int(L.eval("#PET.poses.flow")) == 18   # 双马尾 5 节 × 2 + 裙摆 8 片
     ang = lambda f, t: 2 * math.degrees(math.acos(min(1, abs(L.eval(f"P.flowQuat(PET.poses.flow[{f}], {t}).W")))))  # noqa: E731
-    mx = {f: max(ang(f, t / 10) for t in range(60)) for f in range(1, 15)}
+    mx = {f: max(ang(f, t / 10) for t in range(60)) for f in range(1, 19)}
     assert all(0.5 < a < 15 for a in mx.values()), mx
     assert mx[5] > mx[1], "发梢比发根摆得大"
-    assert abs(ang(7, 1.0) - ang(8, 1.0)) > 0.1, "裙摆每片相位不同"
+    assert mx[9] > mx[5], "第 5 节（发梢）比第 3 节摆得大"
+    assert abs(ang(11, 1.0) - ang(12, 1.0)) > 0.1, "裙摆每片相位不同"
     n = L.eval("P.flowStep(PET, PET.poses, { t = 1, flowPerFrame = 2 }, {})")
     assert n == 2
 

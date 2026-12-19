@@ -542,6 +542,7 @@ function M.pose(pet, m)
     M.rotorStep(pet, m)
     M.dozeStep(pet, m)
     local done = M.poseStep(pet, P, m)
+    if m.poseDebug and P then M.poseDebug(pet, P, m) end
     if m.flowDebug and P and P.flowOf and P.flowOf["twintail3.L"] then M.flowDebug(pet, P, m, done) end
     local flowing = M.flowStep(pet, P, m, done) > 0 or (P and P.flow and #P.flow > 0 and (m.flowPerFrame or 2) > 0)
     local roles = pet.roles or {}
@@ -886,6 +887,24 @@ function M.loadPoses(comp, path)
             flow[#flow + 1] = { b = b, kind = "tail", k = k, side = b:sub(-1) == "L" and 1 or -1 }
         end
     end
+    -- 12-19 站长：头发非常僵硬。双马尾下半截（第 4、5 节）原来不设，整截跟着第 3 节像一根棍子。
+    -- 也让它们飘；姿势表里没有这两节，转角和迎风扬起跟第 3 节一样（保持和第 3 节的相对位置），再叠自己的摆动
+    for k = 4, 5 do
+        for _, side in ipairs({ "L", "R" }) do
+            local b, up = "twintail" .. k .. "." .. side, "twintail3." .. side
+            if rest[up] then
+                for _, nm in ipairs({ b, (b:gsub("%.", "_")) }) do
+                    local idx = tonumber((U.call(comp, "GetBoneIndex", FName(nm))))
+                    local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(nm), 1) or nil
+                    if rot then
+                        rest[b], fname[b] = M.rotToQuat(rot), FName(nm)
+                        flow[#flow + 1] = { b = b, kind = "tail", k = k, side = side == "L" and 1 or -1, poseOf = up }
+                        break
+                    end
+                end
+            end
+        end
+    end
     for i = 0, 7 do
         local b = "skirt" .. i
         local idx = tonumber((U.call(comp, "GetBoneIndex", FName(b))))
@@ -956,8 +975,21 @@ function M.posePick(P, st, talking, act, force, opts)
     -- 12-16 站长：停下后她一直用像在飞的姿势（两手张开）停在旁边。停着就用一个待机漂浮姿势：
     -- 身子直、腿自然垂下、手放松垂在身侧（姿势表里的 stand），手、头发、裙摆的轻摆另外叠
     if s == "hover" and poses.stand then s = "stand" end
+    -- 12-18 站长：说话时两只手一直支棱着，像个呆子。停着说话时在几个小手势之间轮流慢慢换（opts.gesture 由 poseStep 按时间给）；
+    -- 飞着说话不比划
+    if opts.gesture and talking and s == "stand" and poses[opts.gesture] then return opts.gesture end
     if poses[s] then return s end
     return nil
+end
+
+-- 两个四元数几乎一样（差不到约 0.5 度）
+function M.qnear(a, b)
+    if not a or not b then return false end
+    -- 姿势表里的数只留 4 位小数、没归一化，要除掉长度再比
+    local la = a.X * a.X + a.Y * a.Y + a.Z * a.Z + a.W * a.W
+    local lb = b.X * b.X + b.Y * b.Y + b.Z * b.Z + b.W * b.W
+    local d = a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.W * b.W
+    return d * d > 0.99998 * la * lb
 end
 
 function M.slerp(a, b, k)
@@ -1109,8 +1141,9 @@ function M.flowStep(pet, P, m, done)
         end
         if not done[f.b] then
             local base = P.rest[f.b]
-            if P.cur[f.b] then base = M.qmul(P.cur[f.b], base) end
-            local wq = P.wind and P.wind[f.b]
+            local cq = P.cur[f.b] or (f.poseOf and P.cur[f.poseOf])
+            if cq then base = M.qmul(cq, base) end
+            local wq = P.wind and (P.wind[f.b] or (f.poseOf and P.wind[f.poseOf]))
             if wq and H.lift ~= 0 then
                 -- 往后扬：快飞姿势里的扬起角度（约 20°）乘 hairWindMul（默认 1.8，满风速再扬约 35°）
                 base = M.qmul(M.slerp(M.ID, wq, H.lift * (m.hairWindMul or 1.8)), base)
@@ -1129,12 +1162,85 @@ function M.isLegBone(b)
 end
 
 -- 每帧调用：选姿势、切换中就把表里的骨头设一遍。返回这一帧已经设过的骨头 { 名字 = true }
+-- 12-18 站长：说话时抬起来做几个动作就行，不要一直举着；又说每次都一样、手心一直朝上很机械。
+-- 所以每句话随机挑几个不同的手势（不同的手、掌心朝上 / 相对 / 朝下 / 摊开），每个摆的时间、歇的时间也随机，
+-- 做一个、放下歇一会儿、再做下一个，一句话最多 gestureMax 个
+M.GESTURES = { "talka", "talkb", "talkc", "talkd", "talke" }
+
+-- 开口时排好这句话的手势：先伸一只手（a 或 c），再从剩下的里随机挑，不连着重复
+function M.gesturePlan(P, m)
+    local rnd = m.rand or math.random
+    local have = {}
+    for _, g in ipairs(M.GESTURES) do if P.lib.poses[g] then have[#have + 1] = g end end
+    local plan, t = {}, 0
+    local on, off = m.gestureEvery or 1.4, m.gestureRest or 1.4
+    local first = {}
+    for _, g in ipairs(have) do if g == "talka" or g == "talkc" then first[#first + 1] = g end end
+    local prev
+    for i = 1, math.min(m.gestureMax or 3, 9) do
+        local pool = (i == 1 and #first > 0) and first or have
+        local g
+        for _ = 1, 6 do
+            g = pool[math.floor(rnd() * #pool) + 1]
+            if g ~= prev then break end
+        end
+        if not g then break end
+        local dOn = on * (0.75 + 0.5 * rnd())
+        local dOff = off * (0.6 + 0.8 * rnd())
+        plan[#plan + 1] = { g = g, t0 = t, t1 = t + dOn }
+        t, prev = t + dOn + dOff, g
+    end
+    return plan
+end
+
+-- 说话手势：现在该摆哪个（nil = 放下歇着）；不说话就清掉，下次开口重新排
+function M.gestureStep(P, m)
+    if not m.talkGesture or not m.talking then
+        P.gPlan, P.gT = nil, 0
+        return nil
+    end
+    if not P.gPlan then P.gPlan, P.gT = M.gesturePlan(P, m), 0 end
+    P.gT = (P.gT or 0) + (m.dt or 1 / 60)
+    for _, e in ipairs(P.gPlan) do
+        if P.gT >= e.t0 and P.gT < e.t1 then return e.g end
+    end
+    return nil
+end
+
+-- 排查（PoseDebug=1，默认关）：12-18 实机站姿两只手掌心朝向不一样，Blender 里是对称的。
+-- 每次姿势切换完、以及之后 1 秒，读回手臂各骨头在游戏里的实际朝向（组件空间），和该设的比，差多少度写进日志
+M.DEBUG_BONES = { "arm_l", "arm_r", "forearm.L", "forearm.R", "hand.L", "hand.R" }
+function M.poseDebug(pet, P, m)
+    if P.t < 1 then P.dbgN = nil return end
+    P.dbgN = (P.dbgN or 0) + 1
+    if P.dbgN ~= 1 and P.dbgN ~= 60 then return end
+    local target = (P.to and P.lib.poses[P.to]) or {}
+    local parts = {}
+    for _, b in ipairs(M.DEBUG_BONES) do
+        if P.rest[b] then
+            local tq = target[b]
+            tq = tq and { X = tq[1], Y = tq[2], Z = tq[3], W = tq[4] } or M.ID
+            local want = M.qmul(tq, P.rest[b])
+            local rot = U.call(pet.comp, "GetBoneRotationByName", P.fname[b] or FName(b), 1)
+            if rot then
+                local got = M.rotToQuat(rot)
+                local d = math.abs(want.X * got.X + want.Y * got.Y + want.Z * got.Z + want.W * got.W)
+                parts[#parts + 1] = string.format("%s 差 %.1f° 实际(%.3f,%.3f,%.3f,%.3f) 应为(%.3f,%.3f,%.3f,%.3f)", b,
+                    2 * math.deg(math.acos(math.min(1, d))), got.X, got.Y, got.Z, got.W, want.X, want.Y, want.Z, want.W)
+            end
+        end
+    end
+    U.log(string.format("姿势排查 %s 第%d帧：%s", tostring(P.to or "飞行"), P.dbgN, table.concat(parts, "；")))
+end
+
+local function isTalk(x) return type(x) == "string" and x:sub(1, 4) == "talk" end
+
 function M.poseStep(pet, P, m)
     local done = {}
     if not P then return done end
     local want = M.posePick(P, m.st, m.talking, m.act, m.force,
         { talkPose = m.talkPose, actPoses = m.actPoses, flyEnter = m.flyEnter, flyExit = m.flyExit,
-          landStill = m.landStill, landLag = m.landLag }) or false
+          landStill = m.landStill, landLag = m.landLag, gesture = M.gestureStep(P, m) }) or false
     if want ~= P.to then
         -- 12-16 实机：飘着时自己的速度一会儿过 60 一会儿不过，悬停和飞行姿势来回切，双马尾一甩一甩、腿一会儿弯一会儿直。
         -- 按状态选出来的姿势要稳定 PoseHold 秒才换；小动作、说话、排查开关马上换
@@ -1145,7 +1251,8 @@ function M.poseStep(pet, P, m)
         local now = (m.force and m.force ~= "") or (m.act and want == m.act)
         local hold = m.hold or 0.6
         -- 落地（从飞行回漂浮）多稳一会儿：刚停又走，不用腿收了又踢
-        if want == "talk" then hold = math.min(hold, 0.25) elseif P.to == "talk" then hold = math.max(hold, m.talkHold or 1.5) end
+        -- 说话手势之间换也只稳一小会儿；说完了要稳 1.5 秒才放下手
+        if isTalk(want) then hold = math.min(hold, 0.25) elseif isTalk(P.to) then hold = math.max(hold, m.talkHold or 1.5) end
         -- 第四十八轮实机：停下后要等速度降到门槛以下、再稳 0.6 秒才开始收腿，身子早就转正了，看着腿慢半拍。落停只稳一小会儿
         if (P.to == false or P.to == "flyfast") and want and want ~= "flyfast" then hold = math.min(hold, m.landHold or 0.2) end
         if now or P.pendT >= hold then
@@ -1187,6 +1294,7 @@ function M.poseStep(pet, P, m)
         -- 12-17 站长：落停时膝盖像反折。大腿在游戏里叫 leg_l / leg_r，原来只认 thigh，大腿被当成身子晚动，
         -- 小腿先伸直、大腿还往后抬着，膝盖就反着弯了。大腿、小腿、脚必须同一个进度
         local q = M.slerp(P.from[b], tq, M.isLegBone(b) and kLeg or kBody)
+        local same = M.qnear(P.from[b], tq)
         P.cur[b] = q
         local fl0 = P.flowOf and P.flowOf[b]
         if fl0 and (m.flowPerFrame or 2) > 0 then
@@ -1194,6 +1302,9 @@ function M.poseStep(pet, P, m)
             -- 12-16 站长说双马尾疯狂抖：原来这里设不带飘荡的角度、下一帧飘荡又设带飘荡的，来回跳）
             goto continue
         end
+        -- 这次切换里不动的骨头不设（省引擎调用）只在 skipSame 打开时做。12-18 实机：说完话切回站姿，一只胳膊停在比划的角度、
+        -- 掌心朝前（父骨头动了，没重设的子骨头会跟着歪），所以默认全设，切换只有零点几秒，多几次调用可以接受
+        if same and m.skipSame == true and not (pet.bones and pet.bones[b]) then goto continue end
         local base = M.qmul(q, P.rest[b])
         if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(M.poseSway(P, b, m.part(b))), base) end
         U.ok(pet.comp, "SetBoneRotationByName", P.fname[b] or FName(b), M.quatToRot(base), 1)
