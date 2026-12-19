@@ -265,10 +265,12 @@ return {
     PetUnlitSatSet = "",        -- 分档贴图的包名前缀（比如 AureliaR53S，包名 AureliaR53S80…）；空 = 不分档，用 PetUnlitTexture
     PetUnlitSatLevels = "",     -- 有哪几档（百分数，比如 "60,70,80,90,100"）
     PetUnlitBrightness = 0.7,       -- 不受光版的亮度（1 = 贴图原色；12-17 站长：1 太亮，实机第四十六轮选 0.7）。换算成 Tex_Color_Pow = 1 + (1 - 亮度) × 1.5
-    -- 每只宠物自己的贴图设置（按 PetAsset 的名字；只管分档贴图和不受光亮度，切宠物时自动换，见 uepet.lookCfg）
+    -- 每只宠物自己的贴图设置（按 PetAsset 的名字；管分档贴图、不受光亮度和受光版各槽颜色，切宠物时自动换，见 uepet.lookCfg）
     -- 12-18 站长：薇莉瑟颜色太突兀，要贴近游戏氛围。实机第二轮选了莫兰迪 80 档（--tex-vivid 0 --tex-morandi 0.8,0.88,0.10）、亮度 0.75
     PetLooks = {
-        Velissea = { PetUnlitSatSet = "VelisseaS", PetUnlitSatLevels = "50,60,70,80,100", PetUnlitBrightness = 0.75 },
+        -- 12-19 实机分槽调色四组里选 B：皮肤变暖不发灰，头发、白衬衫暗一档，靴子红得沉，和竹林最融合（R 饱和度、G 亮度、B 对比度）
+        Velissea = { PetUnlitSatSet = "VelisseaS", PetUnlitSatLevels = "50,60,70,80,100", PetUnlitBrightness = 0.75,
+            PetMatVectors = "Albedo_Controls@Skin=1.45,0.68,1.05,0;Albedo_Controls@SkinBody=1.3,0.7,1.05,0;Albedo_Controls@Hair=0.95,0.8,1.05,0;Albedo_Controls@Cloth=0.85,0.85,1.05,0;Albedo_Controls@Metal=1,0.9,1,0" },
     },
     PetUnlitVectors = "",           -- 额外颜色参数 "名=R,G,B,A;…"（A 是遮罩，要写 1）
     PetMatVectors = "",         -- 运行时改材质颜色参数，比如 "Albedo_Controls=1.2,0.8,1.3,0"（R 饱和度、G 亮度、B 对比度）；空 = 用打包时的

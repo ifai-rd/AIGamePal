@@ -114,15 +114,19 @@ end
 -- 在精灵身上挂骨骼模型。成功返回 { comp, anims = {名字 = 动作资源}, foot }；失败返回 nil, 原因
 -- 每只宠物自己的贴图设置（config 的 PetLooks，按 PetAsset 的名字）：换宠物时不用手改分档贴图、不受光亮度。
 -- 只管和模型绑定的几项（PetUnlitSatSet、PetUnlitSatLevels、PetUnlitTexture、PetUnlitBrightness），亮度、对比度、饱和度滑条还是全局的
-M.LOOK_KEYS = { PetUnlitSatSet = true, PetUnlitSatLevels = true, PetUnlitTexture = true, PetUnlitBrightness = true }
+-- 12-19 加 PetMatVectors（受光版各材质槽的颜色）：settings.txt 里自己写了非空的 PetMatVectors 时用自己写的，方便实时试
+M.LOOK_KEYS = { PetUnlitSatSet = true, PetUnlitSatLevels = true, PetUnlitTexture = true, PetUnlitBrightness = true, PetMatVectors = true }
+M.LOOK_USER_FIRST = { PetMatVectors = true }
 function M.lookCfg(cfg)
     local nm = tostring(cfg.PetAsset or ""):match("([%w_]+)$") or ""
     nm = nm:gsub("^SK_", "")
     local look = type(cfg.PetLooks) == "table" and cfg.PetLooks[nm] or nil
     if not look then return cfg end
     return setmetatable({}, { __index = function(_, k)
+        local v = cfg[k]
+        if M.LOOK_USER_FIRST[k] and type(v) == "string" and v ~= "" then return v end
         if M.LOOK_KEYS[k] and look[k] ~= nil then return look[k] end
-        return cfg[k]
+        return v
     end })
 end
 
