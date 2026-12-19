@@ -116,14 +116,16 @@ v3.2 只改 Blender 工程中「脸部」顶点组的曲面。沿原 UV 网格�
 
 ### 共用图集
 
-四张均为 2048 × 2048 RGB PNG。逐槽解析 GLB，确认五个材质都引用了下列前三张内嵌图，内嵌数据与外置文件逐字节一致。重新从工程导出的 GLB 与交付文件 SHA-256 一致。
+四张均为 2048 × 2048 RGB PNG。逐槽解析 GLB，确认五个材质都引用了下列前三张内嵌图，内嵌数据与外置文件逐字节一致。从 Blender 5.3.1 工程重新导出后，位置、法线和 UV 与交付文件逐项一致。个别切线分量相差约 0.0001，因此整个 GLB 的 SHA-256 可能不同。
 
 - [基色](velissea_basecolor.png)用 sRGB，保留本色、花纹、五官线条、红晕和浅缝隙。无烘焙灯光、高光、自发光或全图亮度补偿。
 - [切线空间法线](velissea_normal.png)用线性数据，按 glTF OpenGL 的 +Y 导出。布褶、织纹、针脚、提花和发丝走向由法线表现。转 DirectX 时只翻一次绿色通道。
 - [ORM](velissea_orm.png)用线性数据。R 为 AO，G 为粗糙度，B 为金属度。occlusion 和 metallicRoughness 引用同一张图。未制作 SCMT_Map 或额外遮罩。
-- [不受光回退图](velissea_unlit.png)单独提供，用 sRGB。沿用 v2 的手绘明暗，已同步 v3 的耳朵、手指、发结、缎带与束腰金边等局部 UV。回退时五槽统一使用这张图，见[全身效果](preview/fallback.jpg)。
+- [不受光回退图](velissea_unlit.png)单独提供，用 sRGB。沿用 v2 的手绘明暗，已同步 v3 的耳朵、手指、发结、缎带与束腰金边等局部 UV。回退时五槽统一使用这张图，见[旧版回退参考](preview/fallback.jpg)。
 
 ## 造型检查
+
+历史量线、眨眼和材质检查图保留当时的发型及服饰。当前外观以文首全身预览和本次对照图为准。
 
 [全身等高对比](preview/comparison.jpg) · [正面量线](preview/proportions.jpg) · [侧脸叠线](preview/profile_check.jpg) · [眼睛](preview/eyes.jpg) · [翻领细节](preview/collar_check.jpg) · [斜侧脸](preview/portrait.jpg)
 
