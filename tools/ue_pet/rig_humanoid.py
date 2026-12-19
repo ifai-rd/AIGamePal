@@ -581,6 +581,33 @@ def find_bangs(co, parts):
         print("刘海/鬓发短骨头：", len(BANGS), "根", [(n, len(pt)) for n, _, _, pt in BANGS])
 
 
+def skin_neck_top(obj, co, idx):
+    """12-19 v3.6：飞行抬头时下巴和脖子交界露一条浅线。头整块跟 head，脖子按距离分：脖子底下一半跟头、
+    顶上伸进头里的几圈反而只九成跟头，头一抬下巴底下就和脖子错开。
+    改成脖子（身体里离头骨中轴近的那段）从脖子骨头起点到头骨起点平滑地从跟脖子过渡到跟头，再往上全跟头"""
+    if not idx:
+        return
+    idx = np.array(idx)
+    h0, n0 = np.array(JOINTS["head"][0]), np.array(JOINTS["neck"][0])
+    p = co[idx]
+    r = np.hypot(p[:, 0] - h0[0], p[:, 1] - h0[1])
+    sel = (r < 0.075) & (p[:, 2] > n0[2])
+    if not sel.any():
+        return
+    ids, z = idx[sel], p[sel, 2]
+    w = np.clip((z - n0[2]) / max(0.02, h0[2] + 0.005 - n0[2]), 0, 1)
+    w = w * w * (3 - 2 * w)
+    for g in obj.vertex_groups:
+        g.remove(ids.tolist())
+    hg, ng = obj.vertex_groups[N("head")], obj.vertex_groups[N("neck")]
+    for vi, wi in zip(ids.tolist(), w.tolist()):
+        if wi < 0.999:
+            ng.add([vi], 1 - wi, "REPLACE")
+        if wi > 0.001:
+            hg.add([vi], wi, "REPLACE")
+    print(f"脖子 {len(ids)} 个顶点从跟脖子平滑过渡到跟头（高 {n0[2]:.3f}～{h0[2] + 0.005:.3f} 米）")
+
+
 def skin_bangs(obj):
     """刘海、鬓发：发根跟头，往发梢渐渐交给自己的短骨头"""
     co = np.array([v.co[:] for v in obj.data.vertices])
@@ -1463,7 +1490,6 @@ def rig_creature(obj):
     bpy.ops.object.parent_set(type="ARMATURE_AUTO")
     for b in off:
         b.use_deform = b.name != "root"
-    skin_bangs(obj)
     for side, ids in eyes.items():   # 眼珠只跟自己的骨头（头转它跟着转）
         if "eye." + side not in obj.vertex_groups:
             obj.vertex_groups.new(name="eye." + side)
@@ -1765,6 +1791,8 @@ def rig_girl(obj):
         for pt in small:
             rigid_part(obj, pt)
         print("小饰件整块跟随：", len(small), "片")
+    skin_bangs(obj)
+    skin_neck_top(obj, co, groups.get("torso", []))
     for side, ids in eyes.items():   # 眼珠只跟自己的骨头（头转它跟着转）
         for g in obj.vertex_groups:
             g.remove(ids)

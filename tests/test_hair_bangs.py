@@ -87,3 +87,12 @@ def test_bangs_share_flow_budget():
     mx, bangs = res
     assert mx == 6, mx
     assert bangs == 60, bangs
+
+
+def test_bang_and_neck_weights_applied_in_girl_rig():
+    """刘海权重、脖子过渡要在人形（rig_girl）里做，不是小动物那条路"""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    rig = (root / "tools/ue_pet/rig_humanoid.py").read_text(encoding="utf-8")
+    girl = rig[rig.index("def rig_girl"):]
+    girl = girl[:girl.index("\ndef ", 10)]
+    assert "skin_bangs(obj)" in girl and "skin_neck_top(" in girl
