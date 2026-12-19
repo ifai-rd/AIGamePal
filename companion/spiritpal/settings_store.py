@@ -192,15 +192,24 @@ class SettingsStore:
         except Exception:  # noqa: BLE001
             return None
 
-    def load_game(self) -> dict:
-        vals = dict(GAME_DEFAULTS)
+    def _read_game_raw(self) -> dict:
+        """settings.txt 现在的内容（键 → 原样的字符串），按文件里的顺序"""
         rd = self.runtime_dir()
         p = rd / "settings.txt" if rd else None
+        raw = {}
         if p and p.exists():
             for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
                 if line.startswith("#") or "\t" not in line:
                     continue
                 k, v = line.split("\t", 1)
+                raw[k] = v
+        return raw
+
+    def load_game(self) -> dict:
+        vals = dict(GAME_DEFAULTS)
+        raw = self._read_game_raw()
+        if raw:
+            for k, v in raw.items():
                 d = GAME_DEFAULTS.get(k)
                 try:
                     if isinstance(d, bool):
@@ -213,6 +222,8 @@ class SettingsStore:
                         vals[k] = v.strip()
                 except ValueError:
                     pass
+        # 记下读进来时的样子：保存时只写这次真改了的键（见 save_game）
+        self._game_loaded = copy.deepcopy(vals)
         return vals
 
     def save_game(self, vals: dict, persona_colors: dict | None = None, name: str | None = None) -> Path | None:
@@ -220,8 +231,17 @@ class SettingsStore:
         if not rd or not rd.parent.exists():
             return None
         rd.mkdir(exist_ok=True)
+        # 12-19 实机：设置页面开了几个小时，这期间实测改过的设置（模型、头发参数、肤色）在页面点保存时被整份冲掉了。
+        # 现在保存前先读一遍文件现在的内容，只把这次在页面里真改了的键写上去；没改的键保留文件里现在的值，
+        # 页面不认识的键也原样保留
+        snap = getattr(self, "_game_loaded", None)
+        out = {k: v for k, v in self._read_game_raw().items()}
+        for k, v in vals.items():
+            changed = snap is None or k not in snap or snap[k] != v
+            if changed or k not in out:
+                out[k] = v
         # 每个键只写一次（实机 settings.txt 里颜色和名字各出现了两遍：读回来的旧值 + 这次又追加一遍）
-        out = {k: v for k, v in vals.items() if k not in LEGACY_GAME_KEYS}
+        out = {k: v for k, v in out.items() if k not in LEGACY_GAME_KEYS}
         if persona_colors:
             for key, gk in (("body", "BodyColor"), ("wing", "WingColor"), ("accent", "AccentColor")):
                 if persona_colors.get(key):
@@ -229,8 +249,9 @@ class SettingsStore:
         if name:
             out["NameTag"] = name
         lines = ["# 零伴设置页面写入，游戏每 2 秒自动读取。删掉 = 用 config.lua 默认值。"]
-        lines += [f"{k}\t{_game_val(v)}" for k, v in out.items()]
+        lines += [f"{k}\t{v if isinstance(v, str) else _game_val(v)}" for k, v in out.items()]
         _atomic_write(rd / "settings.txt", "\n".join(lines) + "\n")
+        self._game_loaded = copy.deepcopy(vals)
         return rd / "settings.txt"
 
 
