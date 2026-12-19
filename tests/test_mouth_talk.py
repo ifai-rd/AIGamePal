@@ -15,7 +15,7 @@ lib.mouth = lib.mouth or { mouth_lo = { 0, 0.0449, 0, 0.999 }, mouth_up = { 0, -
 SETS, LAST = {}, {}
 COMP = {}
 function COMP:IsValid() return true end
-function COMP:GetBoneIndex(n) return 1 end
+function COMP:GetBoneIndex(n) if n:match("^hairlock") then return -1 end return 1 end   -- v3.7：没有分束骨头
 function COMP:GetBoneRotationByName(n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end
 function COMP:SetBoneRotationByName(n, r, sp) SETS[#SETS + 1] = n; LAST[n] = M.rotToQuat(r) end
 P = M.loadPoses(COMP, "/Game/Pets/SK_Velissea.SK_Velissea")

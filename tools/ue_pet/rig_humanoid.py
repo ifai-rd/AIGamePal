@@ -188,6 +188,14 @@ HEAD_X_LOCAL = None       # 头骨自己的哪根轴是左右（build_armature �
 # 双马尾骨链：从发圈往下沿发束中心
 TAIL_PTS = [(0.146, 0.078, 1.494), (0.182, 0.104, 1.407), (0.21, 0.121, 1.27),
             (0.27, 0.165, 1.132), (0.298, 0.176, 1.007), (0.312, 0.171, 0.88)]
+# 双马尾分束（12-19 v4.0：GPT 把每条马尾做成 4 大束 + 细发丝，整条挂在一根骨链上还是“一坨一起动”）。
+# 每边的大束按绕马尾一圈的位置隔一个分一组，分成 HAIR_LOCK_GROUPS 组；每组从马尾第 3 节末端到发梢一根短骨头
+# hairlock{组}.{边}（挂在 twintail3 上），这组大束和挂在它们上的细发丝的下半截跟它走。游戏里每组错开相位摆，
+# 几束之间就有前后错开的层次。每边只多 2 根（每帧多设 2 根，第 4、5 节不用再设，净多 2 次引擎调用）
+HAIR_LOCK_GROUPS = 2
+HAIR_LOCK_MIN_VERTS = 200     # 大束：顶点至少这么多、竖着至少 HAIR_LOCK_MIN_LEN 米长
+HAIR_LOCK_MIN_LEN = 0.3
+HAIR_LOCKS = {}               # 找到的：边 → [(组号 1..N, 顶点下标数组), ...]（发丝也归到最近的大束那组）
 # 裙摆：腰口（高 0.93、半径约 0.1）到下摆（高 0.61、半径约 0.26），8 个方向
 SKIRT_TOP, SKIRT_BOT, SKIRT_R0, SKIRT_R1, SKIRT_CY = 0.93, 0.61, 0.10, 0.26, -0.025
 SKIRT_N = 8
@@ -559,6 +567,8 @@ def build_armature(eyes=None, rotor_at=None, doze=None):
             nm = f"twintail{i + 1}.{side}"
             add(nm, f(TAIL_PTS[i]), f(TAIL_PTS[i + 1]), prev)
             prev = nm
+        for g, tip in HAIR_LOCK_TIPS.get(side, []):   # 分束短骨头：从第 3 节末端到这组发梢
+            add(f"hairlock{g}.{side}", f(TAIL_PTS[3]), tip, "twintail3." + side)
     for i in range(SKIRT_N):
         a = 2 * math.pi * i / SKIRT_N
         d = (math.sin(a), -math.cos(a))  # i=0 正前方（-Y）
@@ -714,6 +724,62 @@ def skin_bangs(obj):
                 hg.add([vi], 1 - wi, "REPLACE")
             if wi > 0.001:
                 bg.add([vi], wi, "REPLACE")
+
+
+HAIR_LOCK_TIPS = {}   # 边 → [(组号, 发梢位置), ...]（build_armature 用）
+
+
+def find_hair_locks(co, parts, kinds):
+    """双马尾分束：每边找出大束（顶点多、竖着长），按绕马尾一圈的角度排好、隔一个分一组；
+    细发丝归到离它最近的大束那组。大束不够两束（老模型整条一坨）就不分"""
+    HAIR_LOCKS.clear()
+    HAIR_LOCK_TIPS.clear()
+    for side in ("L", "R"):
+        tp = [np.array(p) for k, p in zip(kinds, parts) if k == "twintail." + side]
+        big = [p for p in tp if len(p) >= HAIR_LOCK_MIN_VERTS and np.ptp(co[p][:, 2]) >= HAIR_LOCK_MIN_LEN]
+        if len(big) < HAIR_LOCK_GROUPS:
+            continue
+        cen = np.mean([co[p].mean(0) for p in big], 0)
+        ang = [math.atan2(*(co[p].mean(0)[:2] - cen[:2])[::-1]) for p in big]
+        order = np.argsort(ang)
+        grp = {}
+        for r, i in enumerate(order):
+            grp.setdefault(r % HAIR_LOCK_GROUPS + 1, []).append(big[i])
+        ids = {id(p) for p in big}
+        for p in tp:   # 细发丝、小片：归到最近的大束
+            if id(p) in ids:
+                continue
+            c = co[p].mean(0)
+            best = min(((float(np.linalg.norm(co[q] - c, axis=1).min()), g) for g, qs in grp.items() for q in qs))
+            grp[best[1]].append(p)
+        HAIR_LOCKS[side] = [(g, np.concatenate(ps)) for g, ps in sorted(grp.items())]
+        tips = []
+        for g, ps in sorted(grp.items()):
+            pts = np.concatenate([co[q] for q in ps if any(q is b for b in big)])
+            low = pts[pts[:, 2] <= np.percentile(pts[:, 2], 3)]
+            tips.append((g, tuple(float(x) for x in low.mean(0))))
+        HAIR_LOCK_TIPS[side] = tips
+        print(f"双马尾分束 {side}：大束 {len(big)} 束分 {len(grp)} 组，每组顶点",
+              [len(ix) for _, ix in HAIR_LOCKS[side]], "发梢", [tuple(round(x, 3) for x in t) for _, t in tips])
+
+
+def skin_hair_locks(obj, rig):
+    """分束的马尾：上半截照常跟骨链（头、第 1～3 节），下半截交给这组的短骨头（按到骨头的距离分，和 skin 一样）"""
+    if not HAIR_LOCKS:
+        return
+    co = np.array([v.co[:] for v in obj.data.vertices])
+    bones = {b.name: (np.array(b.head_local), np.array(b.tail_local)) for b in rig.data.bones}
+    vg = {g.name: g for g in obj.vertex_groups}
+    for side, groups in HAIR_LOCKS.items():
+        for g, idx in groups:
+            names = [N(n.format(s=side)) for n in ["head", "twintail1.{s}", "twintail2.{s}", "twintail3.{s}"]]
+            names.append(f"hairlock{g}.{side}")
+            names = [n for n in names if n in bones]
+            for gr in obj.vertex_groups:
+                gr.remove(idx.tolist())
+            p = co[idx]
+            d = np.stack([seg_dist(p, *bones[n])[0] * BIAS.get(n, 1.0) for n in names], 1)
+            _assign(1.0 / (d + 0.004) ** 4, names, idx, vg)
 
 
 def seg_dist(p, a, b):
@@ -1917,6 +1983,7 @@ def rig_girl(obj):
     eyes, balls = eye_parts(obj, lp)
     print("眼睛：", {k: len(v) for k, v in eyes.items()} or "没找到（EYE_UV 不对？），不加眨眼骨头")
     find_bangs(co, lp)
+    find_hair_locks(co, [np.array(p) for p in parts], kinds)
     find_mouth(obj)
     rig = build_armature({k: eye_pivot(co, balls[k]) for k in eyes})
     skin(obj, rig, co, groups)
@@ -1937,6 +2004,7 @@ def rig_girl(obj):
             rigid_part(obj, pt)
         print("小饰件整块跟随：", len(small), "片")
     skin_bangs(obj)
+    skin_hair_locks(obj, rig)
     skin_neck_top(obj, co, groups.get("torso", []))
     skin_mouth(obj)
     for side, ids in eyes.items():   # 眼珠只跟自己的骨头（头转它跟着转）

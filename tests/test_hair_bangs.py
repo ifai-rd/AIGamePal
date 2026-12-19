@@ -20,7 +20,7 @@ def test_bangs_follow_head_and_sway_a_little():
     local SETS, LAST = {}, {}
     local COMP = {}
     function COMP:IsValid() return true end
-    function COMP:GetBoneIndex(n) if n:match("^bang") and tonumber(n:sub(5)) > 3 then return -1 end return 1 end
+    function COMP:GetBoneIndex(n) if n:match("^hairlock") or (n:match("^bang") and tonumber(n:sub(5)) > 3) then return -1 end return 1 end
     function COMP:GetBoneRotationByName(n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end
     function COMP:SetBoneRotationByName(n, r, sp) SETS[#SETS + 1] = n; LAST[n] = M.rotToQuat(r) end
     local P = M.loadPoses(COMP, "/Game/Pets/SK_Velissea.SK_Velissea")
@@ -69,7 +69,7 @@ def test_bangs_and_skirt_set_when_they_drift():
     SETS = {}
     local COMP = {}
     function COMP:IsValid() return true end
-    function COMP:GetBoneIndex(n) return 1 end
+    function COMP:GetBoneIndex(n) if n:match("^hairlock") then return -1 end return 1 end   -- v3.7：没有分束骨头
     function COMP:GetBoneRotationByName(n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end
     function COMP:SetBoneRotationByName(n, r, sp) SETS[#SETS + 1] = n end
     function RUN(stepDeg)

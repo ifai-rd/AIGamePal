@@ -1131,10 +1131,31 @@ function M.loadPoses(comp, path)
     end
     -- 12-19 站长：头发非常僵硬。双马尾下半截（第 4、5 节）原来不设，整截跟着第 3 节像一根棍子。
     -- 也让它们飘；姿势表里没有这两节，转角和迎风扬起跟第 3 节一样（保持和第 3 节的相对位置），再叠自己的摆动
+    -- 12-19 v4.0：每条马尾做成几大束 + 细发丝的模型，绑骨时每边分成两组、各挂一根短骨头 hairlock1/2（从第 3 节末端到发梢）。
+    -- 有它们时下半截归它们管（第 4、5 节不再有权重，不设）；两组相位、快慢错开一点，几束之间前后错开有层次，不再整条一坨一起动
+    local locks = {}
+    for _, side in ipairs({ "L", "R" }) do
+        local up = "twintail3." .. side
+        for j = 1, 4 do
+            local b = "hairlock" .. j .. "." .. side
+            if rest[up] then
+                for _, nm in ipairs({ b, (b:gsub("%.", "_")) }) do
+                    local idx = tonumber((U.call(comp, "GetBoneIndex", FName(nm))))
+                    local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(nm), 1) or nil
+                    if rot then
+                        rest[b], fname[b] = M.rotToQuat(rot), FName(nm)
+                        flow[#flow + 1] = { b = b, kind = "tail", k = 5, lock = j, side = side == "L" and 1 or -1, poseOf = up }
+                        locks[side] = true
+                        break
+                    end
+                end
+            end
+        end
+    end
     for k = 4, 5 do
         for _, side in ipairs({ "L", "R" }) do
             local b, up = "twintail" .. k .. "." .. side, "twintail3." .. side
-            if rest[up] then
+            if rest[up] and not locks[side] then
                 for _, nm in ipairs({ b, (b:gsub("%.", "_")) }) do
                     local idx = tonumber((U.call(comp, "GetBoneIndex", FName(nm))))
                     local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(nm), 1) or nil
@@ -1305,7 +1326,9 @@ function M.flowQuat(f, t, amp, bobHz, H)
         -- 12-19 站长：两条双马尾像巨大的触手。原来每节比上一节慢 0.9 弧度（5 节差了 260°），整条扭成 S 形像蛇；
         -- 真头发重，整条一起荡、只有发梢慢一点。每节的相位差改成 HairWaveLag（默认 0.15，发梢比发根慢约 35°）
         local lag = H and H.waveLag or 0.15
-        local pc = t * pi2 * 0.2 - f.k * lag + (f.side > 0 and 0 or 2.2)
+        -- 分束（hairlock）：第 2 组比第 1 组慢半拍、摆得快一点点（两组的相位差慢慢变，不会看出规律）
+        local lk = (f.lock or 1) - 1
+        local pc = t * pi2 * 0.2 * (1 + 0.13 * lk) - f.k * lag + (f.side > 0 and 0 or 2.2) - 0.9 * lk
         -- 12-19 实机排查：悬停时她的右马尾每隔几秒往外上方翘一次。虚幻组件空间里 X 朝前，绕 X 转是往左右甩，绕 Y 转才是前后摆；
         -- 原来注释写反了，大的那份幅度给了左右（发梢 ±10°，两条同向甩，总有一条往外翘）。现在左右只留小幅度，前后摆为主
         -- 12-19 晚：两边马尾拉平以后，站长又觉得站着时头发一动不动。左右幅度加回一些（发梢约 ±7°，仍比前后小）
@@ -1314,7 +1337,7 @@ function M.flowQuat(f, t, amp, bobHz, H)
         if L > 0 then
             -- 迎风飘（12-17 站长：往前飞时长发要扬起来、快速摆）。像旗子：频率随风速升高（相位累加，变速不跳）；
             -- 一道波从发根传到发梢，越往发梢摆得越大；左右两束错开。上下拍为主，左右只拍一半
-            local ph = (H.ph or 0) - f.k * lag * 1.2 + (f.side > 0 and 0 or 1.9)
+            local ph = (H.ph or 0) - f.k * lag * 1.2 + (f.side > 0 and 0 or 1.9) - 0.5 * lk
             ay = ay + math.rad(H.flapDeg or 6) * (0.4 + 0.35 * f.k) * L * math.sin(ph)
             ax = ax + math.rad((H.flapDeg or 6) * 0.5) * (0.4 + 0.3 * f.k) * L * math.sin(ph * 0.83 + 1.3)
         end
@@ -1496,18 +1519,20 @@ end
 --     不动的时候几乎不设，动起来每次也只挪零点几度
 -- 检查：tests/test_motion_smooth.py 模拟悬停说话、转头、快飞、急停，量每根会动的骨头每帧的转动是不是平顺（不许突然一跳）
 function M.flowLists(P)
-    if P.everyFlow then return P.everyFlow, P.slowFlow end
-    local every, slow = {}, {}
+    if P.everyFlow then return P.everyFlow, P.slowFlow, P.relFlow end
+    local every, slow, rel = {}, {}, {}
     for _, f in ipairs(P.flow) do
-        if f.kind == "tail" then
+        if f.kind == "tail" and f.lock then
+            rel[#rel + 1] = f
+        elseif f.kind == "tail" then
             if (f.k or 1) % 2 == 1 then every[#every + 1] = f end
         else
             slow[#slow + 1] = f
         end
     end
-    table.sort(every, function(a, b) if a.side ~= b.side then return a.side > b.side end return a.k < b.k end)
-    P.everyFlow, P.slowFlow = every, slow
-    return every, slow
+    table.sort(every, function(a, b) if a.side ~= b.side then return a.side > b.side end if a.k ~= b.k then return a.k < b.k end return (a.lock or 0) < (b.lock or 0) end)
+    P.everyFlow, P.slowFlow, P.relFlow = every, slow, rel
+    return every, slow, rel
 end
 
 -- 一根飘荡骨头（马尾、裙摆）现在想要的朝向（组件空间）
@@ -1547,10 +1572,12 @@ function M.flowStep(pet, P, m, done)
         return mk > 0 and M.mouthStep(pet, P, m, 1) or 0
     end
     local H = M.hairWind(P, m, pet)
-    local every, slow = M.flowLists(P)
+    M.flowLists(P)
+    local every, slow, rel = P.everyFlow, P.slowFlow, P.relFlow
     P.flowLast = P.flowLast or {}
     local last = P.flowLast
     local cnt = 0
+    local cosT = math.cos(math.rad(m.flowStepDeg or 0.3) / 2)
     -- 1. 马尾每帧都设（第 1、3、5 节，发根到发梢）
     for _, f in ipairs(every) do
         if done[f.b] then last[f.b] = nil else
@@ -1558,8 +1585,27 @@ function M.flowStep(pet, P, m, done)
             cnt = cnt + 1
         end
     end
+    -- 1b. 分束短骨头（hairlock）：挂在第 3 节上，没设的帧跟着第 3 节走（相对第 3 节的朝向不变），所以按“相对第 3 节偏了多少”设：
+    --     现在实际朝向 = 第 3 节这帧的朝向 × 上次设它时第 3 节朝向的逆 × 上次设的朝向，和想要的差过门槛才设（不占裙摆刘海的名额）。
+    --     悬停时两三帧设一次，迎风快拍时几乎每帧都设
+    P.flowPar = P.flowPar or {}
+    for _, f in ipairs(rel) do
+        if done[f.b] then last[f.b] = nil else
+            local q = M.flowTarget(P, m, H, f)
+            local pq, p, pthen = last[f.poseOf], last[f.b], P.flowPar[f.b]
+            local need = true
+            if pq and p and pthen then
+                local cur = M.qmul(M.qmul(pq, { X = -pthen.X, Y = -pthen.Y, Z = -pthen.Z, W = pthen.W }), p)
+                need = math.abs(q.X * cur.X + q.Y * cur.Y + q.Z * cur.Z + q.W * cur.W) < cosT
+            end
+            if need then
+                M.flowPut(pet, P, m, f.b, P.fname[f.b] or FName(f.b), q)
+                P.flowPar[f.b] = pq
+                cnt = cnt + 1
+            end
+        end
+    end
     -- 2. 裙摆、刘海：偏了多少就补多少，偏得多的先补
-    local cosT = math.cos(math.rad(m.flowStepDeg or 0.3) / 2)
     local want = P.flowWant or {}
     P.flowWant = want
     local nw = 0

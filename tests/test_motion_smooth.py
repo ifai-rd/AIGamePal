@@ -15,6 +15,8 @@ SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "game-mod/ue4ss/Mods/Spi
 MAX_JERK = 1.2    # 度/帧：相邻两帧转动的差。隔帧跳一下、门槛一跳都会超过（迎风快拍的马尾梢正常摆动约 1.0）
 MAX_SPEED = 8.0   # 度/帧（95 帧/秒下约 760°/秒）
 NBANGS = 9        # 薇莉瑟 v3.7 绑骨后刘海 9 根（rig 日志“刘海/鬓发短骨头： 9 根”）
+# 两种马尾：v3.7 整条一根骨链（第 4、5 节）；v4.0 起每边分两组发束（hairlock1/2，rig 日志“双马尾分束”）
+MODELS = {"整条马尾": 0, "分束马尾": 2}
 
 SIM = r'''
 local M = require("uepet")
@@ -26,10 +28,34 @@ function COMP:IsValid() return true end
 function COMP:GetBoneIndex(n)
   local k = tonumber(tostring(n):match("^bang(%d+)$"))
   if k and k > NBANGS then return -1 end
+  local j = tonumber(tostring(n):match("^hairlock(%d+)"))
+  if j and j > NLOCKS then return -1 end
   return 1
 end
 function COMP:GetBoneRotationByName(n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end
 function COMP:SetBoneRotationByName(n, r, sp) CUR[n] = M.rotToQuat(r) end
+-- 子骨头跟着父骨头走（引擎里按组件空间设的骨头存的是相对父骨头的朝向）：分束短骨头 hairlock 挂在第 3 节上，
+-- 第 3 节设了而它这帧没设时，它的朝向 = 第 3 节新朝向 × 它相对第 3 节的朝向
+local SETQ, LOC = {}, {}
+local rawSet = COMP.SetBoneRotationByName
+COMP.SetBoneRotationByName = function(self, n, r, sp)
+  rawSet(self, n, r, sp)
+  n = tostring(n)
+  local q = M.rotToQuat(r)
+  SETQ[n] = q
+  local side = n:match("^hairlock%d+%.(%a)$")
+  if side then
+    local pq = SETQ["twintail3." .. side]
+    LOC[n] = pq and M.qmul({ X = -pq.X, Y = -pq.Y, Z = -pq.Z, W = pq.W }, q)
+  end
+  side = n:match("^twintail3%.(%a)$")
+  if side then
+    for j = 1, 4 do
+      local c = "hairlock" .. j .. "." .. side
+      if LOC[c] then CUR[c] = M.qmul(q, LOC[c]) end
+    end
+  end
+end
 local P = M.loadPoses(COMP, "/Game/Pets/SK_Velissea.SK_Velissea")
 local pet = { comp = COMP, poses = P }
 local x, v, yaw, t = 0, 0, 0, 0
@@ -81,10 +107,16 @@ def _rotvec(a, b):
     return (x / s * ang, y / s * ang, z / s * ang)
 
 
-def run(cfg):
-    """返回 {骨头: (最大转动差, 最大每帧转动, 出现在第几帧)}，每帧设骨头次数的列表，总帧数"""
+def _lua(nlocks):
     L = lua54.LuaRuntime(unpack_returned_tuples=True)
-    L.execute(f'package.path = [[{SCRIPTS.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end; NBANGS = {NBANGS}')
+    L.execute(f'package.path = [[{SCRIPTS.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end; '
+              f'NBANGS = {NBANGS}; NLOCKS = {nlocks}')
+    return L
+
+
+def run(cfg, nlocks=0):
+    """返回 {骨头: (最大转动差, 最大每帧转动, 出现在第几帧)}，每帧设骨头次数的列表，总帧数"""
+    L = _lua(nlocks)
     L.execute(SIM)
     frames = L.eval(f"RUN({cfg})")
     hist = L.globals().HIST
@@ -114,10 +146,12 @@ def run(cfg):
 
 def test_moving_bones_never_jump():
     bad = []
-    for name, cfg in CFGS.items():
-        res, calls, frames = run(cfg)
+    for (model, nl), (name, cfg) in ((a, b) for a in MODELS.items() for b in CFGS.items()):
+        name = model + name
+        res, calls, frames = run(cfg, nl)
         kinds = {b.rstrip("0123456789.LR") for b in res}
         assert {"twintail", "skirt", "bang", "mouth_up", "mouth_lo"} <= kinds, kinds
+        assert ("hairlock" in kinds) == (nl > 0), kinds
         for b, (jerk, speed, at) in sorted(res.items()):
             if jerk > MAX_JERK:
                 bad.append(f"{name}：{b} 第 {at} 帧转动突然变了 {jerk:.2f}°（上限 {MAX_JERK}°）")
@@ -127,22 +161,46 @@ def test_moving_bones_never_jump():
 
 
 def test_engine_calls_per_frame():
-    """性能：飘荡每帧调引擎的次数。马尾 6 根每帧都设；裙摆、刘海、嘴按需要设，最多 6 + HumanFlowPerFrame（14），
+    """性能：飘荡每帧调引擎的次数。马尾 6 根（分束的 8 根）每帧都设；裙摆、刘海、嘴按需要设，最多再加 HumanFlowPerFrame（14），
     平均要少得多（悬停约 10、快飞约 13）。改了以后平均涨上去，要想清楚值不值"""
-    for name, cfg in CFGS.items():
-        res, calls, frames = run(cfg)
-        assert max(calls) <= 6 + 14, (name, max(calls))
+    for (model, nl), (name, cfg) in ((a, b) for a in MODELS.items() for b in CFGS.items()):
+        name = model + name
+        res, calls, frames = run(cfg, nl)
+        tails = 4 + 2 * nl if nl else 6   # 每边：第 1、3 节 + 第 5 节或每组一根
+        assert max(calls) <= tails + 14, (name, max(calls))
         assert sum(calls) / frames <= 12.5, (name, sum(calls) / frames)
         hover = calls[100:380]
         assert sum(hover) / len(hover) <= 12.5, (name, sum(hover) / len(hover))
 
 
 def test_tails_set_every_frame():
-    """马尾是动得最快的，必须每帧都设（不能轮流分名额）"""
-    L = lua54.LuaRuntime(unpack_returned_tuples=True)
-    L.execute(f'package.path = [[{SCRIPTS.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end; NBANGS = {NBANGS}')
-    n = L.execute(SIM.replace("function COMP:SetBoneRotationByName(n, r, sp) CUR[n] = M.rotToQuat(r) end",
-                              "CNT = {}\nfunction COMP:SetBoneRotationByName(n, r, sp) CNT[n] = (CNT[n] or 0) + 1 end")
-                  + "\nlocal fr = RUN({})\nreturn fr, CNT['twintail1.L'], CNT['twintail3.R'], CNT['twintail5.L']")
-    frames, *cnts = n
-    assert all(c == frames for c in cnts), (frames, cnts)
+    """马尾是动得最快的，必须每帧都设（不能轮流分名额）。分束的模型：第 4、5 节没权重、不设；
+    每组短骨头跟着第 3 节走，偏了才设（悬停时隔两三帧一次，快飞时几乎每帧），平顺由 test_moving_bones_never_jump 管"""
+    for nl, want, never in ((0, ["twintail1.L", "twintail3.R", "twintail5.L"], ["hairlock1.L"]),
+                            (2, ["twintail1.L", "twintail3.R"], ["twintail4.L", "twintail5.L", "twintail5.R"])):
+        L = _lua(nl)
+        L.execute(SIM.replace("function COMP:SetBoneRotationByName(n, r, sp) CUR[n] = M.rotToQuat(r) end",
+                              "CNT = {}\nfunction COMP:SetBoneRotationByName(n, r, sp) CNT[n] = (CNT[n] or 0) + 1 end"))
+        frames = L.eval("RUN({})")
+        cnt = L.globals().CNT
+        assert all(cnt[b] == frames for b in want), (nl, frames, [(b, cnt[b]) for b in want])
+        assert all(cnt[b] is None for b in never), (nl, [(b, cnt[b]) for b in never])
+        if nl:
+            locks = [cnt[f"hairlock{j}.{s}"] for j in (1, 2) for s in "LR"]
+            assert all(c and frames * 0.2 < c < frames for c in locks), (frames, locks)
+
+
+def test_hair_locks_move_apart():
+    """分束：两组发束不能完全同步（不然和整条一坨一样），但也只错开几度（不会散开、穿插）"""
+    L = _lua(2)
+    L.execute(SIM)
+    frames = L.eval("RUN({})")
+    hist = L.globals().HIST
+    diffs = []
+    for i in range(1, frames + 1):
+        r = hist[i]
+        a, b = r["hairlock1.L"], r["hairlock2.L"]
+        d = abs(sum(a[k] * b[k] for k in (1, 2, 3, 4)))
+        diffs.append(math.degrees(2 * math.acos(min(1.0, d))))
+    assert max(diffs[100:380]) > 2.0, max(diffs[100:380])   # 悬停时两组也有前后错开
+    assert max(diffs) < 25.0, max(diffs)

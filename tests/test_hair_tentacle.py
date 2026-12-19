@@ -32,7 +32,7 @@ def test_fast_flight_wind_only_blows_backward():
     M = require("uepet")
     local COMP = {}
     function COMP:IsValid() return true end
-    function COMP:GetBoneIndex(n) return 1 end
+    function COMP:GetBoneIndex(n) if n:match("^hairlock") then return -1 end return 1 end   -- v3.7：没有分束骨头
     function COMP:GetBoneRotationByName(n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end
     P = M.loadPoses(COMP, "/Game/Pets/SK_Velissea.SK_Velissea")
     ''')
@@ -60,7 +60,7 @@ def test_flow_debug_logs_both_tails():
     U.log = function(s) LOGS[#LOGS + 1] = s end
     local COMP = {}
     function COMP:IsValid() return true end
-    function COMP:GetBoneIndex(n) return 1 end
+    function COMP:GetBoneIndex(n) if n:match("^hairlock") then return -1 end return 1 end   -- v3.7：没有分束骨头
     function COMP:GetBoneRotationByName(n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end
     P = M.loadPoses(COMP, "/Game/Pets/SK_Velissea.SK_Velissea")
     for i = 1, 30 do M.flowDebug({ comp = COMP }, P, { t = i / 60, frame = i, st = { speed = 3 } }, {}) end

@@ -95,7 +95,7 @@ COMP = obj("pose", {
   GetBoneScaleByName = function() return { X = 1, Y = 1, Z = 1 } end,
   GetMaterial = function() return obj("MI", { GetFullName = function() return "/Game/MI" end }) end,
   GetNumMaterials = function() return 1 end,
-  GetBoneIndex = function(self, n) if n == "rotor" or n == "bubble" or n == "wing_l" or n == "wing_r" or n == "tail" or n:match("^ear") then return -1 end return 1 end,
+  GetBoneIndex = function(self, n) if n == "rotor" or n == "bubble" or n == "wing_l" or n == "wing_r" or n == "tail" or n:match("^ear") or n:match("^hairlock") then return -1 end return 1 end,
   GetBoneRotationByName = function(self, n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end,
   SetBoneRotationByName = function(self, n, r, sp) SETS[#SETS + 1] = { n, r } end,
 })

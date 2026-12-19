@@ -19,7 +19,7 @@ def test_tail_tips_flow_and_follow_tail3():
     local SETS = {}
     local COMP = {}
     function COMP:IsValid() return true end
-    function COMP:GetBoneIndex(n) return 1 end
+    function COMP:GetBoneIndex(n) if n:match("^hairlock") then return -1 end return 1 end   -- v3.7：没有分束骨头
     function COMP:GetBoneRotationByName(n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end
     function COMP:SetBoneRotationByName(n, r, sp) SETS[n] = (SETS[n] or 0) + 1 end
     local P = M.loadPoses(COMP, "/Game/Pets/SK_Velissea.SK_Velissea")
