@@ -1274,6 +1274,35 @@ ACTIONS = [
 ]
 
 
+# 12-19 实机：悬停、站着时她的右马尾比左马尾往外多翘十几度，再加上轻摆就像隔几秒往外翘一下。原因是这些姿势里头往她左边
+# 歪了约 4°（待机的歪头），马尾挂在头上跟着歪：左边往里收、右边往外甩。马尾该受重力往下垂，不该跟着头歪。
+# 这几段垂着的动作每一帧摆完以后，把两条马尾第 1 节绕前后轴各转一点，让左右往外张的角度一样（取两边的平均）
+SYM_TAIL_ACTS = {"float", "standfloat", "talk", "talka", "talkb", "talkc", "talkd", "talke", "doze", "look"}
+
+
+def _tail_out_deg(rig, s):
+    a = rig.pose.bones.get(f"twintail1.{s}")
+    b = rig.pose.bones.get(f"twintail{len(TAIL_PTS) - 1}.{s}")
+    if not a or not b:
+        return None
+    d = b.tail - a.head
+    out = d.x if s == "L" else -d.x
+    return math.degrees(math.atan2(out, -d.z))
+
+
+def sym_tails(rig):
+    if CREATURE:
+        return None
+    oL, oR = _tail_out_deg(rig, "L"), _tail_out_deg(rig, "R")
+    if oL is None or oR is None:
+        return None
+    m = (oL + oR) / 2
+    # 绕世界 +Y 转正角度：朝下的骨头往 -X 摆（左边往里收、右边往外）
+    rotate_bone(rig, "twintail1.L", Y, oL - m)
+    rotate_bone(rig, "twintail1.R", Y, m - oR)
+    return oL - oR
+
+
 def record_actions(rig):
     """先按原来的 A 字静止姿势算出每段动作每一帧每根骨头的姿势（骨架空间矩阵），记下来；
     换静止姿势以后再写关键帧，动作看起来不变。"""
@@ -1284,6 +1313,10 @@ def record_actions(rig):
         for f in range(frames + 1):
             ops, lift, turn = fn(f / frames)
             apply_pose(rig, ops, lift, turn)
+            if name in SYM_TAIL_ACTS:
+                diff = sym_tails(rig)
+                if f == 0 and diff is not None:
+                    print(f"{name}：两条马尾往外张的角度差 {diff:.1f}°，已拉平")
             fr.append({n: rig.pose.bones[n].matrix.copy() for n in names})
         rec.append((name, frames, fr))
     apply_pose(rig, [])

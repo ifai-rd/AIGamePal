@@ -79,3 +79,16 @@ def test_idle_sway_mostly_front_back_not_sideways():
     sy = max(abs(L.eval(f"M.flowQuat({{ kind = 'tail', k = 5, side = -1 }}, {t / 20}, 1, nil, {{ lift = 0 }}).Y")) for t in range(400))
     assert 2 * math.degrees(math.asin(sx)) < 4, "发梢往左右甩不超过 4°"
     assert sy > 2 * sx
+
+
+def test_rig_levels_hanging_tails():
+    """12-19 实机：悬停、站着时右马尾比左马尾往外多翘十几度（头歪了，马尾跟着歪）。绑骨时垂着的动作每帧把两边拉平"""
+    rig = (SCRIPTS.parents[4] / "tools/ue_pet/rig_humanoid.py").read_text(encoding="utf-8")
+    assert "def sym_tails(rig)" in rig
+    rec = rig[rig.index("def record_actions"):]
+    rec = rec[:rec.index("\ndef ", 10)]
+    assert "if name in SYM_TAIL_ACTS:" in rec and "sym_tails(rig)" in rec
+    acts = rig[rig.index("SYM_TAIL_ACTS = {"):].split("}", 1)[0]
+    for a in ("standfloat", "float", "talka"):
+        assert f'"{a}"' in acts
+    assert '"wave"' not in acts   # 举手时马尾故意让开，不拉平
