@@ -590,7 +590,7 @@ function M.pose(pet, m)
             if P and P.cur[role] then base = M.qmul(P.cur[role], base) end
             local q = M.qmul(M.rotToQuat(d), base)
             U.ok(pet.comp, "SetBoneRotationByName", FName(role), M.quatToRot(q), 1)
-            if role == "head" then pet.headQ = q end
+            if role == "head" then pet.headQ = q; pet.headD = M.rotToQuat(d) end
         end
     end
 end
@@ -1185,7 +1185,8 @@ function M.flowQuat(f, t, amp, bobHz, H)
         local pc = t * pi2 * 0.2 - f.k * lag + (f.side > 0 and 0 or 2.2)
         -- 12-19 实机排查：悬停时她的右马尾每隔几秒往外上方翘一次。虚幻组件空间里 X 朝前，绕 X 转是往左右甩，绕 Y 转才是前后摆；
         -- 原来注释写反了，大的那份幅度给了左右（发梢 ±10°，两条同向甩，总有一条往外翘）。现在左右只留小幅度，前后摆为主
-        local ax = math.rad(1 + 0.5 * f.k) * math.sin(pc) * quiet                 -- 左右（绕朝前的轴）
+        -- 12-19 晚：两边马尾拉平以后，站长又觉得站着时头发一动不动。左右幅度加回一些（发梢约 ±7°，仍比前后小）
+        local ax = math.rad(2 + 1 * f.k) * math.sin(pc) * quiet                   -- 左右（绕朝前的轴）
         local ay = math.rad(3 + 1.5 * f.k) * math.sin(pc * 0.73 + 1.3) * quiet  -- 前后（绕左右的轴）
         if L > 0 then
             -- 迎风飘（12-17 站长：往前飞时长发要扬起来、快速摆）。像旗子：频率随风速升高（相位累加，变速不跳）；
@@ -1254,10 +1255,87 @@ end
 
 -- 迎风扬起（纯 Lua，每帧一次）：H.lift 0～1 跟着她自己的速度走，用欠阻尼弹簧（头发有惯性）：
 -- 起飞时头发慢半拍才扬起，停下时落下来还会往下多甩一点再回来（后摇）。H.ph 是摆动相位，频率随风速升高
-function M.hairWind(P, m)
+-- 弹簧：x 追 target，hz 快慢，z 阻尼（小于 1 会冲过头再晃回来）。state 里存 x、v
+function M.spring(st, k, target, dt, hz, z)
+    local x, v = st[k] or 0, st[k .. "v"] or 0
+    local w = 2 * math.pi * hz
+    v = v + ((target - x) * w * w - 2 * z * w * v) * dt
+    x = x + v * dt
+    st[k], st[k .. "v"] = x, v
+    return x
+end
+
+-- 四元数 ↔ 转动向量（弧度，小角度时就是绕 X/Y/Z 各转多少）
+function M.quatToVec(q)
+    local w = math.max(-1, math.min(1, q.W))
+    local s = math.sqrt(math.max(0, 1 - w * w))
+    local a = 2 * math.acos(w)
+    if a > math.pi then a = a - 2 * math.pi end
+    if s < 1e-6 then return 0, 0, 0 end
+    return q.X / s * a, q.Y / s * a, q.Z / s * a
+end
+function M.vecToQuat(x, y, z)
+    local a = math.sqrt(x * x + y * y + z * z)
+    if a < 1e-9 then return M.ID end
+    local s = math.sin(a / 2) / a
+    return { X = x * s, Y = y * s, Z = z * s, W = math.cos(a / 2) }
+end
+
+-- 头发跟着身体动作甩（12-19 站长：站着不动时头发一动不动，有点奇怪；建议跟着人物的动作摆来摆去）。
+-- 三样都只用 Lua 里已有的数，不多调引擎：
+--   1. 头的小动作（东张西望、说话点头、待机轻晃）：马尾原来按组件空间设、不跟头转；现在跟着头转，但慢半拍、
+--      用弹簧追（阻尼小于 1），头停了马尾还会冲过去一点再晃回来
+--   2. 她自己转身：身体转得快时马尾往后拖，转完晃回来
+--   3. 起步、停下：往前加速时马尾往后甩，急停时往前甩（借迎风那根往后扬的轴，正负号都从姿势里来）
+-- HairInertia 是总倍数（0 = 关）
+function M.hairInertia(P, m, pet, H, dt)
+    local k = m.hairInertia or 1
+    if k <= 0 then
+        H.inQ, H.inF = nil, 0
+        return
+    end
+    local hz, z = m.hairInertiaHz or 1.3, m.hairInertiaDamp or 0.3
+    -- 1. 头的小动作
+    local hx, hy, hz_ = 0, 0, 0
+    if pet and pet.headD then hx, hy, hz_ = M.quatToVec(pet.headD) end
+    local lx = M.spring(H, "hx", hx, dt, hz, z)
+    local ly = M.spring(H, "hy", hy, dt, hz, z)
+    local lz = M.spring(H, "hz", hz_, dt, hz, z)
+    -- 2. 转身：身体朝向变化率（度/秒）→ 马尾绕竖轴往反方向拖，最多 20°
+    local st = m.st or {}
+    local yaw = tonumber(st.yaw)
+    local yawRate = 0
+    if yaw and H.lastYaw and not st.teleported then
+        local d = (yaw - H.lastYaw + 540) % 360 - 180
+        yawRate = d / math.max(1e-3, dt)
+    end
+    H.lastYaw = yaw
+    H.yr = (H.yr or 0) + (yawRate - (H.yr or 0)) * math.min(1, dt / 0.08)
+    local yawLag = math.max(-25, math.min(25, M.spring(H, "yl", math.max(-20, math.min(20, -H.yr * 0.12)) * k, dt, hz, z)))
+    H.inQ = M.qmul(M.rotToQuat({ Pitch = 0, Yaw = yawLag, Roll = 0 }), M.vecToQuat(lx * k, ly * k, lz * k))
+    -- 3. 起步、停下：沿朝向的加速度（厘米/秒²）。先平滑速度再求导，防一帧一帧的抖
+    local pos = st.pos
+    local af = 0
+    if pos and pos.X and yaw and H.lastPos and not st.teleported then
+        local vx, vy = (pos.X - H.lastPos.X) / dt, (pos.Y - H.lastPos.Y) / dt
+        local a = math.min(1, dt / 0.1)
+        H.vx, H.vy = (H.vx or vx) + (vx - (H.vx or vx)) * a, (H.vy or vy) + (vy - (H.vy or vy)) * a
+        local fx, fy = math.cos(math.rad(yaw)), math.sin(math.rad(yaw))
+        local vf = H.vx * fx + H.vy * fy
+        af = H.vfLast and (vf - H.vfLast) / dt or 0
+        H.vfLast = vf
+    end
+    H.lastPos = pos and { X = pos.X, Y = pos.Y } or nil
+    H.af = (H.af or 0) + (af - (H.af or 0)) * math.min(1, dt / 0.1)
+    -- 每 100 厘米/秒² 往后扬迎风轴的 0.12（快飞时的迎风最多才 0.35）；最多 ±0.5
+    H.inF = math.max(-0.6, math.min(0.6, M.spring(H, "fw", math.max(-0.5, math.min(0.5, H.af * 0.0012 * k)), dt, hz, z)))
+end
+
+function M.hairWind(P, m, pet)
     local H = P.hair or { lift = 0, v = 0, ph = 0 }
     P.hair = H
     local dt = math.min(0.1, m.dt or 1 / 60)
+    M.hairInertia(P, m, pet, H, dt)
     local sp = (m.st and m.st.speed) or 0
     local want = 0
     if (m.hairWind or 1) > 0 then
@@ -1285,7 +1363,7 @@ end
 -- 每帧轮流设 n 根飘荡骨头（切换姿势中设过的跳过）。返回设了几根
 function M.flowStep(pet, P, m, done)
     if not P or not P.flow or #P.flow == 0 then return 0 end
-    local H = M.hairWind(P, m)
+    local H = M.hairWind(P, m, pet)
     local n = math.min(#P.flow, m.flowPerFrame or 2)
     local cnt = 0
     -- 迎风时摆得快：只轮流设双马尾（6 根，每 3 帧轮一遍，约 20 次/秒，跟得上 2～3 赫兹的摆动），裙摆在飞行姿势里本来就往后飘
@@ -1325,13 +1403,17 @@ function M.flowStep(pet, P, m, done)
             local base = P.rest[f.b]
             local cq = P.cur[f.b] or (f.poseOf and P.cur[f.poseOf])
             if cq then base = M.qmul(cq, base) end
+            -- 跟着头慢半拍、转身时往后拖（hairInertia 算好的）
+            if f.kind == "tail" and H.inQ then base = M.qmul(H.inQ, base) end
             local wq = P.wind and (P.wind[f.b] or (f.poseOf and P.wind[f.poseOf]))
-            if wq and H.lift ~= 0 then
+            local inF = f.kind == "tail" and (H.inF or 0) or 0
+            if wq and (H.lift ~= 0 or inF ~= 0) then
                 -- 往后扬：快飞姿势里的扬起角度（约 20°）乘 hairWindMul（默认 1.8，满风速再扬约 35°）
                 -- 这个差是“快飞比站着多扬了多少”（下段约 45°），而快飞时本来就摆着快飞姿势，已经扬过了。
                 -- 原来再乘到两倍多叠上去，马尾翻到水平。现在最多再叠 HairWindMax（默认 0.35，约 15°）；弹簧回弹到负值时最多往前一点点
                 local mx = m.hairWindMax or 0.35
-                base = M.qmul(M.slerp(M.ID, wq, math.max(-0.2 * mx, math.min(mx, H.lift * (m.hairWindMul or 1.8)))), base)
+                -- 起步往后甩、急停往前甩（inF）叠在迎风上
+                base = M.qmul(M.slerp(M.ID, wq, math.max(-0.2 * mx, math.min(mx, H.lift * (m.hairWindMul or 1.8))) + inF), base)
             end
             base = M.qmul(M.flowQuat(f, m.t or 0, m.flowAmp, m.bobHz, H), base)
             U.ok(pet.comp, "SetBoneRotationByName", P.fname[f.b] or FName(f.b), M.quatToRot(base), 1)
