@@ -75,8 +75,8 @@ def test_skinbody_defaults():
     assert '"skinbody": "1.15,0.9,0.95,0"' in src
 
 
-def test_slot_found_by_slot_name_after_dynamic_instance():
-    """12-19 实机：材质换成动态实例后名字没有 _Skin 后缀，要按模型槽名找"""
+def test_slot_found_like_ingame():
+    """12-19 实机：GetName 返回 nil，名字要用 GetFName():ToString()；槽名表是 Lua 表，元素 :get():ToString()"""
     from lupa import lua54
     import pathlib
     S = pathlib.Path(__file__).resolve().parents[1] / "game-mod/ue4ss/Mods/SpiritPal/Scripts"
@@ -84,13 +84,20 @@ def test_slot_found_by_slot_name_after_dynamic_instance():
     L.execute(f'package.path = [[{S.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end')
     res = L.execute(r'''
     local function obj(t) t.IsValid = function() return true end; return t end
-    local mats = {}
-    for i = 0, 4 do mats[i] = obj({ GetName = function() return "MaterialInstanceDynamic_" .. i end }) end
+    local function fn(s) return { ToString = function() return s end } end
     local slots = { "Skin", "Hair", "Cloth", "Metal", "SkinBody" }
-    local arr = { ForEach = function(self, f) for i, s in ipairs(slots) do f(i, { get = function() return s end }) end end }
-    local comp = obj({ GetNumMaterials = function() return 5 end, GetMaterial = function(_, i) return mats[i] end,
-      GetMaterialSlotNames = function() return arr end })
+    local mats = {}
+    for i = 0, 4 do mats[i] = obj({ GetFName = function() return fn("MI_Velissea_" .. slots[i + 1]) end }) end
+    local comp = obj({ GetNumMaterials = function() return 5 end, GetMaterial = function(_, i) return mats[i] end })
     local M = require("uepet")
-    return M.slotIndex(comp, "Skin"), M.slotIndex(comp, "SkinBody"), M.slotIndex(comp, "Metal"), M.slotIndex(comp, "Nope")
+    local a = { M.slotIndex(comp, "Skin"), M.slotIndex(comp, "SkinBody"), M.slotIndex(comp, "Metal") }
+    -- 材质名读不出来时按槽名
+    local anon = {}
+    for i = 0, 4 do anon[i] = obj({}) end
+    local names = {}
+    for i, s in ipairs(slots) do names[i] = { get = function() return fn(s) end } end
+    local comp2 = obj({ GetNumMaterials = function() return 5 end, GetMaterial = function(_, i) return anon[i] end,
+      GetMaterialSlotNames = function() return names end })
+    return a[1], a[2], a[3], M.slotIndex(comp2, "SkinBody"), M.slotIndex(comp2, "Nope")
     ''')
-    assert tuple(res) == (0, 4, 3, None)
+    assert tuple(res) == (0, 4, 3, 4, None)

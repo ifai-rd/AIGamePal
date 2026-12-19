@@ -160,6 +160,15 @@ function M.matchCharRender(comp, player, cfg)
 end
 
 -- 名字里带 _<槽名> 的材质在第几个槽（分材质槽的包：MI_<名字>_Skin …），找不到返回 nil
+-- 虚幻对象名：UE4SS 里 GetName 不是可调的函数（12-19 实机返回 nil），用 GetFName():ToString()，不行再用 GetFullName
+function M.objName(o)
+    if not U.valid(o) then return "" end
+    local ok, s = pcall(function() return o:GetFName():ToString() end)
+    if ok and type(s) == "string" and s ~= "" then return s end
+    s = U.str(U.call(o, "GetFullName")) or U.str(U.call(o, "GetName")) or ""
+    return (s:match("([^%.%s/]+)$")) or s
+end
+
 function M.slotIndex(comp, slot)
     local n = tonumber((U.call(comp, "GetNumMaterials"))) or 1
     local want = "_" .. slot:lower()
@@ -167,36 +176,27 @@ function M.slotIndex(comp, slot)
         nm = "_" .. (nm or ""):lower()
         return nm == want or nm:sub(-#want) == want or nm:find(want .. "_", 1, true) ~= nil
     end
-    -- 12-19 实机：材质换成动态材质实例以后名字里没有 _Skin 这样的后缀了，@槽名 全部找不到。
-    -- 先按模型的材质槽名找（打包时槽名就是 Skin / SkinBody / Hair……），再看材质名、父材质名
-    local okS, names = pcall(function() return comp:GetMaterialSlotNames() end)
-    if okS and names then
-        local found
-        local function str(s)
-            if type(s) == "string" then return s end
-            local ok, r = pcall(function() return s:ToString() end)
-            return ok and r or tostring(s)
-        end
-        local okE = pcall(function()   -- 虚幻的 TArray：ForEach(下标从 1, 元素:get())
-            names:ForEach(function(i, e)
-                if not found and hit(str(e:get())) then found = i - 1 end
-            end)
-        end)
-        if not okE then
-            pcall(function()
-                for i = 1, #names do
-                    if not found and hit(str(names[i])) then found = i - 1 end
-                end
-            end)
-        end
-        if found then return found end
-    end
+    -- 12-19 实机：材质名一直读不出来（GetName 返回 nil），@槽名 全部找不到。
+    -- 按材质名（MI_Velissea_Skin……）、父材质名、模型的材质槽名依次找
     for i = 0, n - 1 do
         local m = U.call(comp, "GetMaterial", i)
         if U.valid(m) then
-            if hit(U.str(U.call(m, "GetName"))) then return i end
+            if hit(M.objName(m)) then return i end
             local par = U.field(m, "Parent")
-            if U.valid(par) and hit(U.str(U.call(par, "GetName"))) then return i end
+            if U.valid(par) and hit(M.objName(par)) then return i end
+        end
+    end
+    -- 槽名：UE4SS 返回 Lua 表，元素要先 :get() 再 :ToString()
+    local okS, names = pcall(function() return comp:GetMaterialSlotNames() end)
+    if okS and type(names) == "table" then
+        for i = 1, #names do
+            local ok, s = pcall(function()
+                local e = names[i]
+                if type(e) == "string" then return e end
+                local v = e.get and e:get() or e
+                return type(v) == "string" and v or v:ToString()
+            end)
+            if ok and hit(s) then return i - 1 end
         end
     end
     return nil
