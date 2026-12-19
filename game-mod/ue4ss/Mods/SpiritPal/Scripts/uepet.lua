@@ -887,6 +887,24 @@ function M.loadPoses(comp, path)
             flow[#flow + 1] = { b = b, kind = "tail", k = k, side = b:sub(-1) == "L" and 1 or -1 }
         end
     end
+    -- 12-19 站长：头发非常僵硬。双马尾下半截（第 4、5 节）原来不设，整截跟着第 3 节像一根棍子。
+    -- 也让它们飘；姿势表里没有这两节，转角和迎风扬起跟第 3 节一样（保持和第 3 节的相对位置），再叠自己的摆动
+    for k = 4, 5 do
+        for _, side in ipairs({ "L", "R" }) do
+            local b, up = "twintail" .. k .. "." .. side, "twintail3." .. side
+            if rest[up] then
+                for _, nm in ipairs({ b, (b:gsub("%.", "_")) }) do
+                    local idx = tonumber((U.call(comp, "GetBoneIndex", FName(nm))))
+                    local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(nm), 1) or nil
+                    if rot then
+                        rest[b], fname[b] = M.rotToQuat(rot), FName(nm)
+                        flow[#flow + 1] = { b = b, kind = "tail", k = k, side = side == "L" and 1 or -1, poseOf = up }
+                        break
+                    end
+                end
+            end
+        end
+    end
     for i = 0, 7 do
         local b = "skirt" .. i
         local idx = tonumber((U.call(comp, "GetBoneIndex", FName(b))))
@@ -1123,8 +1141,9 @@ function M.flowStep(pet, P, m, done)
         end
         if not done[f.b] then
             local base = P.rest[f.b]
-            if P.cur[f.b] then base = M.qmul(P.cur[f.b], base) end
-            local wq = P.wind and P.wind[f.b]
+            local cq = P.cur[f.b] or (f.poseOf and P.cur[f.poseOf])
+            if cq then base = M.qmul(cq, base) end
+            local wq = P.wind and (P.wind[f.b] or (f.poseOf and P.wind[f.poseOf]))
             if wq and H.lift ~= 0 then
                 -- 往后扬：快飞姿势里的扬起角度（约 20°）乘 hairWindMul（默认 1.8，满风速再扬约 35°）
                 base = M.qmul(M.slerp(M.ID, wq, H.lift * (m.hairWindMul or 1.8)), base)
