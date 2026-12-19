@@ -213,7 +213,7 @@ return {
     BlinkClosed = 0.1,          -- 闭眼时眼睛压扁到原来的多少（姿势表 pose_<名字>.lua 里写了 blinkClosed 的宠物用它自己的，比如 yolumo 0.02）
     BlinkAxis = "Y",            -- 沿哪根轴压扁（X / Y / Z / all）。骨头朝上，Blender 里是 Y；游戏里要是压错方向就换一个试
     HumanFlowPerFrame = 2,      -- 人形宠物头发、裙摆飘荡：每帧轮流设几根骨头（多了更顺，但每帧多调引擎）
-    HumanBangs = 1,             -- 刘海、鬓发短骨头轻轻飘（0 = 不动；模型绑了 bang 骨头才有；隔帧占头发飘荡的一个名额，不多调引擎）
+    HumanBangs = 1,             -- 刘海、鬓发短骨头轻轻飘（0 = 不动；模型绑了 bang 骨头才有；和头发飘荡按根数分名额，不多调引擎）
     HumanBangAmp = 1,           -- 刘海、鬓发飘动幅度（倍数）
     HumanBangSign = 1,          -- 往前飘的方向，实机看到往脸上贴就改成 -1
     HumanTalkPose = 0,          -- 1 = 说话时摆说话姿势（抬右手）。12-16 站长：不要，说话时保持漂浮

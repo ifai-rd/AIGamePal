@@ -592,10 +592,11 @@ function M.pose(pet, m)
 end
 
 -- 刘海、鬓发（12-19 站长：头发非常僵硬，刘海、鬓发一动不动）：绑骨时给每片加了一根挂在头上的短骨头（bang1…）。
--- 不多占引擎调用：隔一帧从头发飘荡的名额里让出一根给它（快飞迎风时名额全给双马尾）。只能按组件空间设，所以先算头现在比静止时转了多少（记下的最后一次设头的角度，
+-- 不多占引擎调用：从头发飘荡的名额里按根数比例分一部分给它（快飞迎风时名额全给双马尾）。
+-- 12-19 站长：刘海飘得很卡。原来隔帧才让一根，9 根轮一遍要 18 帧（每根每秒只动约 5 次）；按比例分后和双马尾一样勤。只能按组件空间设，所以先算头现在比静止时转了多少（记下的最后一次设头的角度，
 -- 不多调引擎），再叠这片自己的小摆动：平时发梢只往前、往外轻轻飘（不往脸上贴），快飞时被风吹得多一点。
 -- 虚幻组件空间里 +X 朝前、Y 是左右（导出时转了 90°，见 rig_humanoid.export_pose_lib）
-function M.bangStep(pet, P, m)
+function M.bangStep(pet, P, m, k)
     local B = P and P.bangs
     if not B or #B == 0 or m.bangs == false then return 0 end
     local hr = P.rest.head or (pet.bones and pet.bones.head)
@@ -607,7 +608,7 @@ function M.bangStep(pet, P, m)
     local amp, sign = m.bangAmp or 1, m.bangSign or 1
     local t = m.t or 0
     local n = 0
-    do
+    for _ = 1, math.min(k or 1, #B) do
         P.bangAt = (P.bangAt or 0) % #B + 1
         local b = B[P.bangAt]
         -- 往前飘（绕左右轴）：0～3°慢慢起伏，各片错开；风大时再往前 8°
@@ -1197,8 +1198,14 @@ function M.flowStep(pet, P, m, done)
     if fast then list = P.tailFlow end
     local sk = fast and H.lift > 0.5 and (m.skirtWind or 1) > 0 and P.skirtFlow and #P.skirtFlow > 0
     if sk then n = n + 1 end
-    local bang = not fast and P.bangs and #P.bangs > 0 and m.bangs ~= false and ((m.frame or 0) % 2) == 0 and n > 1
-    if bang then n = n - 1 end
+    -- 刘海和头发、裙摆按根数分名额（小数部分攒到下一帧），每根骨头刷新得一样勤；每帧总调用数不变
+    local bang = 0
+    if not fast and P.bangs and #P.bangs > 0 and m.bangs ~= false then
+        P.bangAcc = (P.bangAcc or 0) + n * #P.bangs / (#P.bangs + #P.flow)
+        bang = math.min(n, math.floor(P.bangAcc))
+        P.bangAcc = P.bangAcc - bang
+        n = n - bang
+    end
     for j = 1, n do
         local f
         if sk and j == n then
@@ -1225,7 +1232,7 @@ function M.flowStep(pet, P, m, done)
             cnt = cnt + 1
         end
     end
-    if bang then cnt = cnt + M.bangStep(pet, P, m) end
+    if bang > 0 then cnt = cnt + M.bangStep(pet, P, m, bang) end
     return cnt
 end
 

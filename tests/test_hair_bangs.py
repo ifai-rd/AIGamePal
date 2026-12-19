@@ -61,7 +61,7 @@ def test_rig_finds_bangs_by_tip():
 
 
 def test_bangs_share_flow_budget():
-    """刘海隔帧占头发飘荡的一个名额：每帧总调用数不变"""
+    """刘海按根数和头发分名额：每帧总调用数不变，刘海每根刷新得和头发一样勤（12-19 站长：刘海飘得卡）"""
     L = new_lua()
     res = L.execute(r'''
     local M = require("uepet")
@@ -73,20 +73,27 @@ def test_bangs_share_flow_budget():
     function COMP:SetBoneRotationByName(n, r, sp) SETS[#SETS + 1] = n end
     local P = M.loadPoses(COMP, "/Game/Pets/SK_Velissea.SK_Velissea")
     local pet = { comp = COMP, poses = P }
-    local per, bangs = {}, 0
+    local per, bangs, last, gap, hair = {}, 0, {}, 0, 0
     for i = 1, 120 do
       SETS = {}
       M.flowStep(pet, P, { t = i / 60, dt = 1 / 60, frame = i, flowPerFrame = 6, st = { speed = 0 } }, {})
       per[#per + 1] = #SETS
-      for _, n in ipairs(SETS) do if n:match("^bang") then bangs = bangs + 1 end end
+      for _, n in ipairs(SETS) do
+        if n:match("^bang") then bangs = bangs + 1 else hair = hair + 1 end
+        if i > 20 and last[n] then gap = math.max(gap, i - last[n]) end
+        last[n] = i
+      end
     end
     local mx = 0
     for _, v in ipairs(per) do mx = math.max(mx, v) end
-    return mx, bangs
+    return mx, bangs, gap, #P.bangs, #P.flow, hair
     ''')
-    mx, bangs = res
+    mx, bangs, gap, nb, nf, hair = res
     assert mx == 6, mx
-    assert bangs == 60, bangs
+    assert nb > 0
+    # 每根骨头（刘海或头发）大约每 (nb+nf)/6 帧刷新一次
+    assert abs(bangs / nb - hair / nf) <= 1.5, (bangs, nb, hair, nf)
+    assert gap <= -(-(nb + nf) // 6) + 1, gap
 
 
 def test_bang_and_neck_weights_applied_in_girl_rig():
