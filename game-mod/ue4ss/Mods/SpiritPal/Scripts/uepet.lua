@@ -1068,7 +1068,17 @@ function M.loadPoses(comp, path)
             if a and b then
                 local qa = { X = a[1], Y = a[2], Z = a[3], W = a[4] }
                 local qb = { X = -b[1], Y = -b[2], Z = -b[3], W = b[4] }   -- 站立姿势取逆
-                wind[f.b] = M.qmul(qa, qb)
+                local w = M.qmul(qa, qb)
+                -- 12-19 实机：快飞时两条马尾被甩到头两侧、几乎水平，像两根粗角。原来这个差里还含着快飞时整个身体的前倾
+                -- （快飞姿势本身已经倾过了，再叠一遍就翻倍），还有往外、往侧面的分量。先扣掉头的转角，
+                -- 再只留绕左右轴（虚幻组件空间 Y）往后扬的部分：风只把马尾往身后吹，不往两边甩
+                local ha, hb = pf.head, ps.head
+                if ha and hb then
+                    local dh = M.qmul({ X = ha[1], Y = ha[2], Z = ha[3], W = ha[4] }, { X = -hb[1], Y = -hb[2], Z = -hb[3], W = hb[4] })
+                    w = M.qmul(w, { X = -dh.X, Y = -dh.Y, Z = -dh.Z, W = dh.W })
+                end
+                local nrm = math.sqrt(w.Y * w.Y + w.W * w.W)
+                if nrm > 1e-6 then wind[f.b] = { X = 0, Y = w.Y / nrm, Z = 0, W = w.W / nrm } end
             end
         end
     end
@@ -1306,7 +1316,10 @@ function M.flowStep(pet, P, m, done)
             local wq = P.wind and (P.wind[f.b] or (f.poseOf and P.wind[f.poseOf]))
             if wq and H.lift ~= 0 then
                 -- 往后扬：快飞姿势里的扬起角度（约 20°）乘 hairWindMul（默认 1.8，满风速再扬约 35°）
-                base = M.qmul(M.slerp(M.ID, wq, H.lift * (m.hairWindMul or 1.8)), base)
+                -- 这个差是“快飞比站着多扬了多少”（下段约 45°），而快飞时本来就摆着快飞姿势，已经扬过了。
+                -- 原来再乘到两倍多叠上去，马尾翻到水平。现在最多再叠 HairWindMax（默认 0.35，约 15°）；弹簧回弹到负值时最多往前一点点
+                local mx = m.hairWindMax or 0.35
+                base = M.qmul(M.slerp(M.ID, wq, math.max(-0.2 * mx, math.min(mx, H.lift * (m.hairWindMul or 1.8)))), base)
             end
             base = M.qmul(M.flowQuat(f, m.t or 0, m.flowAmp, m.bobHz, H), base)
             U.ok(pet.comp, "SetBoneRotationByName", P.fname[f.b] or FName(f.b), M.quatToRot(base), 1)

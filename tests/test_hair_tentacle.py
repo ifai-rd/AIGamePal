@@ -1,4 +1,5 @@
 """12-19 站长：两条双马尾像巨大的触手。原来每节比上一节慢 0.9 弧度，整条扭成 S 形；默认改成 0.15，整条一起荡、发梢慢一点。"""
+import math
 import pathlib
 from lupa import lua54
 
@@ -21,3 +22,28 @@ def corr(lag):
 def test_tail_swings_as_one_by_default():
     assert corr(None) > 0.8, "默认：发根和发梢基本同向荡"
     assert corr(0.9) < 0, "旧的 0.9：发根和发梢反着摆，就是 S 形"
+
+
+def test_fast_flight_wind_only_blows_backward():
+    """12-19 实机：快飞时两条马尾被甩到头两侧、几乎水平。风只留绕左右轴往后扬的部分，在快飞姿势上最多再扬约 15°"""
+    L = lua54.LuaRuntime(unpack_returned_tuples=True)
+    L.execute(f'package.path = [[{SCRIPTS.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end')
+    L.execute(r'''
+    M = require("uepet")
+    local COMP = {}
+    function COMP:IsValid() return true end
+    function COMP:GetBoneIndex(n) return 1 end
+    function COMP:GetBoneRotationByName(n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end
+    P = M.loadPoses(COMP, "/Game/Pets/SK_Velissea.SK_Velissea")
+    ''')
+    n = 0
+    for b in ("twintail1.L", "twintail3.L", "twintail5.R"):
+        w = L.eval(f'P.wind["{b}"]')
+        if w is None:
+            continue
+        n += 1
+        assert w.X == 0 and w.Z == 0
+        assert 0.35 * 2 * math.degrees(math.acos(min(1, abs(w.W)))) < 20, "默认最多再扬约 15°"
+    assert n >= 2
+    src = (SCRIPTS / "uepet.lua").read_text(encoding="utf-8")
+    assert "math.min(mx, H.lift * (m.hairWindMul or 1.8))" in src and "m.hairWindMax or 0.35" in src
