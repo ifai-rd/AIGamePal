@@ -161,6 +161,16 @@ if not CREATURE and FINGER_CURL > 0:
     _k = _h + (_t - _h) * FINGER_KNUCKLE
     JOINTS["hand.L"] = (tuple(_h), tuple(_k))
     JOINTS["fingers.L"] = (tuple(_k), tuple(_t))
+# 刘海、鬓发短骨头（12-19 站长：头发非常僵硬，刘海、鬓发一动不动）。按模型给发梢位置（米，A 字站姿），
+# 绑骨时找发梢落在哪个独立零件上，从零件离发梢最远的点（发根）到发梢放一根骨头，挂在头上。
+# 游戏里在头的局部空间里轻轻摆（不会和脸分开）。位置来自 GPT 的交接说明（assets/pets/velissea/HANDOFF.md v3.4）
+BANG_TIPS = {
+    "velissea": [(0.0095, -0.1135, 1.3752), (0.0128, -0.1129, 1.3844), (-0.0442, -0.1036, 1.3985),
+                 (0.0642, -0.0921, 1.3965), (-0.0642, -0.0921, 1.3965),
+                 (0.0586, -0.0836, 1.3288), (-0.0586, -0.0836, 1.3288),
+                 (0.0512, -0.0542, 1.2998), (-0.0512, -0.0542, 1.2998)],
+}.get(NAME.lower(), [])
+BANGS = []   # 找到的：(骨头名, 发根, 发梢, 零件顶点下标)
 # 双马尾骨链：从发圈往下沿发束中心
 TAIL_PTS = [(0.146, 0.078, 1.494), (0.182, 0.104, 1.407), (0.21, 0.121, 1.27),
             (0.27, 0.165, 1.132), (0.298, 0.176, 1.007), (0.312, 0.171, 0.88)]
@@ -541,8 +551,52 @@ def build_armature(eyes=None, rotor_at=None, doze=None):
         add(f"skirt{i}", h, t, "skirt")
     for side, piv in (eyes or {}).items():   # 眼睛骨头：头在压扁中心，尾巴朝上（游戏里压扁沿骨头方向那根轴）
         add(f"eye.{side}", piv, (piv[0], piv[1], piv[2] + 0.02), "head")
+    for nm, r, tp, _ in BANGS:
+        add(nm, tuple(r), tuple(tp), "head")
     bpy.ops.object.mode_set(mode="OBJECT")
     return rig
+
+
+def find_bangs(co, parts):
+    """按 BANG_TIPS 找刘海、鬓发零件：发梢 6 毫米内有顶点的独立零件；发根取零件里离发梢最远的点"""
+    BANGS.clear()
+    used = set()
+    for i, tip in enumerate(BANG_TIPS, 1):
+        tip = np.array(tip)
+        best = None
+        for j, pt in enumerate(parts):
+            if j in used or len(pt) > 3000:
+                continue
+            d = float(np.linalg.norm(co[pt] - tip, axis=1).min())
+            if d < 0.006 and (best is None or d < best[0]):
+                best = (d, j)
+        if best is None:
+            print(f"刘海/鬓发 {i}：发梢 {tuple(tip)} 附近没找到零件，跳过")
+            continue
+        used.add(best[1])
+        pt = np.array(parts[best[1]])
+        far = co[pt][np.argmax(np.linalg.norm(co[pt] - tip, axis=1))]
+        BANGS.append((f"bang{i}", far, tip, pt))
+    if BANG_TIPS:
+        print("刘海/鬓发短骨头：", len(BANGS), "根", [(n, len(pt)) for n, _, _, pt in BANGS])
+
+
+def skin_bangs(obj):
+    """刘海、鬓发：发根跟头，往发梢渐渐交给自己的短骨头"""
+    co = np.array([v.co[:] for v in obj.data.vertices])
+    for nm, r, tp, pt in BANGS:
+        d = tp - r
+        t = np.clip((co[pt] - r) @ d / (d @ d), 0, 1)
+        w = np.clip((t - 0.1) / 0.5, 0, 1)
+        w = w * w * (3 - 2 * w)
+        for g in obj.vertex_groups:
+            g.remove(pt.tolist())
+        hg, bg = obj.vertex_groups[N("head")], obj.vertex_groups[nm]
+        for vi, wi in zip(pt.tolist(), w.tolist()):
+            if wi < 0.999:
+                hg.add([vi], 1 - wi, "REPLACE")
+            if wi > 0.001:
+                bg.add([vi], wi, "REPLACE")
 
 
 def seg_dist(p, a, b):
@@ -1409,6 +1463,7 @@ def rig_creature(obj):
     bpy.ops.object.parent_set(type="ARMATURE_AUTO")
     for b in off:
         b.use_deform = b.name != "root"
+    skin_bangs(obj)
     for side, ids in eyes.items():   # 眼珠只跟自己的骨头（头转它跟着转）
         if "eye." + side not in obj.vertex_groups:
             obj.vertex_groups.new(name="eye." + side)
@@ -1688,8 +1743,10 @@ def rig_girl(obj):
     print("部件分类：", {k: len(v) for k, v in sorted(groups.items())})
     groups["hips"] = add_hips(obj, co, kinds, parts)
     co = np.array([v.co[:] for v in obj.data.vertices])
-    eyes, balls = eye_parts(obj, loose_parts(obj))
+    lp = loose_parts(obj)
+    eyes, balls = eye_parts(obj, lp)
     print("眼睛：", {k: len(v) for k, v in eyes.items()} or "没找到（EYE_UV 不对？），不加眨眼骨头")
+    find_bangs(co, lp)
     rig = build_armature({k: eye_pivot(co, balls[k]) for k in eyes})
     skin(obj, rig, co, groups)
     torso_parts = [pt for k, pt in zip(kinds, parts) if k == "torso"]

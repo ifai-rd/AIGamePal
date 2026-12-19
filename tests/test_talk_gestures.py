@@ -92,7 +92,7 @@ def test_skip_same_only_when_turned_on():
     L, names = _switch_names(skip=True)
     assert names.get("forearm.L", 0) > 0 and names.get("forearm.R", 0) > 0, names
     roles = set(dict(L.eval("PET.bones or {}").items()))
-    unmoved = [n for n in names if n not in roles and not n.startswith(("forearm", "twintail", "skirt"))]
+    unmoved = [n for n in names if n not in roles and not n.startswith(("forearm", "twintail", "skirt", "bang"))]
     assert not unmoved, ("打开 PoseSkipSame 时不动的骨头也设了", unmoved)
 
 

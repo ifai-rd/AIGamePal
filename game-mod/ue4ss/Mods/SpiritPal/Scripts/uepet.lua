@@ -556,8 +556,40 @@ function M.pose(pet, m)
             if P and P.cur[role] then base = M.qmul(P.cur[role], base) end
             local q = M.qmul(M.rotToQuat(d), base)
             U.ok(pet.comp, "SetBoneRotationByName", FName(role), M.quatToRot(q), 1)
+            if role == "head" then pet.headQ = q end
         end
     end
+end
+
+-- 刘海、鬓发（12-19 站长：头发非常僵硬，刘海、鬓发一动不动）：绑骨时给每片加了一根挂在头上的短骨头（bang1…）。
+-- 不多占引擎调用：隔一帧从头发飘荡的名额里让出一根给它（快飞迎风时名额全给双马尾）。只能按组件空间设，所以先算头现在比静止时转了多少（记下的最后一次设头的角度，
+-- 不多调引擎），再叠这片自己的小摆动：平时发梢只往前、往外轻轻飘（不往脸上贴），快飞时被风吹得多一点。
+-- 虚幻组件空间里 +X 朝前、Y 是左右（导出时转了 90°，见 rig_humanoid.export_pose_lib）
+function M.bangStep(pet, P, m)
+    local B = P and P.bangs
+    if not B or #B == 0 or m.bangs == false then return 0 end
+    local hr = P.rest.head or (pet.bones and pet.bones.head)
+    if not hr then return 0 end
+    local hq = pet.headQ or hr
+    local delta = M.qmul(hq, { X = -hr.X, Y = -hr.Y, Z = -hr.Z, W = hr.W })
+    local H = P.hair or {}
+    local lift = math.max(0, math.min(1.3, H.lift or 0))
+    local amp, sign = m.bangAmp or 1, m.bangSign or 1
+    local t = m.t or 0
+    local n = 0
+    do
+        P.bangAt = (P.bangAt or 0) % #B + 1
+        local b = B[P.bangAt]
+        -- 往前飘（绕左右轴）：0～3°慢慢起伏，各片错开；风大时再往前 8°
+        local fwd = math.rad(1.5 + 1.5 * math.sin(t * 2 * math.pi * 0.35 + b.i * 1.3) + 8 * lift) * amp
+        local side = math.rad(1.0) * amp * math.sin(t * 2 * math.pi * 0.27 + b.i * 2.1)
+        local qa = { X = 0, Y = -sign * math.sin(fwd / 2), Z = 0, W = math.cos(fwd / 2) }
+        local qb = { X = math.sin(side / 2), Y = 0, Z = 0, W = math.cos(side / 2) }
+        local q = M.qmul(delta, M.qmul(M.qmul(qa, qb), b.rest))
+        U.ok(pet.comp, "SetBoneRotationByName", b.fn, M.quatToRot(q), 1)
+        n = n + 1
+    end
+    return n
 end
 
 -- 材质排查（PetMatProbe=1，默认关）：12-16 站长说她的衣服像半透明、背景从身后透过来。
@@ -915,7 +947,15 @@ function M.loadPoses(comp, path)
             flow[#flow + 1] = { b = b, kind = "skirt", a = 2 * math.pi * i / 8, i = i }
         end
     end
+    local bangs = {}
+    for i = 1, 16 do
+        local b = "bang" .. i
+        local idx = tonumber((U.call(comp, "GetBoneIndex", FName(b))))
+        local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(b), 1) or nil
+        if rot then bangs[#bangs + 1] = { b = b, i = i, fn = FName(b), rest = M.rotToQuat(rot) } end
+    end
     local note = table.concat(names, " ") .. "（" .. #bones .. " 根骨头，飘荡 " .. #flow .. " 根"
+        .. (#bangs > 0 and ("，刘海鬓发 " .. #bangs .. " 根") or "")
         .. (#missing > 0 and ("，找不到 " .. table.concat(missing, " ")) or "") .. "）"
     local flowOf, tailFlow, skirtFlow = {}, {}, {}
     for _, f in ipairs(flow) do
@@ -937,7 +977,7 @@ function M.loadPoses(comp, path)
         end
     end
     return { lib = lib, bones = bones, rest = rest, fname = fname, flow = flow, flowOf = flowOf, tailFlow = tailFlow,
-        skirtFlow = skirtFlow, wind = wind, flowAt = 0, tailAt = 0, skirtAt = 0, cur = {}, from = {}, to = false, t = 1 }, note
+        skirtFlow = skirtFlow, wind = wind, bangs = bangs, flowAt = 0, tailAt = 0, skirtAt = 0, cur = {}, from = {}, to = false, t = 1 }, note
 end
 
 -- 现在该摆哪个姿势（纯 Lua）。nil = 静止姿势
@@ -1127,6 +1167,8 @@ function M.flowStep(pet, P, m, done)
     if fast then list = P.tailFlow end
     local sk = fast and H.lift > 0.5 and (m.skirtWind or 1) > 0 and P.skirtFlow and #P.skirtFlow > 0
     if sk then n = n + 1 end
+    local bang = not fast and P.bangs and #P.bangs > 0 and m.bangs ~= false and ((m.frame or 0) % 2) == 0 and n > 1
+    if bang then n = n - 1 end
     for j = 1, n do
         local f
         if sk and j == n then
@@ -1153,6 +1195,7 @@ function M.flowStep(pet, P, m, done)
             cnt = cnt + 1
         end
     end
+    if bang then cnt = cnt + M.bangStep(pet, P, m) end
     return cnt
 end
 
@@ -1308,6 +1351,7 @@ function M.poseStep(pet, P, m)
         local base = M.qmul(q, P.rest[b])
         if pet.bones and pet.bones[b] and m.part then base = M.qmul(M.rotToQuat(M.poseSway(P, b, m.part(b))), base) end
         U.ok(pet.comp, "SetBoneRotationByName", P.fname[b] or FName(b), M.quatToRot(base), 1)
+        if b == "head" then pet.headQ = base end
         done[b] = true
         ::continue::
       end
