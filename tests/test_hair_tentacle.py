@@ -68,3 +68,14 @@ def test_flow_debug_logs_both_tails():
     logs = list(L.eval("LOGS").values())
     assert 3 <= len(logs) <= 6
     assert "L 朝向" in logs[0] and "R 朝向" in logs[0] and "风" in logs[0] and "速度" in logs[0]
+
+
+def test_idle_sway_mostly_front_back_not_sideways():
+    """12-19 实机：悬停时她的右马尾每隔几秒往外翘。绕朝前的轴（X，往左右甩）只留小幅度，前后（绕 Y）为主"""
+    L = lua54.LuaRuntime(unpack_returned_tuples=True)
+    L.execute(f'package.path = [[{SCRIPTS.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end')
+    L.execute('M = require("uepet")')
+    sx = max(abs(L.eval(f"M.flowQuat({{ kind = 'tail', k = 5, side = -1 }}, {t / 20}, 1, nil, {{ lift = 0 }}).X")) for t in range(400))
+    sy = max(abs(L.eval(f"M.flowQuat({{ kind = 'tail', k = 5, side = -1 }}, {t / 20}, 1, nil, {{ lift = 0 }}).Y")) for t in range(400))
+    assert 2 * math.degrees(math.asin(sx)) < 4, "发梢往左右甩不超过 4°"
+    assert sy > 2 * sx

@@ -1183,14 +1183,16 @@ function M.flowQuat(f, t, amp, bobHz, H)
         -- 真头发重，整条一起荡、只有发梢慢一点。每节的相位差改成 HairWaveLag（默认 0.15，发梢比发根慢约 35°）
         local lag = H and H.waveLag or 0.15
         local pc = t * pi2 * 0.2 - f.k * lag + (f.side > 0 and 0 or 2.2)
-        local ax = math.rad(3 + 1.5 * f.k) * math.sin(pc) * quiet                 -- 前后
-        local ay = math.rad(2.5 + 1 * f.k) * math.sin(pc * 0.73 + 1.3) * quiet  -- 左右
+        -- 12-19 实机排查：悬停时她的右马尾每隔几秒往外上方翘一次。虚幻组件空间里 X 朝前，绕 X 转是往左右甩，绕 Y 转才是前后摆；
+        -- 原来注释写反了，大的那份幅度给了左右（发梢 ±10°，两条同向甩，总有一条往外翘）。现在左右只留小幅度，前后摆为主
+        local ax = math.rad(1 + 0.5 * f.k) * math.sin(pc) * quiet                 -- 左右（绕朝前的轴）
+        local ay = math.rad(3 + 1.5 * f.k) * math.sin(pc * 0.73 + 1.3) * quiet  -- 前后（绕左右的轴）
         if L > 0 then
             -- 迎风飘（12-17 站长：往前飞时长发要扬起来、快速摆）。像旗子：频率随风速升高（相位累加，变速不跳）；
-            -- 一道波从发根传到发梢，越往发梢摆得越大；左右两束错开
+            -- 一道波从发根传到发梢，越往发梢摆得越大；左右两束错开。上下拍为主，左右只拍一半
             local ph = (H.ph or 0) - f.k * lag * 1.2 + (f.side > 0 and 0 or 1.9)
-            ax = ax + math.rad(H.flapDeg or 6) * (0.4 + 0.35 * f.k) * L * math.sin(ph)
-            ay = ay + math.rad((H.flapDeg or 6) * 0.6) * (0.4 + 0.3 * f.k) * L * math.sin(ph * 0.83 + 1.3)
+            ay = ay + math.rad(H.flapDeg or 6) * (0.4 + 0.35 * f.k) * L * math.sin(ph)
+            ax = ax + math.rad((H.flapDeg or 6) * 0.5) * (0.4 + 0.3 * f.k) * L * math.sin(ph * 0.83 + 1.3)
         end
         ax, ay = ax * amp, ay * amp
         local sx, sy = math.sin(ax / 2), math.sin(ay / 2)
