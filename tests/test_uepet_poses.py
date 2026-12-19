@@ -113,7 +113,8 @@ def test_engine_calls_only_while_switching():
     after = L.eval("RUN(PET, 60, { speed = 0 }, false, nil, 180)")
     assert after <= 60 * (nroles // 2 + 1 + nevery), after
     per_frame_switch = switch / 120
-    assert per_frame_switch <= nroles // 2 + 1 + nevery + nb / 3 + 1, per_frame_switch
+    # 12-19：切换中姿势表的骨头每帧全设（隔帧轮流会一跳一跳），只在切换的零点几秒里
+    assert per_frame_switch <= nroles // 2 + 1 + nevery + nb + 1, per_frame_switch
     print(f"平时每帧 {after / 60:.1f} 次，切换时每帧 {per_frame_switch:.1f} 次（{nb} 根骨头隔帧设）")
 
 

@@ -618,6 +618,11 @@ function M.pose(pet, m)
             if att and role == "head" then
                 d = { Pitch = (d.Pitch or 0) + att.Pitch, Yaw = (d.Yaw or 0) + att.Yaw, Roll = (d.Roll or 0) + att.Roll }
             end
+            if role == "head" and m.nod then
+                -- 点一下头（情绪）：sin² 曲线，起止速度都是 0
+                local s = math.sin(math.pi * math.max(0, math.min(1, m.nod)))
+                d = { Pitch = (d.Pitch or 0) - (m.nodDeg or 5) * s * s, Yaw = d.Yaw or 0, Roll = d.Roll or 0 }
+            end
             local base = pet.bones[role]
             if P and P.cur[role] then base = M.qmul(P.cur[role], base) end
             local q = M.qmul(M.rotToQuat(d), base)
@@ -1707,8 +1712,10 @@ function M.poseStep(pet, P, m)
     end
     if P.t >= 1 then return done end
     P.t = math.min(1, P.t + (m.dt or 1 / 60) / math.max(0.05, P.blendNow or m.blend or 0.45))
-    -- 姿势表约 17 根骨头（含双马尾三节）：切换中每帧轮流设三分之一，最后一下全设
-    local grp = P.t < 1 and ((m.frame or 0) % 3) or nil
+    -- 姿势表约 17 根骨头（含双马尾三节）。原来切换中每帧轮流设三分之一（每根隔两帧动一下）。
+    -- 12-19 站长：刚开始说话时“噔”一下——说话的手势一抬手就是切换，手臂、手指隔帧一跳。按卡顿规则改成切换中每帧全设
+    -- （只在切换的零点几秒里，每帧多十来次引擎调用）
+    local grp = nil
     local k = P.t * P.t * (3 - 2 * P.t)
     -- 前摇后摇（12-17 站长：脚嗖一下抬上去就飞走了）：起飞时身子先倾、腿晚一点跟上；落停时腿先垂下、身子后回正。
     -- legLag 是晚的那部分晚多少（比例），不像一下子整个人折过去

@@ -638,9 +638,16 @@ function Follow:step(dt, input)
         * (input.bobScale or 1)   -- 人形宠物上下飘得小一点（12-16 站长：晃荡幅度太大）
         * (1 - self.walkBlend)
     local hopZ = 0
+    self.nodK = nil
     if self.hop > 0 then
         local k = 1 - self.hop / 0.45
-        hopZ = sin(k * pi) * 28 * (1 - 0.6 * self.walkBlend)
+        if input.noFlap then
+            -- 12-19 站长：刚开始说话时“噔”一下。每句话带的情绪（开心、得意…）会让她原地蹦 28 厘米，0.45 秒弹起落下，
+            -- 起落都很急。蹦一下是给小飞鱼那种模型的，人形角色不蹦，改成轻轻点一下头（uepet 按 nod 的进度做）
+            self.nodK = k
+        else
+            hopZ = sin(k * pi) * 28 * (1 - 0.6 * self.walkBlend)
+        end
         self.hop = max(0, self.hop - dt)
     end
 
@@ -695,10 +702,13 @@ function Follow:step(dt, input)
         v = v + ((self.glanceHeadWant or 0) - x) * w * w * h - 2 * w * v * h
         self.glanceHead, self.glanceHeadV = x + v * h, v
     end
-    local turn = min(1, dt * c.TurnRate)
-    local dyaw = angleDelta(self.yaw, wantYaw) * turn
-    local maxTurn = (c.MaxTurnSpeed or 300) * dt                  -- 转头再快也有个上限，大角度转身不会“甩”过去
-    self.yaw = self.yaw + math.max(-maxTurn, math.min(maxTurn, dyaw))
+    -- 转身：想转的速度 = 差多少 × TurnRate，最快 MaxTurnSpeed（大角度转身不会“甩”过去）。
+    -- 12-19 站长：刚开始说话时“噔”一下。开口时要朝主角转，原来转身速度第一帧就从 0 跳到最快，看着一顿；
+    -- 现在转身速度用 TurnSmooth 秒（默认 0.05，和 TurnRate 5 配成临界阻尼，不会转过头）追上去，起步、停下都是渐变的
+    local maxRate = c.MaxTurnSpeed or 300
+    local wantRate = math.max(-maxRate, math.min(maxRate, angleDelta(self.yaw, wantYaw) * c.TurnRate))
+    self.yawRate = (self.yawRate or 0) + (wantRate - (self.yawRate or 0)) * min(1, dt / math.max(0.01, c.TurnSmooth or 0.05))
+    self.yaw = self.yaw + self.yawRate * dt
 
     -- 前倾/侧倾：按自身速度和加速度
     local fwdx, fwdy = cos(rad(self.yaw)), sin(rad(self.yaw))
@@ -806,6 +816,7 @@ function Follow:step(dt, input)
         lag = len3(target.X - p.X, target.Y - p.Y, 0), -- 她离自己该在的位置还差多远（厘米，水平）
         walk = self.walkBlend, step = self.stepPhase,
         talking = input.talking and true or false,
+        nod = self.nodK,                             -- 人形宠物收到开心、得意这类情绪时点一下头的进度（0～1，没有就是 nil）
         glanceHead = self.glanceHead or 0,           -- 看一眼时头额外转的角度（人形宠物，见 idleYaw 的 gl）   -- 在说话（整句话期间一直为真；头部挤压是一跳一跳的，不能拿来判断）
     }
 end

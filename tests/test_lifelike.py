@@ -186,3 +186,55 @@ def test_head_steady_while_talking_with_gestures():
     assert max(steps) < 2.0, max(steps)
     jerk = max(abs(steps[i] - steps[i - 1]) for i in range(1, len(steps)))
     assert jerk < 1.0, jerk
+
+
+def test_turn_starts_smoothly():
+    """12-19 站长：刚开始说话时“噔”一下。开口要朝主角转身，转身速度不能第一帧就跳到最快"""
+    src = (SCRIPTS / "follow.lua").read_text(encoding="utf-8")
+    assert "self.yawRate = (self.yawRate or 0) + (wantRate - (self.yawRate or 0))" in src
+    # 同样的算法：从静止开始转 40°，每帧的转动逐渐加快、不跳，也不转过头
+    yaw, rate, dt, want = 0.0, 0.0, 1 / 95, 40.0
+    steps = []
+    for _ in range(190):
+        wr = max(-300, min(300, (want - yaw) * 5.0))
+        rate += (wr - rate) * min(1, dt / 0.05)
+        y0, yaw = yaw, yaw + rate * dt
+        steps.append(yaw - y0)
+    assert steps[0] < 0.6, steps[0]   # 原来第一帧就转 2.1°
+    assert max(abs(steps[i] - steps[i - 1]) for i in range(1, len(steps))) < 0.6
+    assert yaw <= want + 0.5
+
+
+def test_pose_switch_sets_every_frame():
+    """切换姿势（说话手势抬手）时姿势表的骨头每帧都设，不再隔两帧一跳"""
+    L = build_pet()
+    L.execute("RUN(200)")
+    cnt, _ = L.eval("RUN(60, { talking = true, talkGesture = true, gestureEvery = 1.2, gestureRest = 0.3 })")
+    cnt = dict(cnt.items())
+    assert cnt.get("forearm.L", 0) >= 40 or cnt.get("forearm.R", 0) >= 40, cnt
+
+
+def test_human_emote_nods_instead_of_hop():
+    """12-19 站长：刚开始说话时“噔”一下——每句话带的情绪让她原地蹦 28 厘米。人形宠物改成点一下头，不蹦"""
+    L = new_lua()
+    L.execute('F = require("follow")')
+    src = (SCRIPTS / "follow.lua").read_text(encoding="utf-8")
+    assert "if input.noFlap then" in src and "self.nodK = k" in src
+    body = (SCRIPTS / "body.lua").read_text(encoding="utf-8")
+    assert "nod = st and st.nod" in body
+    # 点头：头的俯仰按 sin² 走，起止平顺，最大 nodDeg
+    L2 = build_pet()
+    L2.execute("RUN(200)")
+    L2.execute(r'''
+    PITCH = {}
+    local orig = COMP.SetBoneRotationByName
+    COMP.SetBoneRotationByName = function(self, n, r, sp) if n == "head" then PITCH[#PITCH + 1] = r.Pitch end orig(self, n, r, sp) end
+    for i = 1, 43 do
+      P.pose(PET, { part = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end, frame = 200 + i, t = 300, dt = 1 / 95,
+        st = { speed = 0 }, blend = 0.45, hold = 0, attention = 0, breathDeg = 0, nod = (i - 1) / 42, nodDeg = 5 })
+    end
+    ''')
+    p = L2.eval("PITCH")
+    ps = [p[i] for i in range(1, len(p) + 1)]
+    assert abs(ps[0] - ps[-1]) < 0.05 and 4 < max(abs(x - ps[0]) for x in ps) < 6, (ps[0], ps[-1])
+    assert max(abs(ps[i] - ps[i - 1]) for i in range(1, len(ps))) < 0.5
