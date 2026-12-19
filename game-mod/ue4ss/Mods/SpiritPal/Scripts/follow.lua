@@ -686,8 +686,15 @@ function Follow:step(dt, input)
     else
         wantYaw = self:idleYaw(dt, camYaw, tdx, tdy, nil, gl)
     end
-    -- 头慢慢转过去、转回来（约 0.3 秒），不一下跳到
-    self.glanceHead = (self.glanceHead or 0) + ((self.glanceHeadWant or 0) - (self.glanceHead or 0)) * min(1, dt * 4)
+    -- 头慢慢转过去、转回来（约 0.4 秒），不一下跳到。12-19 卡顿检查：原来一阶平滑，开始转的那一帧速度一下跳上去（头“咔”一下），
+    -- 改成临界阻尼弹簧，起步和停下都是慢慢加速、减速
+    do
+        local w = 2 * pi * (c.GlanceHeadHz or 0.9)
+        local x, v = self.glanceHead or 0, self.glanceHeadV or 0
+        local h = min(dt, 0.05)
+        v = v + ((self.glanceHeadWant or 0) - x) * w * w * h - 2 * w * v * h
+        self.glanceHead, self.glanceHeadV = x + v * h, v
+    end
     local turn = min(1, dt * c.TurnRate)
     local dyaw = angleDelta(self.yaw, wantYaw) * turn
     local maxTurn = (c.MaxTurnSpeed or 300) * dt                  -- 转头再快也有个上限，大角度转身不会“甩”过去

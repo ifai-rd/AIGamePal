@@ -1,0 +1,154 @@
+"""去掉洋娃娃感（12-19 站长：二次元角色放进写实的游戏像洋娃娃，有点恐怖谷）。
+检查：头的“注意力”是看一处停住、再很快转向下一处（不是正弦慢摇），转的过程平顺（不咔一下）；
+胸口呼吸每帧设、幅度小；人形宠物不再整个模型一胀一缩；头每帧都设；转头看人用弹簧（起步不跳）。"""
+import math
+import pathlib
+
+from lupa import lua54
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "game-mod/ue4ss/Mods/SpiritPal/Scripts"
+
+
+def new_lua():
+    L = lua54.LuaRuntime(unpack_returned_tuples=True)
+    L.execute(f'package.path = [[{SCRIPTS.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end')
+    return L
+
+
+def attention_track(talking=False, secs=120, fps=95):
+    L = new_lua()
+    L.execute(r'''
+    M = require("uepet")
+    local seed = 12345
+    RAND = function() seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 end
+    ''')
+    rows = L.execute(f'''
+    local A, out = {{}}, {{}}
+    for i = 1, {secs * fps} do
+      local a = M.attention(A, {{ t = i / {fps}, talking = {str(talking).lower()}, rand = RAND }})
+      out[i] = {{ a.Pitch, a.Yaw, a.Roll, A.bigAt or -1 }}
+    end
+    return out
+    ''')
+    return [tuple(rows[i][j] for j in (1, 2, 3, 4)) for i in range(1, secs * fps + 1)]
+
+
+def test_attention_holds_then_shifts_smoothly():
+    tr = attention_track()
+    n = len(tr)
+    vel = [math.dist(tr[i][:3], tr[i - 1][:3]) for i in range(1, n)]
+    still = sum(1 for v in vel if v < 1e-4) / len(vel)
+    assert still > 0.6, f"大部分时间应该停在一个注视点上（现在只有 {still:.0%}）"
+    # 换注视点的次数：120 秒里约 40 次（每次停 1.5～4 秒，加上看一眼旁边的）
+    shifts = sum(1 for i in range(1, len(vel)) if vel[i] > 1e-4 and vel[i - 1] < 1e-4)
+    assert 25 <= shifts <= 70, shifts
+    yaw = [r[1] for r in tr]
+    assert max(abs(y) for y in yaw) <= 16.5 and max(abs(y) for y in yaw) >= 10, "偶尔往旁边看一眼（10～16°）"
+    assert max(abs(r[0]) for r in tr) <= 4 and max(abs(r[2]) for r in tr) <= 3.5
+    # 转得快但平顺：每帧最多转约 1.5°，相邻两帧的速度差很小（不会咔一下）
+    assert max(vel) < 1.6, max(vel)
+    jerk = max(abs(vel[i] - vel[i - 1]) for i in range(1, len(vel)))
+    assert jerk < 0.3, jerk
+    # 大幅转移视线时会记下时间（眨眼用）
+    assert len({r[3] for r in tr if r[3] >= 0}) >= 5
+
+
+def test_attention_shifts_more_often_while_talking():
+    def count(tr):
+        vel = [math.dist(tr[i][:3], tr[i - 1][:3]) for i in range(1, len(tr))]
+        return sum(1 for i in range(1, len(vel)) if vel[i] > 1e-4 and vel[i - 1] < 1e-4)
+    assert count(attention_track(True)) > count(attention_track(False)) * 1.3
+
+
+def test_blink_nudged_by_big_gaze_shift():
+    L = new_lua()
+    lv = L.execute(r'''
+    local M = require("uepet")
+    local E = { next = 100 }
+    local out = {}
+    for i = 1, 30 do
+      out[i] = M.blinkLevel(E, 10 + i / 95, { attnShiftAt = 10, blinkEvery = 4 })
+    end
+    return out
+    ''')
+    assert min(lv[i] for i in range(1, 31)) == 0, "视线大幅移开时顺势眨一下"
+
+
+def build_pet():
+    L = new_lua()
+    L.execute(r'''
+U = require("util")
+U.log = function() end
+SETS = {}
+local function obj(name, extra)
+  local o = { name = name, IsValid = function() return true end }
+  for k, v in pairs(extra or {}) do o[k] = v end
+  return o
+end
+MESH = obj("SK_Velissea", { GetBounds = function() return { BoxExtent = { X = 14, Y = 13, Z = 19 } } end })
+LoadAsset = function(p) if p:find("SK_Velissea") then return MESH end end
+StaticFindObject = function(p) return obj("cls") end
+COMP = obj("pose", {
+  SetSkinnedAssetAndUpdate = function() end, SetCollisionEnabled = function() end, SetCastShadow = function() end,
+  K2_SetRelativeTransform = function() end, SetBoneScaleByName = function() end,
+  GetBoneScaleByName = function() return { X = 1, Y = 1, Z = 1 } end,
+  GetMaterial = function() return obj("MI", { GetFullName = function() return "/Game/MI" end }) end,
+  GetNumMaterials = function() return 1 end,
+  GetBoneIndex = function(self, n) if n == "rotor" or n == "bubble" or n == "wing_l" or n == "wing_r" or n == "tail" or n:match("^ear") then return -1 end return 1 end,
+  GetBoneRotationByName = function(self, n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+  SetBoneRotationByName = function(self, n, r, sp) SETS[#SETS + 1] = { n, r } end,
+})
+BODY = { _addComponent = function() return COMP end }
+CFG = { PetAsset = "/Game/AIGamePal/Velissea/SK_Velissea.SK_Velissea", PetAnimMode = "bones" }
+P = require("uepet")
+PET = P.build(BODY, CFG)
+function RUN(n, extra)
+  local cnt, chest = {}, {}
+  for i = 1, n do
+    SETS = {}
+    local m = { part = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end, frame = i, t = i / 95,
+      dt = 1 / 95, st = { speed = 0 }, talking = false, blend = 0.45, hold = 0 }
+    for k, v in pairs(extra or {}) do m[k] = v end
+    P.pose(PET, m)
+    for _, s in ipairs(SETS) do
+      cnt[s[1]] = (cnt[s[1]] or 0) + 1
+      if s[1] == "chest" then chest[#chest + 1] = s[2].Pitch end
+    end
+  end
+  return cnt, chest
+end
+''')
+    return L
+
+
+def test_head_every_frame_and_chest_breathes():
+    L = build_pet()
+    L.execute("RUN(200)")   # 先等落停姿势切完
+    cnt, chest = L.eval("RUN(950)")
+    cnt = dict(cnt.items())
+    chest = [chest[i] for i in range(1, len(chest) + 1)]
+    assert cnt.get("head") == 950, cnt.get("head")
+    assert cnt.get("chest") == 950
+    amp = max(chest) - min(chest)
+    assert 1.2 < amp < 3.5, amp   # ±1° 左右（再加一点二次谐波）
+    # 平顺：相邻两帧胸骨角度差很小
+    assert max(abs(chest[i] - chest[i - 1]) for i in range(1, len(chest))) < 0.05
+    cnt, chest = L.eval("RUN(95, { breathDeg = 0 })")
+    assert dict(cnt.items()).get("chest") is None, "HumanBreathDeg = 0 关掉呼吸"
+
+
+def test_human_body_does_not_inflate():
+    """人形宠物不再整个模型一胀一缩（像充气娃娃）"""
+    src = (SCRIPTS / "body.lua").read_text(encoding="utf-8")
+    assert "cfgM.HDBreath = self.cfg.HumanBodyBreath or 0" in src
+    L = new_lua()
+    L.execute('Body = require("body")')
+    sc = [L.eval(f"Body.hdMotion({t / 10}, 0, nil, {{ HDBreath = 0 }}).Scale3D.X") for t in range(50)]
+    assert max(sc) - min(sc) < 1e-9
+
+
+def test_glance_head_uses_spring():
+    src = (SCRIPTS / "follow.lua").read_text(encoding="utf-8")
+    assert "self.glanceHead, self.glanceHeadV = x + v * h, v" in src
+    assert "* min(1, dt * 4)\n" not in src.split("头慢慢转过去")[1][:600]

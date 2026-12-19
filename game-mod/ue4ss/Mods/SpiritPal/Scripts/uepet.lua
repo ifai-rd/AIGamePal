@@ -591,6 +591,13 @@ function M.pose(pet, m)
         }, false, {}, true)
     end
     local P = pet.poses
+    -- 人形宠物的“注意力”：头时不时快速转向一个新的地方、停一会儿（见 M.attention）。先算，眨眼要用
+    local att
+    if P and pet.bones and pet.bones.head and (m.attention or 1) > 0 then
+        pet.attn = pet.attn or {}
+        att = M.attention(pet.attn, m)
+        m.attnShiftAt = pet.attn.bigAt
+    end
     M.blinkStep(pet, m)
     M.rotorStep(pet, m)
     M.dozeStep(pet, m)
@@ -598,13 +605,19 @@ function M.pose(pet, m)
     if m.poseDebug and P then M.poseDebug(pet, P, m) end
     if m.flowDebug and P and P.flowOf and (P.flowOf["twintail3.L"] or P.flowOf["twintail3.R"]) then M.flowDebug(pet, P, m, done) end
     local flowing = M.flowStep(pet, P, m, done) > 0 or (P and P.flow and #P.flow > 0 and (m.flowPerFrame or 14) > 0)
+    if P then M.breathStep(pet, P, m, done) end
     local roles = pet.roles or {}
     local n = #roles
     for i, role in ipairs(roles) do
         -- 有飘荡骨头时双马尾、裙摆的总根不再设（它们不动了，省下的调用给飘荡）
         local skip = flowing and (role == "hair" or role == "skirt")
-        if not skip and not done[role] and (n <= 2 or ((m.frame or 0) % 2) == (i % 2)) then
+        -- 12-19：头每帧都设（转头看人、扫视动得快，隔帧设会一卡一卡；刘海、嘴、马尾惯性也都跟着头）；其余隔帧轮流
+        local every = n <= 2 or (P and role == "head")
+        if not skip and not done[role] and (every or ((m.frame or 0) % 2) == (i % 2)) then
             local d = M.poseSway(P, role, m.part(role))
+            if att and role == "head" then
+                d = { Pitch = (d.Pitch or 0) + att.Pitch, Yaw = (d.Yaw or 0) + att.Yaw, Roll = (d.Roll or 0) + att.Roll }
+            end
             local base = pet.bones[role]
             if P and P.cur[role] then base = M.qmul(P.cur[role], base) end
             local q = M.qmul(M.rotToQuat(d), base)
@@ -767,6 +780,74 @@ M.ID = { X = 0, Y = 0, Z = 0, W = 1 }
 
 -- 眨眼（12-17 站长：不会眨眼，有点愣）：模型里每只眼睛有一根骨头 eye.L / eye.R（rig_humanoid.py 加的，管眼珠、上睫毛、
 -- 眼角线），骨头朝上。眨眼 = 沿骨头那根轴把眼睛压扁，睫毛合到眼睛下沿成一条线（Blender 里看过）。
+-- 注意力（12-19 站长：她在写实的游戏里像洋娃娃，有点恐怖谷）。真人的头从不按正弦慢慢摇：
+-- 是“看着一个地方停一会儿 → 很快地转向下一个地方 → 再停”。这里每隔 1.5～4 秒（说话时更勤）换一个注视点：
+-- 头偏几度（左右 ±HumanAttnYaw、上下、歪头一点），0.2～0.4 秒转过去（五次平滑曲线，起止速度和加速度都是 0，不会顿），然后停住。
+-- 约 2 成的时候是“往旁边看一眼”（偏 10～16°），停一会儿再转回来；大幅转移视线时顺势眨一下眼。
+-- 不多调引擎：叠在每帧本来就要设的头上。HumanAttention 是总倍数（0 = 关）
+local function smoother(x)
+    if x <= 0 then return 0 elseif x >= 1 then return 1 end
+    return x * x * x * (x * (x * 6 - 15) + 10)
+end
+
+function M.attentionNow(A, now)
+    local u = smoother((now - A.t0) / A.dur)
+    local f, t = A.from, A.to
+    return f[1] + (t[1] - f[1]) * u, f[2] + (t[2] - f[2]) * u, f[3] + (t[3] - f[3]) * u
+end
+
+function M.attention(A, m)
+    local k = m.attention or 1
+    local now = m.t or 0
+    local rnd = m.rand or math.random
+    if not A.t0 or now < A.t0 - 1 then
+        A.from, A.to, A.t0, A.dur, A.next = { 0, 0, 0 }, { 0, 0, 0 }, now, 0.01, now + 1 + rnd() * 2
+    end
+    if now >= A.next then
+        local cp, cy, cr = M.attentionNow(A, now)
+        A.from = { cp, cy, cr }
+        local Y, Pp, R = m.attnYaw or 6, m.attnPitch or 3, m.attnRoll or 2.5
+        local hold
+        if A.away then
+            -- 看完旁边，转回来
+            A.to = { (rnd() * 2 - 1) * Pp * 0.5, (rnd() * 2 - 1) * Y * 0.4, (rnd() * 2 - 1) * R * 0.5 }
+            A.away = false
+            hold = 1.2 + rnd() * 1.8
+        elseif rnd() < (m.attnAwayChance or 0.2) then
+            local side = rnd() < 0.5 and -1 or 1
+            A.to = { -1 + rnd() * 4, side * (10 + rnd() * 6), side * (1 + rnd() * 2) }
+            A.away = true
+            hold = 0.6 + rnd() * 0.7
+        else
+            A.to = { (rnd() * 2 - 1) * Pp, (rnd() * 2 - 1) * Y, (rnd() * 2 - 1) * R }
+            hold = m.talking and (0.8 + rnd() * 1.4) or (1.5 + rnd() * 2.5)
+        end
+        local dist = math.sqrt((A.to[1] - cp) ^ 2 + (A.to[2] - cy) ^ 2 + (A.to[3] - cr) ^ 2)
+        A.t0, A.dur = now, 0.2 + 0.1 * rnd() + 0.008 * dist
+        A.next = now + A.dur + hold
+        if dist > 6 then A.bigAt = now end
+    end
+    local p, y, r = M.attentionNow(A, now)
+    return { Pitch = p * k, Yaw = y * k, Roll = r * k }
+end
+
+-- 呼吸（12-19）：原来人形宠物也是整个模型 ±3% 一胀一缩（给大肥鱼做的），像充气娃娃。
+-- 改成胸口一起一伏：胸骨轻轻后仰 ±HumanBreathDeg（默认 1°），约 4 秒一次、快慢略有变化，说话时快一点。
+-- 每帧 1 次引擎调用（胸骨）。换姿势那几帧胸骨由姿势表设，这里让开
+function M.breathStep(pet, P, m, done)
+    local amp = m.breathDeg or 1
+    if amp <= 0 or not P.rest or not P.rest.chest or done.chest then return 0 end
+    local dt = math.min(0.1, m.dt or 1 / 60)
+    local t = m.t or 0
+    local hz = (m.talking and 0.32 or 0.25) * (1 + 0.12 * math.sin(t * 0.37))
+    P.breathPh = ((P.breathPh or 0) + dt * 2 * math.pi * hz) % (2 * math.pi)
+    -- 吸气稍快、呼气稍慢（正弦再加一点二次谐波）
+    local b = math.sin(P.breathPh) + 0.25 * math.sin(2 * P.breathPh - 0.6)
+    local q = M.qmul(M.rotToQuat({ Pitch = amp * b, Yaw = 0, Roll = 0 }), M.qmul(P.cur.chest or M.ID, P.rest.chest))
+    U.ok(pet.comp, "SetBoneRotationByName", P.fname.chest or FName("chest"), M.quatToRot(q), 1)
+    return 1
+end
+
 -- 一次眨眼：半闭 → 闭 → 半闭 → 睁，只在变化的那一帧设（每步两只眼 2 次引擎调用，几秒一次）
 -- 不受光版用哪张贴图（包名）。设置页“饱和度”（PetSaturation）：材质没有饱和度参数，打包时按几档饱和度各烘一张贴图
 -- （PetUnlitSatSet = 包名前缀，PetUnlitSatLevels = "70,80,90,100"，包名 = 前缀 .. 档位），滑块取最近的一档；没配就用 PetUnlitTexture
@@ -823,6 +904,11 @@ function M.blinkLevel(E, now, m)
     if talkOn ~= (E.wasTalking or false) then
         E.wasTalking = talkOn
         if talkOn then nudge(0.1) end   -- 开口时眨一下
+    end
+    -- 12-19：视线大幅移开、移回时顺势眨一下（人转移视线时常这样）
+    if m.attnShiftAt and m.attnShiftAt ~= E.attnSeen then
+        E.attnSeen = m.attnShiftAt
+        nudge(0.03)
     end
     local turning = math.abs(m.glanceHead or 0) > 8
     if turning ~= (E.wasTurning or false) then

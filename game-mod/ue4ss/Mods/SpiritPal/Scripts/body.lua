@@ -465,9 +465,10 @@ function Body.partMotion(role, t, w, hs, cfg, act, wgt, walk)
         local ph = side > 0 and 0 or math.pi
         p = math.sin(t * pi2 * 0.4 + ph) * (5 + 6 * flap)
     elseif kind == "head" then
-        p = math.sin(t * pi2 * 0.25) * 3 - talk * 40              -- 说话时点头
-        r = math.sin(t * pi2 * 0.18 + 0.8) * 5
-        y = math.sin(t * pi2 * 0.11 + 2.1) * 6                    -- 偶尔左右看看
+        local hk = cfg.HeadIdleScale or 1
+        p = math.sin(t * pi2 * 0.25) * 3 * hk - talk * 40         -- 说话时点头
+        r = math.sin(t * pi2 * 0.18 + 0.8) * 5 * hk
+        y = math.sin(t * pi2 * 0.11 + 2.1) * 6 * hk               -- 偶尔左右看看
     elseif kind == "skirt" and cfg.HumanFlow then
         -- 人形宠物的裙摆每片自己飘（uepet.flowStep），总根不动
     elseif kind == "skirt" then
@@ -591,6 +592,10 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             cfgM.HumanFlow = flowing
             cfgM.HDHairSway = flowing and 0 or (self.cfg.HumanHairSway or 8)
             cfgM.HumanLimbs = true
+            -- 12-19 站长：像洋娃娃。整个模型一胀一缩的“呼吸”像充气娃娃，人形宠物改成胸口起伏（uepet.breathStep）；
+            -- 头按正弦慢慢摇也像假人，收小到三成，主要靠“注意力”（看一处、停住、很快转向下一处，uepet.attention）
+            cfgM.HDBreath = self.cfg.HumanBodyBreath or 0
+            cfgM.HeadIdleScale = (self.cfg.HumanAttention or 1) > 0 and (self.cfg.HumanHeadIdleScale or 0.3) or 1
             cfgM.HDBob = (self.cfg.HDBob or 4) * (self.cfg.HumanBobScale or 0.35)
             cfgM.HDBobHz, cfgM.HDYawDrift, cfgM.HumanLayer = nil, nil, nil
             if (self.cfg.HumanFloatLayer or 1) > 0 then
@@ -626,6 +631,7 @@ function Body:applyTransforms(wing, headScale, glow, dt, st)
             rotor = self.cfg.Rotor, rotorHz = self.cfg.RotorHz, rotorFastHz = self.cfg.RotorFastHz, rotorDozeHz = self.cfg.RotorDozeHz, rotorTau = self.cfg.RotorTau, rotorAxis = self.cfg.RotorAxis,
             bangs = (self.cfg.HumanBangs or 1) > 0, bangAmp = self.cfg.HumanBangAmp, bangSign = self.cfg.HumanBangSign,
             mouth = (self.cfg.HumanMouth or 1) > 0, mouthAmp = self.cfg.HumanMouthAmp, skirtSway = self.cfg.SkirtSwayDeg, hairWaveLag = self.cfg.HairWaveLag, hairWindMax = self.cfg.HairWindMax, hairInertia = self.cfg.HairInertia, hairInertiaHz = self.cfg.HairInertiaHz, hairInertiaDamp = self.cfg.HairInertiaDamp,
+            attention = self.cfg.HumanAttention, attnYaw = self.cfg.HumanAttnYaw, attnAwayChance = self.cfg.HumanAttnAway, breathDeg = self.cfg.HumanBreathDeg,
             eyesClosed = (actKey == "doze") or (self.cfg.PoseForce == "doze"), flowPerFrame = self.cfg.HumanFlowPerFrame, flowStepDeg = self.cfg.HumanFlowStepDeg, flowAmp = self.cfg.HumanFlowAmp, bobHz = cfgM.HumanLayer and cfgM.HDBobHz or nil, talkPose = (self.cfg.HumanTalkPose or 0) > 0, talkGesture = (self.cfg.HumanTalkGesture or 0) > 0, gestureEvery = self.cfg.HumanGestureEvery, gestureRest = self.cfg.HumanGestureRest, skipSame = (self.cfg.PoseSkipSame or 0) > 0, gestureMax = self.cfg.HumanGestureMax, actPoses = (self.cfg.HumanActPoses or 0) > 0, flowDebug = (self.cfg.HumanFlowDebug or 0) > 0, poseDebug = (self.cfg.PoseDebug or 0) > 0,
         })
     end
