@@ -577,7 +577,7 @@ function M.pose(pet, m)
     M.dozeStep(pet, m)
     local done = M.poseStep(pet, P, m)
     if m.poseDebug and P then M.poseDebug(pet, P, m) end
-    if m.flowDebug and P and P.flowOf and P.flowOf["twintail3.L"] then M.flowDebug(pet, P, m, done) end
+    if m.flowDebug and P and P.flowOf and (P.flowOf["twintail3.L"] or P.flowOf["twintail3.R"]) then M.flowDebug(pet, P, m, done) end
     local flowing = M.flowStep(pet, P, m, done) > 0 or (P and P.flow and #P.flow > 0 and (m.flowPerFrame or 2) > 0)
     local roles = pet.roles or {}
     local n = #roles
@@ -1223,21 +1223,31 @@ function M.flowQuat(f, t, amp, bobHz, H)
     return { X = math.sin(f.a) * sn, Y = math.cos(f.a) * sn, Z = 0, W = math.cos(th / 2) }
 end
 
--- 排查双马尾抖动（HumanFlowDebug=1）：每 5 秒连着 30 帧，在设骨头之前读左发梢（twintail3.L）现在的位置、朝向，
--- 和“想要的朝向”一起写进日志。能看出：位置有没有一帧一帧跳、朝向是不是被别处改掉
+-- 排查双马尾（HumanFlowDebug=1）：在设骨头之前读两边第 3 节现在的朝向，和“想要的朝向”一起写进日志。
+-- 能看出：朝向有没有一帧一帧跳、是不是被别处改掉、和姿势/风有没有关系
 function M.flowDebug(pet, P, m, done)
+    -- 12-19：悬停时她的右马尾一阵一阵往外翘，只记左边看不出来。改成每 0.1 秒一行，两边的发梢都记，
+    -- 再带上当前姿势、速度、风（lift）、拍打相位，方便对时间
     local t = m.t or 0
-    if t % 5 > 0.5 then return end
-    local b = "twintail3.L"
-    local fn = P.fname[b] or FName(b)
-    local loc = U.call(pet.comp, "GetBoneLocationByName", fn, 1)
-    local rot = U.call(pet.comp, "GetBoneRotationByName", fn, 1)
-    local want = M.qmul(M.flowQuat(P.flowOf[b], t, m.flowAmp), M.qmul(P.cur[b] or M.ID, P.rest[b]))
-    local w = M.quatToRot(want)
-    local function f(v) return v and string.format("%.2f", tonumber(v) or 0) or "?" end
-    U.log(string.format("飘荡排查 帧%d t=%.2f 位置(%s,%s,%s) 朝向(%s,%s,%s) 想要(%.2f,%.2f,%.2f)%s",
-        m.frame or 0, t, f(loc and loc.X), f(loc and loc.Y), f(loc and loc.Z),
-        f(rot and rot.Pitch), f(rot and rot.Yaw), f(rot and rot.Roll), w.Pitch, w.Yaw, w.Roll, done[b] and " 本帧姿势表设过" or ""))
+    P.dbgAt = P.dbgAt or 0
+    if t - P.dbgAt < 0.1 then return end
+    P.dbgAt = t
+    local H = P.hair or {}
+    local function f(v) return v and string.format("%.1f", tonumber(v) or 0) or "?" end
+    local parts = {}
+    for _, b in ipairs({ "twintail3.L", "twintail3.R" }) do
+        local fo = P.flowOf[b]
+        if fo then
+            local rot = U.call(pet.comp, "GetBoneRotationByName", P.fname[b] or FName(b), 1)
+            local want = M.qmul(M.flowQuat(fo, t, m.flowAmp, nil, H), M.qmul(P.cur[b] or M.ID, P.rest[b]))
+            local w = M.quatToRot(want)
+            parts[#parts + 1] = string.format("%s 朝向(%s,%s,%s) 想要(%.1f,%.1f,%.1f)%s%s", b:sub(-1),
+                f(rot and rot.Pitch), f(rot and rot.Yaw), f(rot and rot.Roll), w.Pitch, w.Yaw, w.Roll,
+                P.cur[b] and "" or " 无姿势", done[b] and " 姿势表设过" or "")
+        end
+    end
+    U.log(string.format("飘荡排查 帧%d t=%.2f 姿势%s 速度%s 风%.2f 相位%.2f | %s", m.frame or 0, t, tostring(P.to or "无"),
+        f(m.st and m.st.speed), H.lift or 0, (H.ph or 0) % (2 * math.pi), table.concat(parts, " | ")))
 end
 
 -- 迎风扬起（纯 Lua，每帧一次）：H.lift 0～1 跟着她自己的速度走，用欠阻尼弹簧（头发有惯性）：

@@ -47,3 +47,24 @@ def test_fast_flight_wind_only_blows_backward():
     assert n >= 2
     src = (SCRIPTS / "uepet.lua").read_text(encoding="utf-8")
     assert "math.min(mx, H.lift * (m.hairWindMul or 1.8))" in src and "m.hairWindMax or 0.35" in src
+
+
+def test_flow_debug_logs_both_tails():
+    """12-19：悬停时右马尾一阵一阵外翘，排查日志要两边都记，并带上姿势、速度、风"""
+    L = lua54.LuaRuntime(unpack_returned_tuples=True)
+    L.execute(f'package.path = [[{SCRIPTS.as_posix()}/?.lua;]] .. package.path; FName = function(s) return s end')
+    L.execute(r'''
+    M = require("uepet")
+    local U = require("util")
+    LOGS = {}
+    U.log = function(s) LOGS[#LOGS + 1] = s end
+    local COMP = {}
+    function COMP:IsValid() return true end
+    function COMP:GetBoneIndex(n) return 1 end
+    function COMP:GetBoneRotationByName(n, sp) return { Pitch = 0, Yaw = 0, Roll = 0 } end
+    P = M.loadPoses(COMP, "/Game/Pets/SK_Velissea.SK_Velissea")
+    for i = 1, 30 do M.flowDebug({ comp = COMP }, P, { t = i / 60, frame = i, st = { speed = 3 } }, {}) end
+    ''')
+    logs = list(L.eval("LOGS").values())
+    assert 3 <= len(logs) <= 6
+    assert "L 朝向" in logs[0] and "R 朝向" in logs[0] and "风" in logs[0] and "速度" in logs[0]
