@@ -171,6 +171,20 @@ BANG_TIPS = {
                  (0.0512, -0.0542, 1.2998), (-0.0512, -0.0542, 1.2998)],
 }.get(NAME.lower(), [])
 BANGS = []   # 找到的：(骨头名, 发根, 发梢, 零件顶点下标)
+# 说话张嘴（12-19 站长：嘴有点小，说话会张嘴吗）。GPT v3.7 在嘴里藏了一片口腔（深色口腔、舌面、上缘一点牙色），
+# 闭嘴时埋在脸里 0.3 毫米。按 UV 找它（u 左、u 右、v 下、v 上，Blender 左下原点；见 assets/pets/velissea/HANDOFF.md v3.7）。
+# GPT 给的张嘴变形：整片往前 3 毫米盖住唇线，上下沿各展开约 7 毫米（全开 15.2 毫米），上沿顺着脸往前、下沿往后。
+# 游戏里只能转骨头，所以用两根挂在头上的骨头：mouth_up 管上沿、mouth_lo 管下沿，中间的顶点按高度在两根之间分权重；
+# 每根骨头的转轴放在离嘴边 8 厘米、和要走的方向垂直的位置，转一个小角度就近似平移到 GPT 给的位置
+MOUTH_UV = {"velissea": (0.4175, 0.5590, 0.0180, 0.0600)}.get(NAME.lower())
+MOUTH_OPEN_H = 0.00722    # 全开时上、下沿各离开中线多少（米）：(15.2 - 0.76) / 2 毫米
+MOUTH_FWD = 0.004         # 整片往前多少（米）：GPT 给 3 毫米；多 1 毫米，半开时也稳稳盖住唇线
+MOUTH_SLOPE_UP = 0.3      # 上沿每张开 1 毫米往前多少（GPT 给 0.66；本地渲染侧面看上沿翘出脸太多，减到 0.3）
+MOUTH_SLOPE_LO = 0.66     # 下沿每张开 1 毫米往后多少（顺着下巴的斜面）
+MOUTH_PIVOT_R = 0.08
+MOUTH = []                # 找到的：(骨头名, 转轴, 边上的点, 顶点号, 权重, 绕头的左右轴转多少度)
+MOUTH_OPEN = {}           # 导出用：骨头名 → 全开时的转角（虚幻组件空间四元数 X Y Z W）
+HEAD_X_LOCAL = None       # 头骨自己的哪根轴是左右（build_armature 里量）
 # 双马尾骨链：从发圈往下沿发束中心
 TAIL_PTS = [(0.146, 0.078, 1.494), (0.182, 0.104, 1.407), (0.21, 0.121, 1.27),
             (0.27, 0.165, 1.132), (0.298, 0.176, 1.007), (0.312, 0.171, 0.88)]
@@ -209,7 +223,9 @@ MODEL_BLINK = {"velissea": 0.001}
 #   hair_avoid：举手（挥手、伸懒腰、挠头）时手臂往前一点、同侧马尾往后外让开；快飞时手臂少往后甩、马尾多往后扬
 #   rigid_small：躯干上的小饰件（胸针、领结、扣子，200 个顶点以内）整块跟一组权重走，不会被挤扁
 #   sash_follows_skirt：腰后垂带（躯干类、在背后、比裙腰低）跟后片裙摆一起摆，不再被裙子顶穿
-MODEL_TWEAKS = {"velissea": {"hair_avoid", "rigid_small", "sash_follows_skirt"}}
+#   arms_close：12-19 实机复盘“像商店里的假人”：悬停时手臂张开约 45°、飞行时正面看两臂平伸像飞机。
+#     悬停的手臂改成和站着一样自然垂在身体两侧（双马尾 v3.7 起在身后，不再挡手）；飞行时手臂贴着身体往后收
+MODEL_TWEAKS = {"velissea": {"hair_avoid", "rigid_small", "sash_follows_skirt", "arms_close"}}
 TWEAKS = MODEL_TWEAKS.get(NAME.lower(), set())
 BLINK_CLOSED = MODEL_BLINK.get(NAME.lower(), 0.02 if CREATURE else None)
 
@@ -553,7 +569,13 @@ def build_armature(eyes=None, rotor_at=None, doze=None):
         add(f"eye.{side}", piv, (piv[0], piv[1], piv[2] + 0.02), "head")
     for nm, r, tp, _ in BANGS:
         add(nm, tuple(r), tuple(tp), "head")
+    for nm, piv, edge, _, _, _ in MOUTH:   # 张嘴骨头：头在转轴上，尾巴指向嘴边
+        add(nm, tuple(piv), tuple(edge), "head")
     bpy.ops.object.mode_set(mode="OBJECT")
+    global HEAD_X_LOCAL
+    hb = rig.data.bones[N("head")]
+    # 头骨自己的哪根轴是世界的 +X（左右）：在静止 A 字姿势里量，做飞行静止姿势后按它找头现在的左右轴
+    HEAD_X_LOCAL = (hb.matrix_local.to_3x3().inverted() @ Vector((1, 0, 0))).normalized()
     return rig
 
 
@@ -579,6 +601,74 @@ def find_bangs(co, parts):
         BANGS.append((f"bang{i}", far, tip, pt))
     if BANG_TIPS:
         print("刘海/鬓发短骨头：", len(BANGS), "根", [(n, len(pt)) for n, _, _, pt in BANGS])
+
+
+def find_mouth(obj):
+    """按 MOUTH_UV 找口腔片，定 mouth_up / mouth_lo 的转轴和每个顶点的权重"""
+    MOUTH.clear()
+    if not MOUTH_UV:
+        return
+    me = obj.data
+    uv = me.uv_layers.active.data
+    u0, u1, v0, v1 = MOUTH_UV
+    idx = set()
+    for p in me.polygons:
+        if all(u0 < uv[i].uv.x < u1 and v0 < uv[i].uv.y < v1 for i in p.loop_indices):
+            idx |= set(p.vertices)
+    if not idx:
+        print("口腔片：没找到（MOUTH_UV 不对？），不加张嘴骨头")
+        return
+    ids = np.array(sorted(idx))
+    co = np.array([me.vertices[i].co[:] for i in ids])
+    z0, z1 = co[:, 2].min(), co[:, 2].max()
+    yf = co[np.abs(co[:, 0]) < 0.003, 1].min() if (np.abs(co[:, 0]) < 0.003).any() else co[:, 1].min()
+    w_lo = np.clip((z1 - co[:, 2]) / max(1e-5, z1 - z0), 0, 1)
+    H, F, ku, kl = MOUTH_OPEN_H, MOUTH_FWD, MOUTH_SLOPE_UP, MOUTH_SLOPE_LO
+    for nm, edge_z, d, w in (("mouth_up", z1, (-F - ku * H, H), 1 - w_lo), ("mouth_lo", z0, (-F + kl * H, -H), w_lo)):
+        d = np.array(d)
+        L = float(np.linalg.norm(d))
+        perp = np.array((abs(d[1]), -d[0] * np.sign(d[1]))) / L   # 和 d 垂直、朝后（+Y）
+        if perp[0] < 0:
+            perp = -perp
+        edge = np.array((0.0, yf, edge_z))
+        piv = edge + np.array((0.0, perp[0], perp[1])) * MOUTH_PIVOT_R
+        ang = 2 * math.asin(min(1.0, L / (2 * MOUTH_PIVOT_R)))
+        # 绕 +X 转 ang：边上的点往哪走，和 d 同向就是正
+        r = edge - piv
+        moved = np.array((r[0], r[1] * math.cos(ang) - r[2] * math.sin(ang), r[1] * math.sin(ang) + r[2] * math.cos(ang)))
+        if (moved - r)[1:] @ d < 0:
+            ang = -ang
+        MOUTH.append((nm, piv, edge, ids, w, math.degrees(ang)))
+    print(f"口腔片 {len(ids)} 个顶点（高 {z0 * 1000:.2f}～{z1 * 1000:.2f} 毫米），张嘴骨头：",
+          [(nm, tuple(round(float(x), 4) for x in piv), round(a, 2)) for nm, piv, _, _, _, a in MOUTH])
+
+
+def skin_mouth(obj):
+    for nm, _, _, ids, w, _ in MOUTH:
+        if nm == "mouth_up":
+            for g in obj.vertex_groups:
+                g.remove(ids.tolist())
+        g = obj.vertex_groups[nm]
+        for vi, wi in zip(ids.tolist(), w.tolist()):
+            if wi > 0.0005:
+                g.add([vi], float(wi), "REPLACE")
+
+
+def mouth_open_quats(rig):
+    """全开时两根张嘴骨头在组件空间里转多少（换到虚幻：同 export_pose_lib）。
+    转轴是头自己的左右轴（静止姿势是飞行姿势，头已经低着、偏着，所以按头现在的朝向算）"""
+    MOUTH_OPEN.clear()
+    if not MOUTH:
+        return
+    t = Matrix.Rotation(math.radians(TURN_DEG), 3, "Z")
+    hb = rig.data.bones[N("head")]
+    ax = (hb.matrix_local.to_3x3() @ HEAD_X_LOCAL).normalized()
+    for nm, _, _, _, _, ang in MOUTH:
+        q = (t @ Matrix.Rotation(math.radians(ang), 3, ax) @ t.inverted()).to_quaternion()
+        if q.w < 0:
+            q = -q
+        MOUTH_OPEN[nm] = (-q.x, q.y, -q.z, q.w)
+    print("张嘴骨头全开转角（虚幻组件空间）：", {k: tuple(round(x, 4) for x in v) for k, v in MOUTH_OPEN.items()})
 
 
 def skin_neck_top(obj, co, idx):
@@ -818,6 +908,9 @@ def skirt_ops(back_flare, front_flare=-3.0, extra_left_back=0.0, ripple=0.0, pha
     return ops
 
 
+ARMS_CLOSE_FLY_OUT = -8.0   # arms_close：飞行时上臂往身体收多少（负 = 往里），静止 A 字本身外张约 18°
+
+
 def fly_ops(lean=24.0, arms_back=40.0, arms_out=12.0, knee=70.0, thigh=30.0, other_knee=22.0, tail_back=15.0,
             skirt_back=7.0, head_up=None):
     """飞行姿势（参考站长给的图）：身体前倾、双臂往后张开、左腿屈膝往后、双马尾往后飘。
@@ -826,9 +919,11 @@ def fly_ops(lean=24.0, arms_back=40.0, arms_out=12.0, knee=70.0, thigh=30.0, oth
         return c_fly_ops(lean * 0.5, arms_back * 0.4, knee * 0.5, thigh * 0.8)
     head_up = lean * 0.75 if head_up is None else head_up
     ops = [("pelvis", X, lean), ("chest", X, -lean / 3), ("head", X, -head_up), ("head", Z, -8)]
+    if "arms_close" in TWEAKS:
+        arms_out = ARMS_CLOSE_FLY_OUT
     ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -arms_out * sg), (f"upperarm.{s}", X, arms_back),
                                 (f"forearm.{s}", X, arms_back * 0.3)])
-    ops += [("upperarm.R", Y, 14),
+    ops += [("upperarm.R", Y, 0 if "arms_close" in TWEAKS else 14),
             # 12-18 站长：飞的时候腿不用翘那么高（脚跟穿出裙子），比平时飘着（float_ops：大腿 -10、小腿 42）多抬约 30° 就好
             ("thigh.L", X, -3 + min(thigh, 30) * 0.3), ("shin.L", X, 42 + min(knee, 80) * 0.2), ("foot.L", X, 25),
             ("thigh.R", X, thigh * 0.2), ("shin.R", X, other_knee), ("foot.R", X, 30)]
@@ -905,6 +1000,12 @@ def float_ops(bob=0.0, arm=0.0, leg=0.0):
     if CREATURE:
         return c_float_ops(bob, arm, leg)
     ops = [("pelvis", X, 5 + bob), ("chest", X, -1 - bob * 0.5), ("head", X, -4), ("head", Y, 2)]
+    if "arms_close" in TWEAKS:
+        ops += stand_arm_ops(arm, STAND_PALM_IN)
+        ops += [("thigh.L", X, -10 - leg), ("shin.L", X, 42 + leg * 1.5), ("foot.L", X, 38),
+                ("thigh.R", X, -4 + leg * 0.6), ("shin.R", X, 75 - leg), ("foot.R", X, 32),
+                ("thigh.L", Y, -3), ("thigh.R", Y, 3)]
+        return ops
     # 第二十九轮实机：手贴着身体被双马尾挡住、正面看不见。改成离身体约 45°（Y 取负是往外张），前臂再往外、往前一点，手离开身体和头发
     ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -(14 + arm) * sg), (f"upperarm.{s}", X, 4 - arm * 0.3),
                                 (f"forearm.{s}", Y, -10 * sg), (f"forearm.{s}", X, -12 - arm)])
@@ -968,6 +1069,11 @@ def solve_stand_palm(rig):
     apply_pose(rig, [])
 
 
+def stand_arm_ops(arm, palm_in):
+    return sides(lambda s, sg: [(f"upperarm.{s}", Y, -(2 + arm * 0.5) * sg), (f"upperarm.{s}", X, -6 - arm * 0.3),
+                                (f"forearm.{s}", Y, 4 * sg), (f"forearm.{s}", X, -30 - arm * 0.5)] + wrist_twist(s, sg, _twist_of(palm_in, s)))
+
+
 def stand_float_ops(bob=0.0, arm=0.0, leg=0.0, palm_in=STAND_PALM_IN):
     """站稳后的待机（12-17 站长：主角站稳了，她还一只脚翘着，像在飞）。
     上身和手沿用 float_ops；腿自然垂下：大腿竖直，小腿只弯十度左右、两条略有差别，脚尖朝下。"""
@@ -976,9 +1082,8 @@ def stand_float_ops(bob=0.0, arm=0.0, leg=0.0, palm_in=STAND_PALM_IN):
         return ops + [("thigh.L", X, 2 + leg * 0.3), ("shin.L", X, 4), ("thigh.R", X, -1 - leg * 0.2), ("shin.R", X, 3)]
     # 12-18 站长：两只手一直支棱着，胳膊不会打弯。站着时手臂不再往外张 45°（那是飞着时防头发挡手的），
     # 收回到 A 字站姿那样（约 20°），肘往前弯约 30°，手落在身体两侧偏前，不被双马尾挡住
-    ops = [o for o in ops if not o[0].startswith(("upperarm", "forearm"))]
-    ops += sides(lambda s, sg: [(f"upperarm.{s}", Y, -(2 + arm * 0.5) * sg), (f"upperarm.{s}", X, -6 - arm * 0.3),
-                                (f"forearm.{s}", Y, 4 * sg), (f"forearm.{s}", X, -30 - arm * 0.5)] + wrist_twist(s, sg, _twist_of(palm_in, s)))
+    ops = [o for o in ops if not o[0].startswith(("upperarm", "forearm", "hand"))]
+    ops += stand_arm_ops(arm, palm_in)
     ops += [("thigh.L", X, -2 - leg * 0.3), ("shin.L", X, 12 + leg * 0.5), ("foot.L", X, 30),
             ("thigh.R", X, 2 + leg * 0.2), ("shin.R", X, 8 - leg * 0.3), ("foot.R", X, 26),
             ("thigh.L", Y, -2), ("thigh.R", Y, 2)]
@@ -1283,6 +1388,12 @@ def export_pose_lib(rig, rec, path):
              "return {", "    bones = { " + ", ".join(f'"{n}"' for n in order) + " },"]
     if BLINK_CLOSED is not None:
         lines.append(f"    blinkClosed = {BLINK_CLOSED},   -- 闭眼时眼睛压扁到原来的多少（这只宠物专用，优先于 config 的 BlinkClosed）")
+    if MOUTH_OPEN:
+        lines.append("    -- 说话张嘴：全开时这几根骨头的转角（组件空间，乘在静止朝向前；游戏里按张嘴程度从 0 插值到它）")
+        lines.append("    mouth = {")
+        for n, (x, y, z, w) in MOUTH_OPEN.items():
+            lines.append(f'        ["{n}"] = {{ {x:.5f}, {y:.5f}, {z:.5f}, {w:.5f} }},')
+        lines.append("    },")
     lines.append("    poses = {")
     for pose in POSE_FRAMES:
         lines.append(f"        {pose} = {{")
@@ -1773,6 +1884,7 @@ def rig_girl(obj):
     eyes, balls = eye_parts(obj, lp)
     print("眼睛：", {k: len(v) for k, v in eyes.items()} or "没找到（EYE_UV 不对？），不加眨眼骨头")
     find_bangs(co, lp)
+    find_mouth(obj)
     rig = build_armature({k: eye_pivot(co, balls[k]) for k in eyes})
     skin(obj, rig, co, groups)
     torso_parts = [pt for k, pt in zip(kinds, parts) if k == "torso"]
@@ -1793,6 +1905,7 @@ def rig_girl(obj):
         print("小饰件整块跟随：", len(small), "片")
     skin_bangs(obj)
     skin_neck_top(obj, co, groups.get("torso", []))
+    skin_mouth(obj)
     for side, ids in eyes.items():   # 眼珠只跟自己的骨头（头转它跟着转）
         for g in obj.vertex_groups:
             g.remove(ids)
@@ -1898,6 +2011,7 @@ def finish(obj, rig):
     names, rec = record_actions(rig)
     if REST == "fly":
         make_fly_rest(obj, rig)
+    mouth_open_quats(rig)
     made = bake_actions(rig, names, rec)
     export_pose_lib(rig, rec, os.path.join(OUT, "pose_" + NAME.lower() + ".lua"))
     for tr in rig.animation_data.nla_tracks:

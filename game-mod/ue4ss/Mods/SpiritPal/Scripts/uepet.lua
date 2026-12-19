@@ -627,6 +627,49 @@ function M.bangStep(pet, P, m, k)
     return n
 end
 
+-- 说话张嘴（12-19 站长：嘴有点小，说话时会张嘴吗）。模型 v3.7 起嘴里藏着一片口腔，两根骨头 mouth_lo / mouth_up
+-- 挂在头上，转到姿势表给的“全开”角度时口腔往前盖住唇线、上下展开。没有真的语音音量，按说话标记做一开一合：
+-- 每秒约 4 个音节，开口在三到十成之间变，音节之间偶尔合上。不说话就合上
+function M.mouthLevel(m)
+    if not m.talking or m.mouth == false then return 0 end
+    local t = m.t or 0
+    local s = 0.5 + 0.5 * math.sin(t * 2 * math.pi * 4.1 + 1.6 * math.sin(t * 2 * math.pi * 0.83))
+    if s < 0.2 then return 0 end
+    local env = 0.75 + 0.25 * math.sin(t * 2 * math.pi * 0.31 + 0.7)
+    -- 开口至少三成半：再小口腔还没完全盖住唇线，会看到一条线横在嘴里
+    return math.max(0.35, math.min(1, (0.3 + 0.7 * s) * env)) * math.max(0, m.mouthAmp or 1)
+end
+
+-- 这一帧要设几根张嘴骨头（最多每秒 30 次；开口变化不到 4% 不设）。flowStep 从名额里先让给它
+function M.mouthNeed(P, m)
+    local Mo = P and P.mouth
+    if not Mo or #Mo == 0 then return 0 end
+    if P.mouthQ and #P.mouthQ > 0 then return #P.mouthQ end
+    local lv = M.mouthLevel(m)
+    local shown, now = P.mouthLv or 0, m.t or 0
+    if math.abs(lv - shown) < 0.04 and not (lv == 0 and shown ~= 0) then return 0 end
+    if lv ~= 0 and now - (P.mouthAt or -1) < 1 / 30 then return 0 end
+    P.mouthAt, P.mouthLv, P.mouthQ = now, lv, {}
+    for i = 1, #Mo do P.mouthQ[i] = Mo[i] end
+    return #Mo
+end
+
+function M.mouthStep(pet, P, m, k)
+    local Q = P.mouthQ
+    if not Q or #Q == 0 or k <= 0 then return 0 end
+    local hr = P.rest.head or (pet.bones and pet.bones.head)
+    if not hr then P.mouthQ = nil return 0 end
+    local delta = M.qmul(pet.headQ or hr, { X = -hr.X, Y = -hr.Y, Z = -hr.Z, W = hr.W })
+    local n = 0
+    while n < k and #Q > 0 do
+        local b = table.remove(Q, 1)
+        local q = M.qmul(delta, M.qmul(M.slerp(M.ID, b.open, P.mouthLv or 0), b.rest))
+        U.ok(pet.comp, "SetBoneRotationByName", b.fn, M.quatToRot(q), 1)
+        n = n + 1
+    end
+    return n
+end
+
 -- 材质排查（PetMatProbe=1，默认关）：12-16 站长说她的衣服像半透明、背景从身后透过来。
 -- 生成宠物时把槽 0 材质的父链、混合模式、着色模型、所有标量/向量/贴图参数写进日志，只读，只在生成时做一次
 function M.probeMaterial(comp)
@@ -989,8 +1032,17 @@ function M.loadPoses(comp, path)
         local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(b), 1) or nil
         if rot then bangs[#bangs + 1] = { b = b, i = i, fn = FName(b), rest = M.rotToQuat(rot) } end
     end
+    -- 说话张嘴（姿势表里有 mouth：全开时的转角）
+    local mouth = {}
+    for b, q in pairs(type(lib.mouth) == "table" and lib.mouth or {}) do
+        local idx = tonumber((U.call(comp, "GetBoneIndex", FName(b))))
+        local rot = idx and idx >= 0 and U.call(comp, "GetBoneRotationByName", FName(b), 1) or nil
+        if rot then mouth[#mouth + 1] = { b = b, fn = FName(b), rest = M.rotToQuat(rot), open = { X = q[1], Y = q[2], Z = q[3], W = q[4] } } end
+    end
+    table.sort(mouth, function(a, b) return a.b < b.b end)
     local note = table.concat(names, " ") .. "（" .. #bones .. " 根骨头，飘荡 " .. #flow .. " 根"
         .. (#bangs > 0 and ("，刘海鬓发 " .. #bangs .. " 根") or "")
+        .. (#mouth > 0 and ("，张嘴骨头 " .. #mouth .. " 根") or "")
         .. (#missing > 0 and ("，找不到 " .. table.concat(missing, " ")) or "") .. "）"
     local flowOf, tailFlow, skirtFlow = {}, {}, {}
     for _, f in ipairs(flow) do
@@ -1012,7 +1064,7 @@ function M.loadPoses(comp, path)
         end
     end
     return { lib = lib, bones = bones, rest = rest, fname = fname, flow = flow, flowOf = flowOf, tailFlow = tailFlow,
-        skirtFlow = skirtFlow, wind = wind, bangs = bangs, flowAt = 0, tailAt = 0, skirtAt = 0, cur = {}, from = {}, to = false, t = 1 }, note
+        skirtFlow = skirtFlow, wind = wind, bangs = bangs, mouth = mouth, flowAt = 0, tailAt = 0, skirtAt = 0, cur = {}, from = {}, to = false, t = 1 }, note
 end
 
 -- 现在该摆哪个姿势（纯 Lua）。nil = 静止姿势
@@ -1130,6 +1182,10 @@ function M.flowQuat(f, t, amp, bobHz, H)
     else
         th = -math.rad(3.5) * amp * math.sin(t * pi2 * 0.45 - f.i * pi2 / 8 * 2)
     end
+    -- 12-19 实机复盘：裙子像个固定的钟，基本不动。再叠一层整条裙子的慢摆：左右、前后像钟摆一样轻轻荡
+    -- （左边的片往外时右边的往里），两个方向频率错开，不会看出规律。不多调引擎，只是角度变了
+    local sw = math.rad((H and H.skirtSway) or 3) * amp
+    th = th + sw * (math.sin(f.a) * math.sin(t * pi2 * 0.29 + 0.4) + 0.7 * math.cos(f.a) * math.sin(t * pi2 * 0.21 + 1.9))
     if L > 0 and H and (H.skirt or 0) > 0 then
         -- 迎风裙摆（12-17 站长：飞的时候裙摆也要快速摆）。风从前面来：前片被压向腿，后片被兜起来往外掀，两侧居中；
         -- 再叠一层拍打，波从前片往后片传，后缘摆得最大。掀起角度有上限（SkirtWindMaxDeg），不会翻上去穿模
@@ -1187,6 +1243,7 @@ function M.hairWind(P, m)
     H.flapDeg = m.hairFlapDeg or 6
     H.skirt = m.skirtWind or 1
     H.skirtDeg, H.skirtFlapDeg, H.skirtMax = m.skirtWindDeg or 16, m.skirtFlapDeg or 5, m.skirtWindMax or 22
+    H.skirtSway = m.skirtSway or 3
     return H
 end
 
@@ -1198,6 +1255,12 @@ function M.flowStep(pet, P, m, done)
     local cnt = 0
     -- 迎风时摆得快：只轮流设双马尾（6 根，每 3 帧轮一遍，约 20 次/秒，跟得上 2～3 赫兹的摆动），裙摆在飞行姿势里本来就往后飘
     -- 真快飞时（扬起过半，约 330 以上）裙摆也迎风（SkirtWind=1），每帧再多设一片裙摆；平常跟飞不多调：2 根头发 + 1 片裙摆，裙片每 8 帧轮一遍（约 7 次/秒，跟得上 1.5 赫兹的拍打）
+    -- 说话张嘴先占名额（最多每秒 30 次、每次两根），名额是 0 时也给它一根，不然永远张不了嘴
+    local mk = m.mouth ~= false and M.mouthNeed(P, m) or 0
+    if mk > 0 then
+        mk = math.min(mk, math.max(n, 1))
+        n = math.max(0, n - mk)
+    end
     local list, fast = P.flow, (H.lift > 0.2) and P.tailFlow and #P.tailFlow > 0
     if fast then list = P.tailFlow end
     local sk = fast and H.lift > 0.5 and (m.skirtWind or 1) > 0 and P.skirtFlow and #P.skirtFlow > 0
@@ -1237,6 +1300,7 @@ function M.flowStep(pet, P, m, done)
         end
     end
     if bang > 0 then cnt = cnt + M.bangStep(pet, P, m, bang) end
+    if mk > 0 then cnt = cnt + M.mouthStep(pet, P, m, mk) end
     return cnt
 end
 
